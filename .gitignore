@@ -1,0 +1,10 @@
+.venv/
+data
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# generated per Kaggle session by kaggle/push_session.py
+kaggle/sessions/
+# private drafts (grant applications)
+docs/grants/

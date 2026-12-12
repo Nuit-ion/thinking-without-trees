@@ -1,0 +1,95 @@
+# Thinking Without Trees — Phase 0: Foundations
+
+Code for Phase 0 of the "Beyond Stockfish" research plan: data pipeline, evaluation harness,
+and the plain (non-looped) transformer baseline that the Phase 1 recurrent Thinker will be
+compared against.
+
+## Layout
+
+```
+chessr/                 library
+  encoding.py           board -> 68 tokens (side-to-move frame), 1880-move vocabulary
+  labels.py             Lichess eval record -> targets (best move, win prob, multi-PV, per-depth evals)
+  tfrecords.py          TFRecord writer + tf.data pipeline (HL-Gauss value targets, legal-move masks)
+  model.py              Keras 3 baseline: embedding, pre-LN blocks, attention policy head, binned value head
+  inference.py          run a saved model on python-chess boards
+  elo.py                maximum-likelihood Elo + bootstrap CIs
+  paths.py              data locations (override root with CHESSR_DATA)
+scripts/
+  download_data.py      puzzles (whole) and eval DB (streamed subset, re-split into parts)
+  make_puzzle_set.py    freeze the 10k stratified puzzle eval set + training exclusion list
+  build_shards.py       raw parts -> GZIP TFRecord shards (train / 1% valid by position hash)
+  train_baseline.py     train the baseline (configs/*.json)
+  eval_puzzles.py       puzzle accuracy for a model or for Stockfish at N nodes
+  make_book.py          reproducible balanced 8-ply opening book (EPD)
+  uci_engine.py         UCI wrapper so cutechess-cli can play a model
+  run_ladder.py         cutechess-cli round robin / gauntlet + Elo fit
+  check_gate0.py        the Phase 0 gate
+configs/                smoke.json (CPU test), baseline_10m.json (the real baseline)
+tests/                  pytest suite (encoding, labels, model save/load, Elo)
+data -> D:\chess_research_data   (junction; not in git)
+```
+
+## Design decisions
+
+* **Side-to-move frame.** The board is mirrored when Black is to move, so the model always
+  plays "up the board"; moves are mirrored the same way. Halves what the model has to learn.
+* **Tokens.** 64 square tokens (13 values) + castling (16) + en-passant file (9, only when an
+  ep capture is legal) + halfmove clock (0..100) + side to move. No hand-made features.
+* **Moves.** 1880-entry vocabulary (1792 queen/knight-shaped from→to + 88 promotions).
+  Castling is king-two-squares; Lichess' `e1h1` notation is normalised.
+* **Policy head.** logit(from, to) = ⟨q_from, k_to⟩ plus a per-destination promotion offset,
+  gathered into the vocab and masked to legal moves. Reusable by the Thinker's coda.
+* **Value head.** 64-bin HL-Gauss classification over side-to-move win probability
+  (Lichess' cp→win% curve; mate = 0/1), as in ChessBench.
+* **Keras 3, `keras.ops` only.** Same model code on TensorFlow (Kaggle/Colab GPU), JAX (TPU
+  Research Cloud) or PyTorch.
+* **Data kept for later phases.** Each shard record stores every eval depth with its
+  best-line win prob (Phase 2 depth-disagreement mining) and up to 5 multi-PV moves with
+  values (action-value targets). Raw streamed parts are kept as `jsonl.zst`.
+* **No eval leakage.** The 26,867 solver positions of the frozen puzzle set are removed
+  from training shards; the valid split is chosen by a hash of the position.
+
+## Runbook
+
+```powershell
+python -m venv .venv; .venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m pytest -q tests
+.venv\Scripts\python scripts\download_data.py puzzles
+.venv\Scripts\python scripts\download_data.py evals --limit 20000000
+.venv\Scripts\python scripts\make_puzzle_set.py
+.venv\Scripts\python scripts\build_shards.py --workers 10
+.venv\Scripts\python scripts\make_book.py --n 500
+.venv\Scripts\python scripts\run_ladder.py --name sf_ladder --sf-nodes 1000 3000 10000 30000 100000 --rounds 40
+.venv\Scripts\python scripts\check_gate0.py
+.venv\Scripts\python scripts\train_baseline.py --config configs\baseline_10m.json --run baseline_v0 --mixed
+.venv\Scripts\python scripts\eval_puzzles.py --model data\runs\baseline_v0\best.keras
+.venv\Scripts\python scripts\run_ladder.py --name baseline_v0 --model data\runs\baseline_v0\best.keras --sf-nodes 1000 3000 10000 --mode gauntlet --rounds 50
+```
+
+Engines (official releases, unpacked under `data/engines/`): Stockfish 19
+(`stockfish-windows-x86-64-universal`) and cutechess-cli 1.5.1. Override with the
+`STOCKFISH` / `CUTECHESS` environment variables (e.g. Linux binaries on Kaggle).
+
+### Training the 10M baseline on Kaggle / Colab
+
+TensorFlow has no native-Windows GPU support, so the real run goes to a free GPU:
+
+```bash
+git clone <this repo> && cd Chess_research && pip install -r requirements.txt
+export CHESSR_DATA=/kaggle/working/data
+python scripts/download_data.py puzzles && python scripts/make_puzzle_set.py
+python scripts/download_data.py evals --limit 20000000
+python scripts/build_shards.py --workers 4
+python scripts/train_baseline.py --config configs/baseline_10m.json --run baseline_v0 --mixed
+# --resume continues from data/runs/<run>/last.keras after a session timeout
+```
+
+In practice the run is split into sessions. On Kaggle, `kaggle/push_session.py --session N`
+creates notebook N from notebook N-1's output. On Colab, SageMaker Studio Lab or Lightning AI,
+`cloud/chessr_session.ipynb` resumes from the newest checkpoint anywhere and uploads its own
+result to a private Kaggle dataset. See [cloud/README.md](cloud/README.md).
+
+## Phase 0 status
+
+See `PHASE0_REPORT.md`.

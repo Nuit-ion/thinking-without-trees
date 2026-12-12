@@ -1,0 +1,9 @@
+tensorflow==2.22.0
+keras==3.16.0
+chess==2.0.0
+zstandard==0.26.0
+numpy==2.5.5
+requests==2.34.2
+tqdm==4.70.1
+matplotlib==3.11.2
+pytest==9.2.0

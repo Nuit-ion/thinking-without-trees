@@ -1,0 +1,200 @@
+"""Train the plain (non-looped) transformer baseline, or (config "arch": "thinker") the
+Phase 1 recurrent-depth Thinker with random loop counts and self-distillation.
+
+Usage (local smoke test):
+    python scripts/train_baseline.py --config configs/smoke.json --run smoke
+Kaggle / Colab (GPU):
+    python scripts/train_baseline.py --config configs/baseline_10m.json --run baseline_v0 --mixed
+Several GPUs: run with KERAS_BACKEND=jax; the global batch_size from the config is split evenly
+across all visible accelerators (keras.distribution.DataParallel). Checkpoints are backend-neutral
+.keras files, so a run started on TensorFlow can be resumed on JAX and vice versa.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import tensorflow as tf  # noqa: E402  (tf.data input pipeline, for every backend)
+
+if os.environ.get("KERAS_BACKEND") == "jax":
+    tf.config.set_visible_devices([], "GPU")  # JAX owns the GPUs; TF only feeds data
+
+import keras  # noqa: E402
+
+from chessr import paths, tfrecords  # noqa: E402
+from chessr.model import DEFAULT_CFG, build_baseline, expected_wp_error  # noqa: E402
+from chessr.thinker import THINKER_CFG, build_thinker, mean_of_pred  # noqa: E402
+
+
+def with_loops(ds, k_fixed=None, median=8.0, sigma=0.6, k_min=1, k_max=64):
+    """Add the Thinker's loop count: one k per batch, log-normal around `median`
+    (mostly 4-16 with a tail to k_max), or fixed (validation). Also a dummy distill target."""
+    import tensorflow as tf
+
+    def add(x, y):
+        b = tf.shape(x["tokens"])[0]
+        if k_fixed is None:
+            k = tf.exp(tf.math.log(float(median)) + sigma * tf.random.normal([]))
+            k = tf.clip_by_value(tf.cast(tf.round(k), tf.int32), k_min, k_max)
+        else:
+            k = tf.constant(k_fixed, tf.int32)
+        return {**x, "k": tf.fill([b, 1], k)}, {**y, "distill": tf.zeros([b])}
+    return ds.map(add)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--run", required=True, help="run name; outputs go to data/runs/<run>")
+    ap.add_argument("--shards", default=str(paths.SHARDS),
+                    help="shard directory, or several separated by commas (e.g. v1 = data/shards,data/shards_v1)")
+    ap.add_argument("--mixed", action="store_true", help="mixed_float16 (GPU) ")
+    ap.add_argument("--resume", action="store_true", help="continue from data/runs/<run>/last.keras")
+    ap.add_argument("--resume-from", help="copy a previous session's run dir (e.g. a Kaggle input) first, then resume")
+    ap.add_argument("--max-hours", type=float, default=None,
+                    help="stop cleanly (after a checkpoint) before this wall-clock budget runs out")
+    ap.add_argument("--epoch-steps", type=int, default=None,
+                    help="steps per epoch, i.e. between checkpoints and validation (default: the config's "
+                         "eval_every). Shorter epochs lose less work when a session is cut off. Changing it "
+                         "between sessions is fine: resuming uses the checkpoint's step, not its epoch.")
+    a = ap.parse_args()
+    t_start = time.time()
+
+    cfg = json.loads(Path(a.config).read_text())
+    thinker = cfg.get("arch", "baseline") == "thinker"
+    model_cfg = {**(THINKER_CFG if thinker else DEFAULT_CFG), **cfg.get("model", {})}
+    tr = cfg["train"]
+    run_dir = paths.RUNS / a.run
+    run_dir.mkdir(parents=True, exist_ok=True)
+    if a.resume_from:
+        for name in ("last.keras", "best.keras", "state.json", "log.csv"):
+            src = Path(a.resume_from) / name
+            if src.exists():
+                shutil.copy(src, run_dir / name)
+        a.resume = True
+    (run_dir / "config.json").write_text(json.dumps(
+        {"arch": "thinker" if thinker else "baseline", "model": model_cfg, "train": tr}, indent=2))
+
+    keras.utils.set_random_seed(tr.get("seed", 0))
+    if a.mixed:
+        keras.mixed_precision.set_global_policy("mixed_float16")
+    backend = keras.backend.backend()
+    devices = keras.distribution.list_devices() if backend == "jax" else []
+    if backend == "jax" and len(devices) > 1:
+        if tr["batch_size"] % len(devices):
+            sys.exit(f"batch_size {tr['batch_size']} not divisible by {len(devices)} devices")
+        keras.distribution.set_distribution(keras.distribution.DataParallel(devices=devices))
+    print(f"backend: {backend}  devices: {devices or 'default'}  global batch: {tr['batch_size']}", flush=True)
+
+    bins = model_cfg["value_bins"]
+    shard_dirs = [d for d in a.shards.split(",") if d]
+    train_ds = tfrecords.dataset([f"{d}/train-*.tfrecord*" for d in shard_dirs], tr["batch_size"], bins,
+                                 shuffle_buffer=tr.get("shuffle_buffer", 200_000), seed=tr.get("seed", 0))
+    # validation always uses the first directory, so runs on bigger data stay comparable
+    valid_ds = (tfrecords.dataset(f"{shard_dirs[0]}/valid-*.tfrecord*", tr["batch_size"], bins,
+                                  shuffle=False, repeat=False)
+                .take(tr.get("valid_batches", 50)).cache())
+    if thinker:
+        loops = tr.get("loops", {})
+        train_ds = with_loops(train_ds, None, loops.get("median", 8), loops.get("sigma", 0.6),
+                              loops.get("min", 1), loops.get("max", 64))
+        valid_ds = with_loops(valid_ds, loops.get("valid_k", 8))
+
+    total, every = tr["steps"], a.epoch_steps or tr["eval_every"]
+    if total % every:
+        sys.exit(f"total steps {total} is not a multiple of {every} steps per epoch")
+    sched = keras.optimizers.schedules.CosineDecay(
+        initial_learning_rate=0.0, decay_steps=total - tr["warmup_steps"], alpha=0.05,
+        warmup_target=tr["lr"], warmup_steps=tr["warmup_steps"])
+    opt = keras.optimizers.AdamW(sched, weight_decay=tr.get("weight_decay", 0.01), beta_2=0.98,
+                                 clipnorm=tr.get("clipnorm", 1.0))
+    opt.exclude_from_weight_decay(var_names=["bias", "gamma", "beta", "embeddings"])
+
+    ckpt = run_dir / "last.keras"
+    if a.resume and ckpt.exists():
+        model = keras.saving.load_model(ckpt)
+        state = json.loads((run_dir / "state.json").read_text())
+        step = int(state.get("step", state["epoch"] * tr["eval_every"]))
+        if step % every:
+            sys.exit(f"checkpoint is at step {step}, not a multiple of {every} steps per epoch; "
+                     f"pick --epoch-steps that divides it")
+        initial_epoch = step // every
+        inner = getattr(model.optimizer, "inner_optimizer", model.optimizer)
+        restored = int(keras.ops.convert_to_numpy(inner.iterations))
+        print(f"resumed: optimizer {type(model.optimizer).__name__}, {restored:,} applied updates "
+              f"(checkpoint at step {step:,})", flush=True)
+        if step > 0 and restored == 0:
+            # e.g. a mixed-precision checkpoint loaded without --mixed: the LR schedule would restart
+            sys.exit("optimizer state was not restored; pass the same --mixed setting as the run that saved it")
+    else:
+        model = build_thinker(model_cfg) if thinker else build_baseline(model_cfg)
+        losses = {"policy": keras.losses.SparseCategoricalCrossentropy(from_logits=True),
+                  "value": keras.losses.CategoricalCrossentropy(from_logits=True)}
+        weights = {"policy": 1.0, "value": tr.get("value_weight", 1.0)}
+        if thinker:
+            losses["distill"], weights["distill"] = mean_of_pred, tr.get("distill_weight", 0.5)
+        model.compile(
+            optimizer=opt,
+            loss=losses,
+            loss_weights=weights,
+            metrics={"policy": [keras.metrics.SparseCategoricalAccuracy(name="acc")],
+                     "value": [keras.metrics.MeanMetricWrapper(expected_wp_error, name="wp_err")]},
+        )
+        initial_epoch = 0
+    print(f"params: {model.count_params():,}  starting at step {initial_epoch * every:,} of {total:,}")
+
+    best_so_far = None
+    if a.resume and (run_dir / "log.csv").exists():
+        accs = [float(r["val_policy_acc"]) for r in csv.DictReader(open(run_dir / "log.csv")) if r.get("val_policy_acc")]
+        best_so_far = max(accs) if accs else None
+
+    class State(keras.callbacks.Callback):
+        """Records progress after every checkpoint; stops before the time budget runs out."""
+
+        def __init__(self):
+            super().__init__()
+            self.t_epoch = time.time()
+            self.longest = 0.0
+
+        def on_epoch_end(self, epoch, logs=None):
+            now = time.time()
+            self.longest = max(self.longest, now - self.t_epoch)
+            self.t_epoch = now
+            done = epoch + 1 >= total // every
+            if a.max_hours and not done and (now - t_start) + 1.3 * self.longest > a.max_hours * 3600:
+                print(f"time budget: stopping after epoch {epoch + 1}; resume with --resume / --resume-from")
+                self.model.stop_training = True
+            (run_dir / "state.json").write_text(json.dumps(
+                {"epoch": epoch + 1, "epoch_steps": every, "step": (epoch + 1) * every, "total_steps": total,
+                 "finished": done, "time": now}))
+
+    model.fit(
+        train_ds,
+        steps_per_epoch=every,
+        epochs=total // every,
+        initial_epoch=initial_epoch,
+        validation_data=valid_ds,
+        callbacks=[
+            keras.callbacks.ModelCheckpoint(str(ckpt)),
+            keras.callbacks.ModelCheckpoint(str(run_dir / "best.keras"), monitor="val_policy_acc",
+                                            mode="max", save_best_only=True,
+                                            initial_value_threshold=best_so_far),
+            keras.callbacks.CSVLogger(str(run_dir / "log.csv"), append=a.resume),
+            State(),
+        ],
+        verbose=tr.get("verbose", 2),
+    )
+    print(f"done -> {run_dir}")
+
+
+if __name__ == "__main__":
+    main()
