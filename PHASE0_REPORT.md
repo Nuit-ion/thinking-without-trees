@@ -130,12 +130,17 @@ measure strength against k. Tests: `tests/test_thinker.py`, on TF and JAX.
 Estimated cost: about 3–4× a baseline step at the same width and batch. This is not yet
 measured on GPU; benchmark it before a pilot run.
 
-## Search: PUCT over the model (started)
+## Search: PUCT over the model, used as a control
 
-The project's goal is to *beat* Stockfish 19 on a stated budget. A searchless model sees one
-position per move, while Stockfish at `nodes=1000` sees a thousand. So the comparison at equal
-nodes needs a search driven by the model. `chessr/search.py` is a batched PUCT search in the
-style of AlphaZero and Leela Chess Zero:
+The thesis is thinking *without* a tree: strength should come from the model's learned, latent
+reasoning (its loops), not from brute-force search. Tree search is therefore the control the
+Thinker has to beat, not the product. The key comparison is at equal compute: k loops of the
+Thinker against a tree search over the same network. One Thinker move at k = 32 costs about
+2 + 4 × 32 = 130 transformer-layer passes, about the cost of an 11-node search with the
+12-layer baseline. If latent loops beat explicit search at equal FLOPs, that is the paper's
+central result. Headline results against Stockfish are searchless.
+
+`chessr/search.py` is a batched PUCT search in the style of AlphaZero and Leela Chess Zero:
 
 * The policy head supplies the move priors and the value head supplies the evaluations.
 * Positions are evaluated in batches, using virtual loss.
