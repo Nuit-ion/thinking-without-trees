@@ -93,3 +93,10 @@ result to a private Kaggle dataset. See [cloud/README.md](cloud/README.md).
 ## Phase 0 status
 
 See `PHASE0_REPORT.md`.
+
+## Phase 1 plan
+
+The Thinker learns to think longer, with no search tree. See
+[docs/PHASE1_PLAN.md](docs/PHASE1_PLAN.md) for the training runs and the six-part evaluation suite:
+loop scaling, latent thinking against tree search at equal FLOPs, adaptive compute,
+generalisation (Chess960, studies, fortresses), concept probes and learning efficiency.
