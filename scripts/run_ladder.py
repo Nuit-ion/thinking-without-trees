@@ -45,7 +45,9 @@ def build_cmd(a, out_dir: Path) -> list[str]:
         py = sys.executable
         engines += ["-engine", f"name={a.model_name}", f"cmd={py}", f"dir={ROOT}",
                     f"arg={ROOT / 'scripts' / 'uci_engine.py'}", "arg=--model", f"arg={Path(a.model).resolve()}",
-                    "arg=--k", f"arg={a.k}"]
+                    "arg=--k", f"arg={a.k}", "arg=--search-nodes", f"arg={a.search_nodes}"]
+        if a.gpu:
+            engines += ["arg=--gpu"]
     for n in a.sf_nodes:
         engines += ["-engine", f"name={sf_name(n)}", f"cmd={sf}", f"nodes={n}",
                     "option.Threads=1", "option.Hash=16"]
@@ -79,6 +81,9 @@ def main():
     ap.add_argument("--model")
     ap.add_argument("--model-name")
     ap.add_argument("--k", type=int, default=8, help="loop count when --model is a Thinker")
+    ap.add_argument("--search-nodes", type=int, default=0,
+                    help="model plays with a PUCT search of this many nodes (0 = searchless)")
+    ap.add_argument("--gpu", action="store_true", help="model engine uses the GPU (use --concurrency 1)")
     ap.add_argument("--mode", choices=["round-robin", "gauntlet"], default="round-robin")
     ap.add_argument("--rounds", type=int, default=40, help="each pairing plays 2*rounds games")
     ap.add_argument("--concurrency", type=int, default=10)

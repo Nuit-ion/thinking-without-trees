@@ -130,6 +130,24 @@ measure strength against k. Tests: `tests/test_thinker.py`, on TF and JAX.
 Estimated cost: about 3–4× a baseline step at the same width and batch. This is not yet
 measured on GPU; benchmark it before a pilot run.
 
+## Search: PUCT over the model (started)
+
+The project's goal is to *beat* Stockfish 19 on a stated budget. A searchless model sees one
+position per move, while Stockfish at `nodes=1000` sees a thousand. So the comparison at equal
+nodes needs a search driven by the model. `chessr/search.py` is a batched PUCT search in the
+style of AlphaZero and Leela Chess Zero:
+
+* The policy head supplies the move priors and the value head supplies the evaluations.
+* Positions are evaluated in batches, using virtual loss.
+* A node is one playout, so `--search-nodes N` corresponds to Stockfish's `nodes=N`.
+
+Playing: `uci_engine.py --search-nodes N [--gpu]`, which also honours `go nodes N`;
+`run_ladder.py --search-nodes N`. Tests are in `tests/test_search.py`: mate in one,
+preferring mate to stalemate, exact node budgets, batching, and a real model.
+
+First experiment, once the baseline finishes: baseline plus 400–1,000 nodes against
+Stockfish 19 at the same node count. This needs GPU inference, so it runs on Kaggle.
+
 ## Next steps (finish Phase 0, then Phase 1)
 
 1. Train `baseline_v0` on a GPU; run `eval_puzzles.py` on the full set and a gauntlet against

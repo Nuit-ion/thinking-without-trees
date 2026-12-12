@@ -10,21 +10,43 @@ from . import encoding as enc
 from .labels import winprob_to_cp
 
 
-class ModelPlayer:
-    """k: loop count for a Thinker checkpoint (ignored by the baseline)."""
+def _has_gpu() -> bool:
+    import keras
+    if keras.backend.backend() == "jax":
+        import jax
+        return any(d.platform == "gpu" for d in jax.devices())
+    import tensorflow as tf
+    return bool(tf.config.list_physical_devices("GPU"))
 
-    def __init__(self, path: str | Path, k: int = 8):
+
+class ModelPlayer:
+    """k: loop count for a Thinker checkpoint (ignored by the baseline).
+    float32: compute precision. GPU training saves mixed-precision (float16) models; CPUs only
+    emulate float16 (~20x slower), so by default a model is rebuilt in float32 when no GPU is
+    visible. The stored weights are float32 either way, so nothing is lost."""
+
+    def __init__(self, path: str | Path, k: int = 8, float32: bool | None = None):
+        import json
+        import zipfile
+
         import keras
 
         from . import model as _model  # noqa: F401  (registers custom layers)
         from . import thinker as _thinker  # noqa: F401
 
-        import zipfile
-
-        with zipfile.ZipFile(path) as z:   # GPU runs save mixed-precision models; load them the same way
-            if "mixed_float16" in z.read("config.json").decode():
+        with zipfile.ZipFile(path) as z:
+            config = z.read("config.json").decode()
+        mixed = "mixed_float16" in config
+        if float32 is None:
+            float32 = mixed and not _has_gpu()
+        if mixed and float32:
+            # same architecture with every layer in float32, then the archive's weights
+            self.model = keras.saving.deserialize_keras_object(json.loads(config.replace("mixed_float16", "float32")))
+            self.model.load_weights(str(path))
+        else:
+            if mixed:
                 keras.mixed_precision.set_global_policy("mixed_float16")
-        self.model = keras.saving.load_model(str(path), compile=False)
+            self.model = keras.saving.load_model(str(path), compile=False)
         self.k = k
         self.looped = "k" in self.model.input
         n_bins = self.model.output["value"].shape[-1]
