@@ -150,8 +150,8 @@ Playing: `uci_engine.py --search-nodes N [--gpu]`, which also honours `go nodes 
 `run_ladder.py --search-nodes N`. Tests are in `tests/test_search.py`: mate in one,
 preferring mate to stalemate, exact node budgets, batching, and a real model.
 
-First experiment, once the baseline finishes: baseline plus 400–1,000 nodes against
-Stockfish 19 at the same node count. This needs GPU inference, so it runs on Kaggle.
+Uses: (1) calibration: how much a small search adds to the baseline, which sets the bar for
+the loops; (2) the Phase 1 control: Thinker at k loops against baseline + PUCT at equal FLOPs.
 
 ## Next steps (finish Phase 0, then Phase 1)
 
