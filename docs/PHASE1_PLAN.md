@@ -57,6 +57,24 @@ round-4 benchmark. The pilot Thinker has 5.3M parameters (shared core) against t
 The baseline (`baseline_v0`, 10M parameters, 200k steps on v0) is the reference throughout.
 Its validation log gives held-out accuracy every 5k steps.
 
+### Pilot 1 result (stopped at step ~11k, 2026-12-13)
+
+Modal A100, 310 ms/step. `eval_loops.py` on 4,096 held-out positions at step 10k:
+
+| k | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| Move accuracy | 37.94% | 38.48% | 38.40% | 38.28% | 38.28% | 38.28% |
+| Agrees with k = 32 | 86.6% | 97.8% | 99.7% | 100% | 100% | 100% |
+
+The loops settle on a fixed answer within about 4 loops; beyond that nothing changes (KL 0),
+so the gate (k = 4 to 32) cannot be met. Step 7k looked the same. The pilot was stopped to save
+credit. Causes in this recipe: every k is graded alike, so converging fast is optimal;
+distillation toward 2k loops is satisfied by a fixed point; the state starts at zero. Published
+recurrent-depth models show the same weakness (only marginal gains from more loops).
+**Next variant:** state starts from noise, no distillation, and loop-indexed supervision from
+Stockfish's principal variation (later loops must see further down the line), measured on
+hard puzzles by rating band.
+
 ## The evaluation suite: is it reasoning?
 
 ### E1. Thinking that scales (the gate)
