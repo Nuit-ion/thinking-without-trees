@@ -98,6 +98,46 @@ Lichess eval data has several depths for only 12.7% of positions, and their shal
 (median 20) already agrees with the deepest on 78% of those. Depth-indexed targets would
 need local labelling with Stockfish at low depths (1-10), where answers differ more often.
 
+### Probe 3: depth-matched targets, with a control (stopped at step 5k, 2026-12-14)
+
+Data: 989,571 training positions (every 20th of dataset v0) and 20,060 held-out ones, each
+labelled with Stockfish 19's best move at depths 1, 2, 3, 4, 6, 8, 10 and 12
+(`scripts/label_depths.py`, ~4 h on the local CPU). Model: probe 2's 1-layer core, made
+residual (each loop adds to the state), 2.98M parameters. One training pass runs 32 loops and
+reads the heads out at 1, 2, 4, 8, 16 and 32 loops (backprop through loops 1-16 and 25-32).
+The **probe** grades those readouts against Stockfish depth 1, 2, 4, 8, 12 and the database's
+deepest answer; the **control** grades all six against the deepest answer. Both: same data,
+seed and compute, 228 ms/step on an A100, stopped at step 5k (~$2.20 for the pair).
+
+Move accuracy against the deepest answer, 8,192 held-out positions (`scripts/eval_depth.py`);
+"depth matters" = the 4,526 of them where Stockfish's depth-1 and depth-12 moves differ:
+
+| k | 1 | 2 | 4 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|---|---|
+| Probe, all | 33.81% | 34.31% | 34.64% | 34.64% | 34.77% | 34.80% | **34.90%** |
+| Control, all | 33.69% | 33.57% | 33.74% | 33.75% | 33.79% | 33.76% | 33.74% |
+| Probe, depth matters | 22.62% | 23.35% | 23.88% | 23.86% | 23.99% | 24.11% | 24.26% |
+| Control, depth matters | 24.72% | 24.57% | 24.70% | 24.68% | 24.72% | 24.70% | 24.70% |
+
+For reference, Stockfish itself against the deepest answer, all / depth matters: depth 1
+43.0% / 13.5%, depth 4 49.2% / 32.8%, depth 12 64.3% / 52.0%.
+
+**Result: the gate fails.** On the positions where depth matters, the probe gains 0.1 points
+from k = 4 to k = 16 (the pass mark was 2) and stays below the control at every k. Its 1-point
+overall lead comes from the other positions, where all depths agree: the extra labels act as
+extra supervision, not as a reason to think. The control is flat from k = 1: with a residual
+core and no depth signal, one loop does all the work. The probe still drifts up slowly past
+the last trained readout (+0.26 points from k = 4 to 64), the only sign so far of loops
+improving an answer, but it is within noise.
+
+**Implication.** Three designs (4-layer core, 1-layer core, residual core with depth-matched
+targets) all settle by about 4 loops. Supervising each loop count with a matching search
+depth teaches the readouts to imitate weaker answers, not to compute stronger ones. A loop
+that only rewrites a hidden state, graded on its final move, has no step-by-step structure to
+learn. The next design should give each loop something checkable to do: write a move of the
+line and read it back (Track S, the scratchpad), or be trained on outcomes rather than
+imitation.
+
 ## The evaluation suite: is it reasoning?
 
 ### E1. Thinking that scales (the gate)

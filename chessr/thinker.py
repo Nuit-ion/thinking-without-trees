@@ -121,7 +121,7 @@ class RecurrentCore(layers.Layer):
         s = self.start_state(e, training)
         if not training:
             # inference: all k loops in one dynamic loop, no gradient bookkeeping
-            s_k = ops.fori_loop(0, k, lambda i, st: self.step(st, e), s)
+            s_k = ops.fori_loop(0, k, lambda i, st: ops.cast(self.step(st, e), st.dtype), s)
             return s_k, s_k
         b = self.max_backprop
         s = self.run_free(s, e, ops.maximum(k - b, 0))           # warm-up loops, no gradient

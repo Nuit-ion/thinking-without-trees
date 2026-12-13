@@ -25,9 +25,16 @@ import numpy as np  # noqa: E402
 
 
 def load_play_model(path: str):
+    import json
+    import zipfile
+
     import keras
     from chessr.thinker import play_model
-    m = keras.saving.load_model(path, compile=False)
+    # GPU runs save mixed-precision models; rebuild in float32 (CPUs only emulate float16)
+    with zipfile.ZipFile(path) as z:
+        config = z.read("config.json").decode()
+    m = keras.saving.deserialize_keras_object(json.loads(config.replace("mixed_float16", "float32")))
+    m.load_weights(path)
     names = {i.name for i in m.inputs}
     if "k" in names:
         return m
