@@ -41,6 +41,16 @@ round-4 benchmark. The pilot Thinker has 5.3M parameters (shared core) against t
   40k steps take 18.3 h (two Kaggle sessions); 200k steps take 91 h, three weeks of Kaggle quota.
 * Memory: 12.6 GiB peak of 15 GiB per T4 at 512 per GPU; 8.1 GiB at 256. Two GPUs give 0.90 of
   twice one GPU's throughput.
+* **Modal, one GPU, global batch 1024** (`cloud/modal_app.py --mode bench`, same worker):
+
+  | GPU | k = 8, cached batch | Pilot setting (random k, real data) | 40k steps |
+  |---|---|---|---|
+  | A100 40GB | 3,701/s (277 ms) | 2,718/s (377 ms) | 4.2 h |
+  | H100 | 8,159/s (125 ms) | 4,438/s (231 ms) | 2.6 h |
+
+  On the H100 the pilot setting is 1.8× slower than fixed k = 8, against 1.1× on T4s. Doubling the
+  CPU cores (8 to 16) changed nothing, so the input pipeline is not the limit; fixed per-loop
+  overheads of the varying loop count are the likely cause.
 * Cheaper options for later runs: distil on a fraction of steps, cap k at 32 in training
   (1% of batches exceed it), or run the main run on rented A100/H100 time.
 

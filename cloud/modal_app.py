@@ -1,5 +1,8 @@
 """Train and benchmark on Modal GPUs, with data and checkpoints on a Modal volume.
 
+Run these from PowerShell. In Git Bash, set MSYS_NO_PATHCONV=1 first: otherwise Git Bash turns
+the remote path /shards into C:/Program Files/Git/shards and the files land there.
+
 One-time setup (from the repo root):
     .venv\\Scripts\\modal.exe setup                                   # log in (opens a browser)
     .venv\\Scripts\\modal.exe volume create chessr-data
