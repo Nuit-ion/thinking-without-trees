@@ -225,8 +225,8 @@ After the M1 and M4 runs, on the same game data and the pilot architecture. S = 
 
 ## Order of work
 
-1. Finish the baseline. Evaluate it searchless (E1 tools) and calibrate search (E2).
-2. Upload dataset v1 to Kaggle; run the GPU benchmark; train the pilot.
+1. ~~Finish the baseline and evaluate it searchless~~ (done: −416 Elo, 56.6% puzzles). Calibrate search (E2).
+2. ~~Upload dataset v1 to Kaggle~~ (done: `yousifion/chessr-shards-v1`); run the GPU benchmark; train the pilot.
 3. Run E1 and E6 on the pilot. Gate check on the pilot curve before spending on variants.
 4. Build and run E3, E4 and E5 on the pilot (all CPU).
 5. Variants, then the main run and seeds. Repeat the suite on the final model.

@@ -168,7 +168,9 @@ positions (memorisation; held-out accuracy kept rising). Phase 1 therefore uses 
 * The split is a hash of the FEN, and puzzle-eval positions are excluded, as in v0.
 * `download_data.py evals --resume` checked that line 20,000,000 of the live file is the last
   position of v0, so v1 continues v0 with no overlap.
-* Not yet on Kaggle; upload it as a separate private dataset when Phase 1 training starts.
+* On Kaggle as the private dataset `yousifion/chessr-shards-v1` (uploaded 2026-12-13; all
+  160 train and 160 valid shards present). Kaggle stores the shards decompressed (`.tfrecord`,
+  30.3 GB), as with v0. Attach both datasets to a session and pass both directories.
 
 ## Phase 1 code (started)
 
