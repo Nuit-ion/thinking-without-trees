@@ -1,0 +1,9 @@
+{
+  "arch": "thinker",
+  "model": {"d_model": 256, "n_prelude": 2, "n_core": 4, "n_heads": 8, "ffn_mult": 4, "d_policy": 128,
+            "value_bins": 64, "max_backprop": 8, "distill": true},
+  "train": {"batch_size": 1024, "steps": 40000, "eval_every": 1000, "warmup_steps": 1000, "lr": 4e-4,
+            "weight_decay": 0.01, "clipnorm": 1.0, "value_weight": 1.0, "valid_batches": 50,
+            "shuffle_buffer": 500000, "seed": 0, "verbose": 2, "distill_weight": 0.5,
+            "loops": {"median": 8, "sigma": 0.6, "min": 1, "max": 64, "valid_k": 8}}
+}
