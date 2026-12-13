@@ -33,6 +33,24 @@ def softmax(x, axis=-1):
     return e / e.sum(axis, keepdims=True)
 
 
+def state_change(model, x: dict, n: int) -> list[float]:
+    """Relative change of the core state at each loop, from the model's own starting state."""
+    import keras
+    from keras import ops
+    core = model.get_layer("core")
+    e = keras.Model(model.inputs, core._inbound_nodes[0].arguments.args[0]).predict_on_batch(
+        {**x, "k": np.ones((len(x["tokens"]), 1), np.int32)})
+    s = np.zeros_like(e)
+    if core.init_noise:   # the inference start: one fixed draw (as RecurrentCore.call)
+        s = s + np.asarray(keras.random.normal(e.shape, stddev=core.init_noise, seed=1234), e.dtype)
+    out = []
+    for _ in range(n):
+        s2 = np.asarray(core.step(ops.convert_to_tensor(s), ops.convert_to_tensor(e)))
+        out.append(round(float(np.linalg.norm(s2 - s) / np.linalg.norm(s2)), 4))
+        s = s2
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
@@ -40,6 +58,8 @@ def main():
     ap.add_argument("--n", type=int, default=4096, help="held-out positions (first n of the v0 valid shards)")
     ap.add_argument("--shards", default=str(paths.SHARDS))
     ap.add_argument("--batch", type=int, default=256)
+    ap.add_argument("--trace", type=int, default=32,
+                    help="also report how much the core state changes at each of the first N loops (0 = off)")
     ap.add_argument("--out")
     a = ap.parse_args()
     ks = [int(x) for x in a.k.split(",")]
@@ -83,6 +103,10 @@ def main():
                      f"agree_k{kmax}": round(float((lg.argmax(-1) == out[kmax][0].argmax(-1)).mean()), 4),
                      f"kl_from_k{kmax}": round(float(kl), 5), "seconds": round(secs, 1)})
     res = {"model": a.model, "n": int(len(labels)), "rows": rows}
+    if a.trace:
+        res["state_change"] = state_change(player.model, batches[0][0], a.trace)
+        print("state change per loop |s_i - s_(i-1)| / |s_i|:")
+        print("  " + "  ".join(f"{i + 1}:{c:.3f}" for i, c in enumerate(res["state_change"])))
     print(f"{'k':>4} {'move acc':>9} {'wp err':>7} {'agree':>7} {'KL':>9}")
     for r in rows:
         print(f"{r['k']:>4} {r['move_acc']*100:>8.2f}% {r['wp_err']*100:>6.2f} {r[f'agree_k{kmax}']*100:>6.1f}% {r[f'kl_from_k{kmax}']:>9.5f}")

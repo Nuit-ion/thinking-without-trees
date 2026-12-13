@@ -75,6 +75,29 @@ recurrent-depth models show the same weakness (only marginal gains from more loo
 Stockfish's principal variation (later loops must see further down the line), measured on
 hard puzzles by rating band.
 
+### Probe 2: a 1-layer core (stopped at step 10k as planned, 2026-12-13)
+
+Same as pilot 1 except: 1 shared layer per loop (2.9M parameters), loops median 16, backprop
+through 16 loops, state starts from noise, no distillation. 143 ms/step on an A100, ~$1.10.
+
+| k | 1 | 2 | 4 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|---|---|
+| Move accuracy | 34.25% | 37.45% | **38.57%** | 38.45% | 38.45% | 38.45% | 38.45% |
+| Value error | 11.98 | 9.26 | 8.65 | 8.66 | 8.66 | 8.66 | 8.66 |
+
+State change per loop: 64% at loop 2, 8.5% at 4, 1.0% at 8, 0.6% from loop 12 on. Loops now
+help up to k = 4 (+4.3 points from k = 1), against k = 2 for pilot 1, and the plateau equals
+pilot 1's accuracy with half the parameters. But the model still settles by about 6 layer
+passes (2 prelude + 4 loops), even though it trained mostly at k = 8-32. Both runs settle at
+roughly the same depth, so the cause is the objective, not the core size: every k has the same
+target, and a converged answer is optimal for all of them.
+
+**Implication.** Loops will keep improving the answer only if their targets differ with depth:
+the answer after few loops should match a shallow search, after many loops a deep one. The
+Lichess eval data has several depths for only 12.7% of positions, and their shallowest depth
+(median 20) already agrees with the deepest on 78% of those. Depth-indexed targets would
+need local labelling with Stockfish at low depths (1-10), where answers differ more often.
+
 ## The evaluation suite: is it reasoning?
 
 ### E1. Thinking that scales (the gate)
