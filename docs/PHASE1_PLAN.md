@@ -92,6 +92,74 @@ Its validation log gives held-out accuracy every 5k steps.
   repeated passes over 20M positions; the v1 data makes this a fair test.
 - **Tools:** training logs (built); a plotting script to build.
 
+## Track M: memory of the game
+
+**Why.** The model sees only the current position: pieces, side to move, castling, en passant
+and the 50-move clock. It cannot know that a position has occurred before. In a test game on
+the play page (`scripts/play_server.py`) the baseline rated itself 99% to win, then repeated
+the same check (Qe3+) until its opponent claimed a draw by threefold repetition. Every time the
+position came back, it was new to the model. Search engines avoid this by tracking the game
+history inside the search; a searchless model has to *remember*.
+
+**Kept separate from the Thinker experiment.** The gate tests one claim: more loops, more
+strength. Adding memory to the same runs would make any gain impossible to attribute. Track M
+starts after the pilot passes the gate, uses the pilot's architecture, and changes only the
+input.
+
+### Memory levels compared
+
+| Level | The model also sees | Extra cost per position | Risk |
+|---|---|---|---|
+| M0 (today) | nothing | — | blind to repetition |
+| M1. Repetition count | one token: how often this position has already occurred (0, 1, 2+) | ~none | none expected |
+| M2. Recent history | the previous 8 positions, as in Leela Chess Zero | several × compute | mild shortcut risk |
+| M3. Full game | every move so far, as tokens after the board (up to ~300) | large; attention over the whole game | shortcut learning (below) |
+| M4. Carried thought | the Thinker's latent state from its previous move, as the starting state instead of the prelude output | ~none at inference | training needs whole games |
+
+**M4 is the most interesting.** The Thinker already refines a latent state loop by loop. M4
+keeps that state between moves instead of discarding it, so a plan formed on one move is still
+there on the next: memory of *what it was thinking*, not just of what happened. It is also a
+form of pondering: work done on earlier moves is not thrown away, so fewer loops may be needed
+per move. Training uses truncated backpropagation across consecutive moves of a game. We know of
+no published chess model that does this.
+
+### The shortcut risk
+With the whole move list, a model can predict moves from the history instead of the board:
+human opening habits, the opponent's earlier choices, typical game arcs. It then looks strong
+on games and gets worse on puzzles and unusual positions. Chess barely depends on history
+(repetition, the 50-move rule, castling and en passant rights), so any large gain that does not
+come from those is suspect. The **history-scramble test** measures it: the same positions with
+the true history, with no history, and with the history of a different game that reaches the
+same position. A model that understands the board should barely change; a model leaning on
+history will.
+
+### Data
+History needs whole games; the current v1 data is single positions from the Lichess eval
+database. Options, cheapest first:
+1. **Match by position.** The eval database positions come from Lichess play. Look up
+   positions from the Lichess game database in it by FEN; games whose positions are mostly found
+   get the database's Stockfish labels. Coverage is unknown and must be measured first.
+2. **Label locally.** Stockfish 19 at a fixed node count on CPU, for a few million positions
+   from complete games (hours to a day of local CPU, not GPU quota).
+3. **Lichess `[%eval]` comments.** Some games carry engine evaluations for every move: value
+   labels only, no best move.
+
+### Measurements
+- **Repetition test set:** positions where the side to move is winning and the most natural
+  move allows a repetition draw (taken from real games and from the play page). Score: how
+  often the model keeps the win. M0 should fail it; every other level should pass.
+- **History-scramble test** (above).
+- **The usual suite:** held-out accuracy, the 10k puzzles (no history, so M1–M4 must not get
+  worse) and Elo on the Stockfish ladder. Elo should rise a little from avoided repetition
+  draws alone.
+- **For M4:** strength at small k with and without the carried state. If the carried state
+  lets k = 4 play like k = 8, the model is reusing earlier thought.
+
+### Order
+M1 first: a one-token change that fixes the known blind spot. Then M4, the research question.
+M2 and M3 are run as comparisons, to show whether a longer explicit history adds anything that
+a compact memory does not.
+
 ## Order of work
 
 1. Finish the baseline. Evaluate it searchless (E1 tools) and calibrate search (E2).
@@ -99,6 +167,8 @@ Its validation log gives held-out accuracy every 5k steps.
 3. Run E1 and E6 on the pilot. Gate check on the pilot curve before spending on variants.
 4. Build and run E3, E4 and E5 on the pilot (all CPU).
 5. Variants, then the main run and seeds. Repeat the suite on the final model.
+6. Track M (memory): build the game data, then M1, then M4, with M2 and M3 as comparisons.
+   It can start once the pilot has passed the gate, in parallel with step 5.
 
 If the pilot curve is flat beyond k = 8, apply the research plan's fallbacks before scaling up:
 more distillation weight, a wider core, input re-injection variants. E3 and E5 then help show

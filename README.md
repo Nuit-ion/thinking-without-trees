@@ -100,3 +100,6 @@ The Thinker learns to think longer, with no search tree. See
 [docs/PHASE1_PLAN.md](docs/PHASE1_PLAN.md) for the training runs and the six-part evaluation suite:
 loop scaling, latent thinking against tree search at equal FLOPs, adaptive compute,
 generalisation (Chess960, studies, fortresses), concept probes and learning efficiency.
+It also adds a memory track: the model cannot see that a position has occurred before, so it
+can walk into a draw by repetition. The track compares ways to give it memory of the game, up
+to carrying the Thinker's latent state from one move to the next.
