@@ -7,7 +7,7 @@ import numpy as np
 import tensorflow as tf
 
 from . import encoding as enc
-from .labels import Example
+from .labels import PV_PLIES, Example
 
 COMPRESSION = "GZIP"
 
@@ -37,6 +37,8 @@ def serialize(ex: Example) -> bytes:
         "depth_wp": _floats(ex.depth_wp),
         "knodes": _ints([ex.knodes]),
         "fen": _bytes(ex.fen.encode()),
+        # best line padded with -1 to PV_PLIES (shards built before it was added lack the field)
+        "pv": _ints((ex.pv + [-1] * PV_PLIES)[:PV_PLIES]),
     }
     return tf.train.Example(features=tf.train.Features(feature=feats)).SerializeToString()
 
@@ -85,14 +87,15 @@ def parse_fn(n_value_bins: int):
 
 _MAX_LEGAL = 256  # the most legal moves in any chess position is 218
 _TRAIN_SPEC = {k: _SPEC[k] for k in ("tokens", "legal", "best", "wp")}
+_PV_SPEC = {"pv": tf.io.FixedLenFeature([PV_PLIES], tf.int64, default_value=[-1] * PV_PLIES)}
 
 
-def parse_batch_fn(n_value_bins: int):
+def parse_batch_fn(n_value_bins: int, with_pv: bool = False):
     """Vectorised version of parse_fn: parses a whole batch of serialized examples at once.
     Several times faster than per-example parsing, which matters on Kaggle's 4 CPU cores."""
 
     def _parse(serialized):
-        f = tf.io.parse_example(serialized, _TRAIN_SPEC)
+        f = tf.io.parse_example(serialized, {**_TRAIN_SPEC, **(_PV_SPEC if with_pv else {})})
         tokens = tf.cast(tf.io.decode_raw(f["tokens"], tf.uint8, fixed_length=enc.N_TOKENS), tf.int32)
         # legal-move ids are int16 strings of varying length: decode zero-padded, then keep the valid prefix
         idx = tf.cast(tf.io.decode_raw(f["legal"], tf.int16, fixed_length=2 * _MAX_LEGAL), tf.int32)
@@ -106,6 +109,8 @@ def parse_batch_fn(n_value_bins: int):
         legal = tf.minimum(legal, 1.0)
         inputs = {"tokens": tokens, "legal": legal}
         targets = {"policy": tf.cast(f["best"], tf.int32), "value": hl_gauss(f["wp"], n_value_bins)}
+        if with_pv:
+            targets["pv"] = tf.cast(f["pv"], tf.int32)   # -1 = no move at that ply
         return inputs, targets
 
     return _parse
@@ -131,6 +136,7 @@ def dataset(
     repeat: bool = True,
     shuffle_buffer: int = 200_000,
     seed: int | None = None,
+    with_pv: bool = False,
 ) -> tf.data.Dataset:
     comp = _compression_of(pattern)
     files = tf.data.Dataset.list_files(pattern, shuffle=shuffle, seed=seed)
@@ -145,7 +151,7 @@ def dataset(
     if shuffle:
         ds = ds.shuffle(shuffle_buffer, seed=seed)
     ds = ds.batch(batch_size, drop_remainder=shuffle)
-    ds = ds.map(parse_batch_fn(n_value_bins), num_parallel_calls=tf.data.AUTOTUNE)
+    ds = ds.map(parse_batch_fn(n_value_bins, with_pv), num_parallel_calls=tf.data.AUTOTUNE)
     return ds.prefetch(tf.data.AUTOTUNE)
 
 

@@ -46,6 +46,7 @@ image = (
 )
 ENV = {"KERAS_BACKEND": "jax", "CHESSR_DATA": "/data", "TF_CPP_MIN_LOG_LEVEL": "2",
        "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.9", "PYTHONUNBUFFERED": "1"}
+SHARDS = "/data/shards,/data/shards_v1"   # training reads all; validation reads the first
 OPTS = dict(image=image, volumes={"/data": vol}, timeout=24 * 3600, cpu=8, memory=32768)
 
 
@@ -71,7 +72,7 @@ def _stream(cmd: list[str], env: dict, commit_every: float = 600) -> int:
     return rc
 
 
-def _job(gpu: str, mode: str, run: str, config: str, max_hours: float) -> dict:
+def _job(gpu: str, mode: str, run: str, config: str, max_hours: float, shards: str) -> dict:
     subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv"], check=False)
     n_gpus = int(subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("GPU "))
     if mode == "bench":
@@ -90,7 +91,7 @@ def _job(gpu: str, mode: str, run: str, config: str, max_hours: float) -> dict:
         return {"results": results}
     if mode == "train":
         cmd = [sys.executable, "-u", "scripts/train_baseline.py", "--config", config, "--run", run,
-               "--shards", "/data/shards,/data/shards_v1", "--mixed", "--resume",
+               "--shards", shards, "--mixed", "--resume",
                "--epoch-steps", "1000", "--max-hours", str(max_hours)]
         rc = _stream(cmd, ENV)
         state = f"/data/runs/{run}/state.json"
@@ -99,26 +100,30 @@ def _job(gpu: str, mode: str, run: str, config: str, max_hours: float) -> dict:
 
 
 @app.function(gpu="T4:2", **OPTS)
-def job_t4x2(mode: str, run: str = "", config: str = "", max_hours: float = 20.0) -> dict:
-    return _job("t4x2", mode, run, config, max_hours)
+def job_t4x2(mode: str, run: str = "", config: str = "", max_hours: float = 20.0,
+             shards: str = SHARDS) -> dict:
+    return _job("t4x2", mode, run, config, max_hours, shards)
 
 
 @app.function(gpu="A100-40GB", **OPTS)
-def job_a100(mode: str, run: str = "", config: str = "", max_hours: float = 20.0) -> dict:
-    return _job("a100", mode, run, config, max_hours)
+def job_a100(mode: str, run: str = "", config: str = "", max_hours: float = 20.0,
+             shards: str = SHARDS) -> dict:
+    return _job("a100", mode, run, config, max_hours, shards)
 
 
 @app.function(gpu="H100", **OPTS)
-def job_h100(mode: str, run: str = "", config: str = "", max_hours: float = 20.0) -> dict:
-    return _job("h100", mode, run, config, max_hours)
+def job_h100(mode: str, run: str = "", config: str = "", max_hours: float = 20.0,
+             shards: str = SHARDS) -> dict:
+    return _job("h100", mode, run, config, max_hours, shards)
 
 
 @app.local_entrypoint()
-def main(gpu: str = "a100", mode: str = "bench", run: str = "", config: str = "", max_hours: float = 20.0):
+def main(gpu: str = "a100", mode: str = "bench", run: str = "", config: str = "", max_hours: float = 20.0,
+         shards: str = SHARDS):
     fn = {"t4x2": job_t4x2, "a100": job_a100, "h100": job_h100}[gpu]
     if mode == "train" and not (run and config):
         sys.exit("--mode train needs --run and --config")
     t0 = time.time()
-    res = fn.remote(mode, run, config, max_hours)
+    res = fn.remote(mode, run, config, max_hours, shards)
     print(json.dumps(res, indent=2))
     print(f"wall time {time.time() - t0:.0f}s")

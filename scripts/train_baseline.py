@@ -35,9 +35,11 @@ from chessr.model import DEFAULT_CFG, build_baseline, expected_wp_error  # noqa:
 from chessr.thinker import THINKER_CFG, build_thinker, mean_of_pred  # noqa: E402
 
 
-def with_loops(ds, k_fixed=None, median=8.0, sigma=0.6, k_min=1, k_max=64):
+def with_loops(ds, k_fixed=None, median=8.0, sigma=0.6, k_min=1, k_max=64, loops_per_ply=None):
     """Add the Thinker's loop count: one k per batch, log-normal around `median`
-    (mostly 4-16 with a tail to k_max), or fixed (validation). Also a dummy distill target."""
+    (mostly 4-16 with a tail to k_max), or fixed (validation). Also a dummy distill target.
+    With loops_per_ply, the line-of-play target keeps only its first ceil(k / loops_per_ply)
+    plies (the rest become -1, ignored by the loss): more loops, further ahead."""
     import tensorflow as tf
 
     def add(x, y):
@@ -47,7 +49,12 @@ def with_loops(ds, k_fixed=None, median=8.0, sigma=0.6, k_min=1, k_max=64):
             k = tf.clip_by_value(tf.cast(tf.round(k), tf.int32), k_min, k_max)
         else:
             k = tf.constant(k_fixed, tf.int32)
-        return {**x, "k": tf.fill([b, 1], k)}, {**y, "distill": tf.zeros([b])}
+        y = {**y, "distill": tf.zeros([b])}
+        if loops_per_ply and "pv" in y:
+            depth = (k + loops_per_ply - 1) // loops_per_ply
+            keep = tf.range(tf.shape(y["pv"])[1]) < depth
+            y["pv"] = tf.where(keep[None, :], y["pv"], -1)
+        return {**x, "k": tf.fill([b, 1], k)}, y
     return ds.map(add)
 
 
@@ -96,18 +103,21 @@ def main():
     print(f"backend: {backend}  devices: {devices or 'default'}  global batch: {tr['batch_size']}", flush=True)
 
     bins = model_cfg["value_bins"]
+    with_pv = bool(thinker and model_cfg.get("pv_plies"))
     shard_dirs = [d for d in a.shards.split(",") if d]
     train_ds = tfrecords.dataset([f"{d}/train-*.tfrecord*" for d in shard_dirs], tr["batch_size"], bins,
-                                 shuffle_buffer=tr.get("shuffle_buffer", 200_000), seed=tr.get("seed", 0))
+                                 shuffle_buffer=tr.get("shuffle_buffer", 200_000), seed=tr.get("seed", 0),
+                                 with_pv=with_pv)
     # validation always uses the first directory, so runs on bigger data stay comparable
     valid_ds = (tfrecords.dataset(f"{shard_dirs[0]}/valid-*.tfrecord*", tr["batch_size"], bins,
-                                  shuffle=False, repeat=False)
+                                  shuffle=False, repeat=False, with_pv=with_pv)
                 .take(tr.get("valid_batches", 50)).cache())
     if thinker:
         loops = tr.get("loops", {})
+        lpp = tr.get("pv_loops_per_ply", 2) if with_pv else None
         train_ds = with_loops(train_ds, None, loops.get("median", 8), loops.get("sigma", 0.6),
-                              loops.get("min", 1), loops.get("max", 64))
-        valid_ds = with_loops(valid_ds, loops.get("valid_k", 8))
+                              loops.get("min", 1), loops.get("max", 64), loops_per_ply=lpp)
+        valid_ds = with_loops(valid_ds, loops.get("valid_k", 8), loops_per_ply=lpp)
 
     total, every = tr["steps"], a.epoch_steps or tr["eval_every"]
     if total % every:
@@ -142,6 +152,9 @@ def main():
         weights = {"policy": 1.0, "value": tr.get("value_weight", 1.0)}
         if thinker:
             losses["distill"], weights["distill"] = mean_of_pred, tr.get("distill_weight", 0.5)
+        if with_pv:
+            losses["pv"] = keras.losses.SparseCategoricalCrossentropy(from_logits=True, ignore_class=-1)
+            weights["pv"] = tr.get("pv_weight", 0.5)
         model.compile(
             optimizer=opt,
             loss=losses,

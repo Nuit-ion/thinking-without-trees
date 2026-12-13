@@ -19,6 +19,7 @@ from . import encoding as enc
 # Lichess' own centipawn -> win-probability curve.
 _LICHESS_K = 0.00368208
 MAX_PVS = 5
+PV_PLIES = 8   # plies of the deepest eval's best line kept as the line-of-play target
 
 
 def cp_to_winprob(cp: float) -> float:
@@ -48,6 +49,7 @@ class Example:
     depth_wp: list[float] = field(default_factory=list)  # best-line win prob at each depth
     knodes: int = 0
     fen: str = ""
+    pv: list[int] = field(default_factory=list)          # best line, vocab ids in each mover's frame
 
 
 def example_from_record(rec: dict) -> Example | None:
@@ -89,6 +91,17 @@ def example_from_record(rec: dict) -> Example | None:
             depths.append(int(e.get("depth", 0)))
             depth_wp.append(stm(pv_winprob_white(e["pvs"][0])))
 
+    pv, b = [], board.copy(stack=False)
+    for u in deepest["pvs"][0].get("line", "").split()[:PV_PLIES]:
+        try:
+            mv = b.parse_uci(u)
+        except ValueError:
+            break
+        pv.append(enc.move_to_index(mv, b.turn))
+        b.push(mv)
+    if not pv or pv[0] != mpv_moves[0]:
+        pv = [mpv_moves[0]]
+
     legal = enc.legal_move_indices(board)
     assert set(mpv_moves) <= set(legal.tolist()), rec["fen"]
     return Example(
@@ -102,4 +115,5 @@ def example_from_record(rec: dict) -> Example | None:
         depth_wp=depth_wp,
         knodes=int(deepest.get("knodes", 0)),
         fen=enc.fen_key(board),
+        pv=pv,
     )

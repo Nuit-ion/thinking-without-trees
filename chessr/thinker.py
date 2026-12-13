@@ -1,7 +1,7 @@
 """Phase 1: the recurrent-depth Thinker (after Geiping et al., 2025), in keras.ops only.
 
     tokens -> BoardEmbedding -> prelude (2 blocks) -> e
-    s_0 = 0 (+ noise while training)
+    s_0 = 0, or Gaussian noise if init_noise > 0 (training: fresh; inference: a fixed draw)
     s_i = LN(core(adapter([s_{i-1}; e])))      core = 4 shared blocks, applied k times
     heads(s_k) -> policy, value                (the baseline's heads)
 
@@ -13,8 +13,14 @@ Training (see train_baseline.py with "arch": "thinker"):
   * self-distillation across depth (Idea 3): the state is run k more loops without
     gradients, and the heads at k are trained toward the heads at 2k. The per-example
     KL is the model's third output, "distill".
+  * optional line-of-play head (pv_plies > 0): from s_k, predicts Stockfish's best line
+    ply by ply. The input pipeline hides plies beyond ceil(k / pv_loops_per_ply), so
+    more loops are asked to see further ahead (pilot 1 showed loops freezing by k = 4
+    when every k is graded alike).
 """
 from __future__ import annotations
+
+import math
 
 import keras
 from keras import layers, ops
@@ -60,8 +66,10 @@ class RecurrentCore(layers.Layer):
     def call(self, e, k, training=None):
         k = ops.cast(ops.reshape(k, (-1,))[0], "int32")        # one loop count per batch
         s = ops.zeros_like(e)
-        if training and self.init_noise:
-            s = s + ops.cast(keras.random.normal(ops.shape(e), stddev=self.init_noise, seed=self.seed), e.dtype)
+        if self.init_noise:
+            # training: a fresh draw each step; inference: one fixed draw, so play is repeatable
+            seed = self.seed if training else 1234
+            s = s + ops.cast(keras.random.normal(ops.shape(e), stddev=self.init_noise, seed=seed), e.dtype)
         if not training:
             # inference: all k loops in one dynamic loop, no gradient bookkeeping
             s_k = ops.fori_loop(0, k, lambda i, st: self.step(st, e), s)
@@ -98,8 +106,48 @@ class DistillLoss(layers.Layer):
         return kl(p_student, p_teacher) + kl(v_student, v_teacher)
 
 
+@keras.saving.register_keras_serializable(_PKG)
+class LineHead(layers.Layer):
+    """Predicts the best line ply by ply, with the policy head's from-to scoring. Ply p's move
+    is in its mover's frame, so for odd plies (the opponent) the squares are mirrored (sq ^ 56)
+    before scoring. No legality mask: only the first ply's legal moves are known."""
+
+    def __init__(self, d_policy: int, n_plies: int, **kw):
+        super().__init__(**kw)
+        self.d_policy, self.n_plies = d_policy, n_plies
+        self.q = layers.Dense(d_policy)
+        self.k = layers.Dense(d_policy)
+        self.promo = layers.Dense(4)
+        self.ft_index = ops.convert_to_tensor(enc.MOVE_FROM * 64 + enc.MOVE_TO, dtype="int32")
+        self.promo_index = ops.convert_to_tensor(enc.MOVE_PROMO_SLOT, dtype="int32")
+        self.mirror = ops.convert_to_tensor([sq ^ 56 for sq in range(64)], dtype="int32")
+
+    def build(self, squares_shape):
+        d = squares_shape[-1]
+        self.ply_emb = self.add_weight(shape=(self.n_plies, d), initializer="random_normal", name="ply_emb")
+        for layer in (self.q, self.k, self.promo):
+            layer.build(squares_shape)
+
+    def call(self, squares):
+        out = []
+        for p in range(self.n_plies):
+            x = squares if p % 2 == 0 else ops.take(squares, self.mirror, axis=1)
+            x = x + ops.cast(self.ply_emb[p], x.dtype)
+            q, k = self.q(x), self.k(x)
+            ft = ops.einsum("bfd,btd->bft", q, k) / math.sqrt(self.d_policy)
+            ft = ops.reshape(ops.cast(ft, "float32"), (-1, 64 * 64))
+            logits = ops.take(ft, self.ft_index, axis=1)
+            promo = ops.reshape(ops.cast(self.promo(x), "float32"), (-1, 64 * 4))
+            promo = ops.concatenate([promo, ops.zeros_like(promo[:, :1])], axis=1)
+            out.append(logits + ops.take(promo, self.promo_index, axis=1))
+        return ops.stack(out, axis=1)                                   # (B, plies, 1880)
+
+    def get_config(self):
+        return {**super().get_config(), "d_policy": self.d_policy, "n_plies": self.n_plies}
+
+
 THINKER_CFG = dict(d_model=256, n_prelude=2, n_core=4, n_heads=8, ffn_mult=4, dropout=0.0, d_policy=128,
-                   value_bins=64, max_backprop=8, init_noise=0.0, distill=True)
+                   value_bins=64, max_backprop=8, init_noise=0.0, distill=True, pv_plies=0)
 
 
 def build_thinker(cfg: dict) -> keras.Model:
@@ -127,6 +175,9 @@ def build_thinker(cfg: dict) -> keras.Model:
     outputs = {"policy": layers.Identity(name="policy", dtype="float32")(p_s),
                "value": layers.Identity(name="value", dtype="float32")(v_s),
                "distill": layers.Identity(name="distill", dtype="float32")(distill)}
+    if cfg["pv_plies"]:
+        line = LineHead(cfg["d_policy"], cfg["pv_plies"], name="line_head")(final_ln(s)[:, :64, :])
+        outputs["pv"] = layers.Identity(name="pv", dtype="float32")(line)
     return keras.Model({"tokens": tokens, "legal": legal, "k": k}, outputs, name="thinker")
 
 
