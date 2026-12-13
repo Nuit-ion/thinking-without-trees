@@ -54,8 +54,11 @@ def build_cmd(a, out_dir: Path) -> list[str]:
     return cmd + engines
 
 
-def analyze(out_dir: Path, sf_nodes: list[int], boot: int) -> dict:
+def analyze(out_dir: Path, sf_nodes: list[int], boot: int, anchor_pgns: list[str] = ()) -> dict:
     games = elo.read_pgn_results(out_dir / "games.pgn")
+    n_own = len(games)
+    for pgn in anchor_pgns:   # e.g. the Stockfish-only ladder, so the rungs stay tied to each other
+        games = games + elo.read_pgn_results(Path(pgn))
     if not games:
         sys.exit("no finished games in PGN")
     anchor = sf_name(min(sf_nodes))
@@ -70,7 +73,8 @@ def analyze(out_dir: Path, sf_nodes: list[int], boot: int) -> dict:
         steps.append({"from": sf_name(lo), "to": sf_name(hi), "node_ratio": hi / lo,
                       "delta": round(ratings[sf_name(hi)] - ratings[sf_name(lo)]),
                       "ci95": [round(x) for x in elo.ci(d)]})
-    return {"anchor": f"{anchor} = 0", "n_games": len(games), "ratings": table,
+    return {"anchor": f"{anchor} = 0", "n_games": n_own, "n_anchor_games": len(games) - n_own,
+            "anchor_pgns": [str(x) for x in anchor_pgns], "ratings": table,
             "sf_steps": steps, "pairings": elo.pair_table(games)}
 
 
@@ -91,6 +95,8 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--bootstrap", type=int, default=300)
     ap.add_argument("--analyze-only", action="store_true")
+    ap.add_argument("--anchor-pgn", nargs="*", default=[],
+                    help="extra PGNs fitted together with this match (e.g. data/matches/sf_ladder/games.pgn)")
     a = ap.parse_args()
     if a.model and not a.model_name:
         a.model_name = Path(a.model).parent.name
@@ -107,9 +113,9 @@ def main():
             proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
         print(f"cutechess exit {proc.returncode} after {time.time() - t0:.0f}s; log: {out_dir / 'cutechess.log'}")
 
-    res = analyze(out_dir, a.sf_nodes, a.bootstrap)
+    res = analyze(out_dir, a.sf_nodes, a.bootstrap, a.anchor_pgn)
     (out_dir / "ladder.json").write_text(json.dumps(res, indent=2))
-    print(f"\n{res['n_games']} games, anchor {res['anchor']}")
+    print(f"\n{res['n_games']} games (+{res['n_anchor_games']} anchor games), anchor {res['anchor']}")
     for p, r in res["ratings"].items():
         print(f"  {p:>18}  {r['elo']:>6}  [{r['ci95'][0]}, {r['ci95'][1]}]")
     for s in res["sf_steps"]:

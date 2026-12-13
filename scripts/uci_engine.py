@@ -3,7 +3,7 @@
 Searchless by default: one forward pass per move ("nodes 1"). With --search-nodes N (or a
 `go nodes N` from the GUI) it runs a batched PUCT search of N nodes over the model's policy
 and value heads (chessr/search.py), comparable with Stockfish at `nodes=N`.
-The model loads in a background thread so `uci` answers immediately; `isready` waits for it.
+The model loads in a background thread, so `uci` and `isready` answer at once; the first `go` waits for it.
 
     python scripts/uci_engine.py --model data/runs/baseline_v0/best.keras
     python scripts/uci_engine.py --model data/runs/baseline_v0/best.keras --search-nodes 800 --gpu
@@ -71,7 +71,8 @@ def main():
             send("id author chessr")
             send("uciok")
         elif cmd == "isready":
-            loader.join()
+            # answer at once: GUIs such as cutechess give up on a slow ping, and loading
+            # TensorFlow takes longer than they wait. `go` waits for the model instead.
             send("readyok")
         elif cmd == "ucinewgame":
             board = chess.Board()
