@@ -11,11 +11,38 @@ evidence that this rise comes from reasoning rather than memorised patterns or h
 
 | Run | What | Data | Steps | Cost (Kaggle h, 2× T4) |
 |---|---|---|---|---|
-| GPU benchmark | Measured Thinker speed, replacing the 3–4× estimate | — | ~200 | ~0.5 (or $1–2 on Modal) |
-| Pilot | `d_model` 256, 2 prelude + 4 core layers, k ~ log-normal(median 8), backprop through last 8 loops, distillation weight 0.5 | v1 (99M positions) | 40k | ~13 |
-| Variants | Distillation weight, loop range, core width; the best goes on | v1 | 40k each | ~13 each |
-| Main run | Best variant | v1 | 200k | ~63 |
-| Seeds | Best variant, 2 more seeds | v1 | 40k each | ~26 |
+| GPU benchmark | Measured Thinker speed (done, below) | — | ~300 | 0.3 |
+| Pilot | `d_model` 256, 2 prelude + 4 core layers, k ~ log-normal(median 8), backprop through last 8 loops, distillation weight 0.5 | v1 (99M positions) | 40k | ~18 |
+| Variants | Distillation weight, loop range, core width; the best goes on | v1 | 40k each | ~18 each |
+| Main run | Best variant | v1 | 200k | ~91 |
+| Seeds | Best variant, 2 more seeds | v1 | 40k each | ~37 |
+
+### Measured speed (benchmark `chessr-bench-thinker`, 2026-12-13)
+
+JAX, mixed precision, 2 T4s, global batch 1024 (512 per GPU), same method as the baseline's
+round-4 benchmark. The pilot Thinker has 5.3M parameters (shared core) against the baseline's 9.9M.
+
+| Setting | Positions/s | ms per step | Note |
+|---|---|---|---|
+| k = 4 | 1,016 | 1,008 | |
+| k = 8 | 744 | 1,377 | |
+| k = 16 | 474 | 2,160 | |
+| k = 32 | 285 | 3,598 | |
+| k = 8, no distillation | 933 | 1,097 | the teacher costs 25% at k = 8 |
+| **random k (median 8), real data** | **623** | **1,644** | the pilot setting |
+| k = 8, 256 per GPU | 728 | 704 | same throughput at half the memory |
+| baseline_v0, real data | 2,801 | 366 | reference |
+
+* Step time is linear in k: about 0.64 s plus 0.093 s per loop (forward loops of the student
+  past the backprop window, and of the teacher). The random-k mix has mean k 9.6, which
+  predicts 1.52 s on a cached batch; the real pipeline adds 8%. So varying k per batch does
+  not trigger recompilation.
+* The pilot setting is **4.5× slower than the baseline** per position (the estimate was 3–4×).
+  40k steps take 18.3 h (two Kaggle sessions); 200k steps take 91 h, three weeks of Kaggle quota.
+* Memory: 12.6 GiB peak of 15 GiB per T4 at 512 per GPU; 8.1 GiB at 256. Two GPUs give 0.90 of
+  twice one GPU's throughput.
+* Cheaper options for later runs: distil on a fraction of steps, cap k at 32 in training
+  (1% of batches exceed it), or run the main run on rented A100/H100 time.
 
 The baseline (`baseline_v0`, 10M parameters, 200k steps on v0) is the reference throughout.
 Its validation log gives held-out accuracy every 5k steps.
