@@ -97,6 +97,59 @@ the batch doubles the time. The live run (`chessr-baseline-v0`) measures 864 ms/
 200k steps ≈ 48 h ≈ 5 Kaggle sessions. Effective throughput is ~5 TFLOPS, well under the
 T4's fp16 peak; a 256-wide model with 68-token sequences is a poor fit for it.
 
+## Baseline v0: final result (2026-12-13)
+
+Three Kaggle sessions, 200,000 steps (TF on 1 T4 to 40k, then JAX on 2 T4s), dataset v0
+(19.8M positions, ~10 passes). Session 3 resumed from 154,942 applied updates and finished
+at step 200,000 (`state.json`: finished).
+
+| Step | Train acc | Val acc | Val loss | Val win-prob error |
+|------|-----------|---------|----------|--------------------|
+| 40k  | 47.1% | 47.98% | 3.818 | 0.059 |
+| 80k  | 51.5% | 51.46% | 3.550 | 0.049 |
+| 120k | 54.8% | 53.06% | 3.430 | 0.044 |
+| 155k | 56.3% | 54.05% | 3.368 | 0.042 |
+| 188k (`best.keras`) | 58.0% | **54.11%** | **3.362** | 0.041 |
+| 200k (`last.keras`) | 58.5% | 53.99% | 3.370 | **0.0405** |
+
+Held-out move accuracy stopped rising at ~155k while train accuracy climbed on to 58.5%: the
+last quarter of the run mostly memorised a dataset it had seen ~10 times. The value head kept
+improving. Phase 1 trains on dataset v1 (99M positions, ~2 passes at the same budget).
+
+**Puzzles** (`eval_puzzles.py`, full 9,999-puzzle set, searchless, one forward pass per move):
+**56.6%** solved. By puzzle rating: <1000 96.6%, 1000–1250 91.0%, 1250–1500 85.3%,
+1500–1750 74.2%, 1750–2000 59.7%, 2000–2250 46.1%, 2250–2500 31.2%, 2500–2750 16.5%,
+2750+ 9.1%. File: `data/eval/results/puzzles_baseline_v0_best.json`.
+
+**Games** (searchless, CPU float32, 50 games against each rung, same book and rules as the
+gate). The baseline lost both trial games to sf19-n1k, so the ladder was extended down:
+sf19-n100 and sf19-n300 played 80 games each against each other and sf19-n1k
+(`data/matches/sf_ladder_low`), fitted together with the gate games.
+
+| Opponent  | W–D–L    | Score |
+|-----------|----------|-------|
+| sf19-n100 | 17–16–17 | 50.0% |
+| sf19-n300 | 10–21–19 | 41.0% |
+| sf19-n1k  | 1–10–39  | 12.0% |
+
+Joint fit (150 gauntlet games + 1,040 ladder games, sf19-n1k = 0):
+
+| Player       | Elo  | 95% CI       |
+|--------------|------|--------------|
+| sf19-n100    | −476 | [−552, −420] |
+| **baseline_v0** | **−416** | [−504, −345] |
+| sf19-n300    | −325 | [−405, −261] |
+| sf19-n1k     | 0    | anchor       |
+| sf19-n10k    | 724  | [624, 839]   |
+
+The searchless baseline plays at about Stockfish 19 with 100–300 nodes per move. This is
+the row every Phase 1 result is measured against. Files:
+`data/matches/baseline_v0_gauntlet/{games.pgn, ladder.json}`.
+
+Harness fixes made for this: `uci_engine.py` answers `isready` at once (cutechess dropped
+the engine while TensorFlow loaded), and `run_ladder.py --anchor-pgn` fits extra PGNs
+together with a match.
+
 ## Dataset v1: 100M positions (built 2026-12-12)
 
 The baseline's training accuracy began stepping up at each new pass over v0's 19.8M
@@ -155,8 +208,8 @@ the loops; (2) the Phase 1 control: Thinker at k loops against baseline + PUCT a
 
 ## Next steps (finish Phase 0, then Phase 1)
 
-1. Train `baseline_v0` on a GPU; run `eval_puzzles.py` on the full set and a gauntlet against
-   sf19-n1k/3k/10k. This gives the baseline row for every later comparison.
+1. ~~Train `baseline_v0`, score puzzles, play a gauntlet.~~ Done: 54.1% val move accuracy,
+   56.6% puzzles, −416 Elo (≈ sf19 at 100–300 nodes). See "Baseline v0: final result".
 2. Phase 1: the recurrent Thinker. It reuses `BoardEmbedding`, `TransformerBlock`,
    `PolicyHead` and `ValueHead`, adds the looped core with prelude re-injection, random k
    and truncated backprop, plus the self-distillation loss.
