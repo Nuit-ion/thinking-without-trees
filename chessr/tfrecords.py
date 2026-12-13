@@ -90,6 +90,36 @@ _TRAIN_SPEC = {k: _SPEC[k] for k in ("tokens", "legal", "best", "wp")}
 _PV_SPEC = {"pv": tf.io.FixedLenFeature([PV_PLIES], tf.int64, default_value=[-1] * PV_PLIES)}
 _MPV_SPEC = {k: _SPEC[k] for k in ("mpv_moves", "mpv_wp")}
 
+# depth-labelled shards (scripts/label_depths.py): Stockfish's best move / win probability at
+# each of these depths, in this order
+SF_DEPTHS = (1, 2, 3, 4, 6, 8, 10, 12)
+_DEPTH_SPEC = {"sf_best": tf.io.FixedLenFeature([len(SF_DEPTHS)], tf.int64),
+               "sf_wp": tf.io.FixedLenFeature([len(SF_DEPTHS)], tf.float32)}
+
+
+def readout_columns(targets: list[str]) -> list[int]:
+    """Target names ("d1" .. "d12", or "db" for the shard's deepest answer) -> column in
+    sf_best / sf_wp, with -1 for "db"."""
+    cols = []
+    for t in targets:
+        if t == "db":
+            cols.append(-1)
+        elif t.startswith("d") and int(t[1:]) in SF_DEPTHS:
+            cols.append(SF_DEPTHS.index(int(t[1:])))
+        else:
+            raise ValueError(f"unknown readout target {t!r}; use db or d{SF_DEPTHS}")
+    return cols
+
+
+def readout_targets(f: dict, cols: list[int], n_value_bins: int):
+    """policy (B, R + 1): each readout's move, then the database's best (for metrics);
+    value (B, R, bins): each readout's HL-Gauss win-probability target."""
+    best = tf.cast(f["best"], tf.int32)
+    sf_best = tf.cast(f["sf_best"], tf.int32)
+    moves = [best if c < 0 else sf_best[:, c] for c in cols] + [best]
+    wps = [f["wp"] if c < 0 else f["sf_wp"][:, c] for c in cols]
+    return tf.stack(moves, axis=1), hl_gauss(tf.stack(wps, axis=1), n_value_bins)
+
 
 def soft_policy(mpv_moves: tf.SparseTensor, mpv_wp: tf.SparseTensor, batch, tau: float) -> tf.Tensor:
     """Dense (B, N_MOVES) target over the multi-PV moves: weight exp((wp - best_wp) / tau),
@@ -109,13 +139,17 @@ def soft_policy(mpv_moves: tf.SparseTensor, mpv_wp: tf.SparseTensor, batch, tau:
     return tf.tensor_scatter_nd_add(tf.zeros(tf.stack([batch, enc.N_MOVES])), idx, tf.gather_nd(w, coords))
 
 
-def parse_batch_fn(n_value_bins: int, with_pv: bool = False, soft_tau: float | None = None):
+def parse_batch_fn(n_value_bins: int, with_pv: bool = False, soft_tau: float | None = None,
+                   readouts: list[str] | None = None):
     """Vectorised version of parse_fn: parses a whole batch of serialized examples at once.
-    Several times faster than per-example parsing, which matters on Kaggle's 4 CPU cores."""
+    Several times faster than per-example parsing, which matters on Kaggle's 4 CPU cores.
+    readouts: per-readout target names (depth-matched Thinker; needs depth-labelled shards)."""
+    cols = readout_columns(readouts) if readouts else None
 
     def _parse(serialized):
         f = tf.io.parse_example(serialized, {**_TRAIN_SPEC, **(_PV_SPEC if with_pv else {}),
-                                             **(_MPV_SPEC if soft_tau else {})})
+                                             **(_MPV_SPEC if soft_tau else {}),
+                                             **(_DEPTH_SPEC if readouts else {})})
         tokens = tf.cast(tf.io.decode_raw(f["tokens"], tf.uint8, fixed_length=enc.N_TOKENS), tf.int32)
         # legal-move ids are int16 strings of varying length: decode zero-padded, then keep the valid prefix
         idx = tf.cast(tf.io.decode_raw(f["legal"], tf.int16, fixed_length=2 * _MAX_LEGAL), tf.int32)
@@ -133,6 +167,8 @@ def parse_batch_fn(n_value_bins: int, with_pv: bool = False, soft_tau: float | N
             targets["pv"] = tf.cast(f["pv"], tf.int32)   # -1 = no move at that ply
         if soft_tau:
             targets["policy"] = soft_policy(f["mpv_moves"], f["mpv_wp"], batch, soft_tau)
+        if readouts:
+            targets["policy"], targets["value"] = readout_targets(f, cols, n_value_bins)
         return inputs, targets
 
     return _parse
@@ -160,6 +196,7 @@ def dataset(
     seed: int | None = None,
     with_pv: bool = False,
     soft_tau: float | None = None,
+    readouts: list[str] | None = None,
 ) -> tf.data.Dataset:
     comp = _compression_of(pattern)
     files = tf.data.Dataset.list_files(pattern, shuffle=shuffle, seed=seed)
@@ -174,7 +211,7 @@ def dataset(
     if shuffle:
         ds = ds.shuffle(shuffle_buffer, seed=seed)
     ds = ds.batch(batch_size, drop_remainder=shuffle)
-    ds = ds.map(parse_batch_fn(n_value_bins, with_pv, soft_tau), num_parallel_calls=tf.data.AUTOTUNE)
+    ds = ds.map(parse_batch_fn(n_value_bins, with_pv, soft_tau, readouts), num_parallel_calls=tf.data.AUTOTUNE)
     return ds.prefetch(tf.data.AUTOTUNE)
 
 

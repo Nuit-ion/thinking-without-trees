@@ -17,6 +17,14 @@ Training (see train_baseline.py with "arch": "thinker"):
     ply by ply. The input pipeline hides plies beyond ceil(k / pv_loops_per_ply), so
     more loops are asked to see further ahead (pilot 1 showed loops freezing by k = 4
     when every k is graded alike).
+
+Depth-matched variant (probe 3, model config "readouts", e.g. [1, 2, 4, 8, 16, 32]):
+  * residual core (model config "residual"): s_i = s_{i-1} + delta(adapter([LN(s_{i-1}); e])),
+    so a loop that has nothing to add can leave the state alone instead of re-deriving it;
+  * one training pass runs max(readouts) loops and reads the heads out at every readout,
+    each graded against its own target (Stockfish at a matching depth: see
+    tfrecords.readout_targets). build_thinker_readouts gives that training model;
+    play_model() rebuilds the ordinary k-input model from the same layers for evaluation.
 """
 from __future__ import annotations
 
@@ -36,13 +44,19 @@ class RecurrentCore(layers.Layer):
     """Adapter + n shared blocks + state norm; `call(e, k)` runs the loop."""
 
     def __init__(self, d_model: int, n_heads: int, n_core: int = 4, ffn_mult: int = 4, dropout: float = 0.0,
-                 max_backprop: int = 8, init_noise: float = 0.0, distill: bool = True, **kw):
+                 max_backprop: int = 8, init_noise: float = 0.0, distill: bool = True, residual: bool = False,
+                 readouts: list[int] | None = None, **kw):
         super().__init__(**kw)
         self.d_model, self.n_heads, self.n_core, self.ffn_mult = d_model, n_heads, n_core, ffn_mult
         self.dropout, self.max_backprop, self.init_noise, self.distill = dropout, max_backprop, init_noise, distill
+        self.residual = residual
+        self.readouts = sorted(int(r) for r in readouts) if readouts else None
         self.adapter = layers.Dense(d_model, name="adapter")
         self.blocks = [TransformerBlock(d_model, n_heads, ffn_mult, dropout, name=f"core_{i}") for i in range(n_core)]
         self.state_ln = layers.LayerNormalization(epsilon=1e-5, name="state_ln")
+        # residual: the blocks' output becomes an update to the state, from a small start
+        self.delta = (layers.Dense(d_model, kernel_initializer=keras.initializers.RandomNormal(stddev=0.02),
+                                   name="delta") if residual else None)
         self.seed = keras.random.SeedGenerator(0)
 
     def build(self, e_shape, k_shape=None):
@@ -50,21 +64,21 @@ class RecurrentCore(layers.Layer):
         for b in self.blocks:
             b.build(e_shape)
         self.state_ln.build(e_shape)
+        if self.delta is not None:
+            self.delta.build(e_shape)
 
     def step(self, s, e, training=None):
+        if self.residual:   # the norm moves to the input; the state accumulates updates
+            h = self.adapter(ops.concatenate([self.state_ln(s), e], axis=-1))
+            for b in self.blocks:
+                h = b(h, training=training)
+            return s + self.delta(h)
         h = self.adapter(ops.concatenate([s, e], axis=-1))
         for b in self.blocks:
             h = b(h, training=training)
         return self.state_ln(h)
 
-    def run_free(self, s, e, n):
-        """n loops (n a traced scalar) with no gradient to anything."""
-        e = ops.stop_gradient(e)
-        s = ops.fori_loop(0, n, lambda i, st: ops.stop_gradient(self.step(st, e)), ops.stop_gradient(s))
-        return ops.stop_gradient(s)
-
-    def call(self, e, k, training=None):
-        k = ops.cast(ops.reshape(k, (-1,))[0], "int32")        # one loop count per batch
+    def start_state(self, e, training=None):
         s = ops.zeros_like(e)
         if self.init_noise:
             if training:   # a fresh draw per example and step
@@ -72,6 +86,39 @@ class RecurrentCore(layers.Layer):
             else:          # one fixed draw shared by every board, so a move never depends on the batch
                 noise = keras.random.normal((1,) + tuple(e.shape[1:]), stddev=self.init_noise, seed=1234)
             s = s + ops.cast(noise, e.dtype)
+        return s
+
+    def grad_loops(self) -> set[int]:
+        """Loops (1-based) that get gradients in a readout pass: the last max_backprop loops
+        before each readout. Every other loop runs, but its output enters the graph under
+        stop_gradient, so its activations are not kept."""
+        return {i for r in self.readouts for i in range(max(1, r - self.max_backprop + 1), r + 1)}
+
+    def run_readouts(self, e, training=None):
+        """Static unroll to max(readouts); returns the states at each readout, (B, R, T, d)."""
+        g = self.grad_loops()
+        s, out = self.start_state(e, training), []
+        for i in range(1, self.readouts[-1] + 1):
+            if i not in g:
+                s = ops.stop_gradient(s)
+                s = ops.stop_gradient(self.step(s, ops.stop_gradient(e), training=training))
+            else:
+                s = self.step(s, e, training=training)
+            if i in self.readouts:
+                out.append(s)
+        return ops.stack(out, axis=1)
+
+    def run_free(self, s, e, n):
+        """n loops (n a traced scalar) with no gradient to anything."""
+        e = ops.stop_gradient(e)
+        s = ops.fori_loop(0, n, lambda i, st: ops.stop_gradient(self.step(st, e)), ops.stop_gradient(s))
+        return ops.stop_gradient(s)
+
+    def call(self, e, k=None, training=None):
+        if k is None:     # readout pass (training model of the depth-matched variant)
+            return self.run_readouts(e, training)
+        k = ops.cast(ops.reshape(k, (-1,))[0], "int32")        # one loop count per batch
+        s = self.start_state(e, training)
         if not training:
             # inference: all k loops in one dynamic loop, no gradient bookkeeping
             s_k = ops.fori_loop(0, k, lambda i, st: self.step(st, e), s)
@@ -86,7 +133,9 @@ class RecurrentCore(layers.Layer):
         teacher = self.run_free(s, e, k) if self.distill else ops.stop_gradient(s)
         return s, teacher
 
-    def compute_output_spec(self, e, k, training=None):
+    def compute_output_spec(self, e, k=None, training=None):
+        if k is None:
+            return keras.KerasTensor((e.shape[0], len(self.readouts)) + tuple(e.shape[1:]), dtype=e.dtype)
         # two distinct tensors: returning one object twice makes the functional graph treat
         # student and teacher as the same output (the student would then read the teacher)
         return keras.KerasTensor(e.shape, dtype=e.dtype), keras.KerasTensor(e.shape, dtype=e.dtype)
@@ -94,7 +143,8 @@ class RecurrentCore(layers.Layer):
     def get_config(self):
         return {**super().get_config(), "d_model": self.d_model, "n_heads": self.n_heads, "n_core": self.n_core,
                 "ffn_mult": self.ffn_mult, "dropout": self.dropout, "max_backprop": self.max_backprop,
-                "init_noise": self.init_noise, "distill": self.distill}
+                "init_noise": self.init_noise, "distill": self.distill, "residual": self.residual,
+                "readouts": self.readouts}
 
 
 @keras.saving.register_keras_serializable(_PKG)
@@ -150,7 +200,8 @@ class LineHead(layers.Layer):
 
 
 THINKER_CFG = dict(d_model=256, n_prelude=2, n_core=4, n_heads=8, ffn_mult=4, dropout=0.0, d_policy=128,
-                   value_bins=64, max_backprop=8, init_noise=0.0, distill=True, pv_plies=0)
+                   value_bins=64, max_backprop=8, init_noise=0.0, distill=True, pv_plies=0,
+                   residual=False, readouts=None)
 
 
 def build_thinker(cfg: dict) -> keras.Model:
@@ -163,7 +214,8 @@ def build_thinker(cfg: dict) -> keras.Model:
     for i in range(cfg["n_prelude"]):
         e = TransformerBlock(d, cfg["n_heads"], cfg["ffn_mult"], cfg["dropout"], name=f"prelude_{i}")(e)
     s, teacher = RecurrentCore(d, cfg["n_heads"], cfg["n_core"], cfg["ffn_mult"], cfg["dropout"],
-                               cfg["max_backprop"], cfg["init_noise"], cfg["distill"], name="core")(e, k)
+                               cfg["max_backprop"], cfg["init_noise"], cfg["distill"], cfg["residual"],
+                               name="core")(e, k)
     final_ln = layers.LayerNormalization(epsilon=1e-5, name="final_ln")
     policy_head = PolicyHead(cfg["d_policy"], name="policy_head")
     value_head = ValueHead(d, cfg["value_bins"], name="value_head")
@@ -188,3 +240,81 @@ def build_thinker(cfg: dict) -> keras.Model:
 def mean_of_pred(y_true, y_pred):
     """Loss for the "distill" output: the model already computed the per-example KL."""
     return y_pred
+
+
+# --------------------------------------------------------------------------- depth-matched readouts
+def build_thinker_readouts(cfg: dict) -> keras.Model:
+    """Training model of the depth-matched variant: inputs tokens + legal, outputs
+    policy (B, R, N_MOVES) and value (B, R, bins), one row per readout in cfg["readouts"]."""
+    cfg = {**THINKER_CFG, **cfg}
+    if not cfg["readouts"]:
+        raise ValueError("model config needs readouts, e.g. [1, 2, 4, 8, 16, 32]")
+    d = cfg["d_model"]
+    tokens = keras.Input((enc.N_TOKENS,), dtype="int32", name="tokens")
+    legal = keras.Input((enc.N_MOVES,), dtype="float32", name="legal")
+    e = BoardEmbedding(d, name="embed")(tokens)
+    for i in range(cfg["n_prelude"]):
+        e = TransformerBlock(d, cfg["n_heads"], cfg["ffn_mult"], cfg["dropout"], name=f"prelude_{i}")(e)
+    states = RecurrentCore(d, cfg["n_heads"], cfg["n_core"], cfg["ffn_mult"], cfg["dropout"],
+                           cfg["max_backprop"], cfg["init_noise"], False, cfg["residual"], cfg["readouts"],
+                           name="core")(e)
+    final_ln = layers.LayerNormalization(epsilon=1e-5, name="final_ln")
+    policy_head = PolicyHead(cfg["d_policy"], name="policy_head")
+    value_head = ValueHead(d, cfg["value_bins"], name="value_head")
+    ps, vs = [], []
+    for r in range(len(cfg["readouts"])):          # the same heads read every readout
+        x = final_ln(states[:, r])
+        ps.append(policy_head(x[:, :64, :], legal))
+        vs.append(value_head(x))
+    outputs = {"policy": layers.Identity(name="policy", dtype="float32")(ops.stack(ps, axis=1)),
+               "value": layers.Identity(name="value", dtype="float32")(ops.stack(vs, axis=1))}
+    return keras.Model({"tokens": tokens, "legal": legal}, outputs, name="thinker_readouts")
+
+
+def play_model(readout_model: keras.Model) -> keras.Model:
+    """The ordinary k-input Thinker (policy (B, N_MOVES), value (B, bins)) built from a readout
+    model's own layers, so it shares their weights: any k, including past the last readout."""
+    g = readout_model.get_layer
+    tokens = keras.Input((enc.N_TOKENS,), dtype="int32", name="tokens")
+    legal = keras.Input((enc.N_MOVES,), dtype="float32", name="legal")
+    k = keras.Input((1,), dtype="int32", name="k")
+    e = g("embed")(tokens)
+    i = 0
+    while any(l.name == f"prelude_{i}" for l in readout_model.layers):
+        e = g(f"prelude_{i}")(e)
+        i += 1
+    s, _ = g("core")(e, k)
+    x = g("final_ln")(s)
+    outputs = {"policy": layers.Identity(name="policy", dtype="float32")(g("policy_head")(x[:, :64, :], legal)),
+               "value": layers.Identity(name="value", dtype="float32")(g("value_head")(x))}
+    return keras.Model({"tokens": tokens, "legal": legal, "k": k}, outputs, name="thinker_play")
+
+
+@keras.saving.register_keras_serializable(_PKG)
+class ReadoutPolicyLoss(keras.losses.Loss):
+    """Mean cross-entropy over readouts. y_true (B, R + 1) move ids: one target per readout,
+    then the database's best move (the last column is for metrics only)."""
+
+    def call(self, y_true, y_pred):
+        r = ops.shape(y_pred)[1]
+        y = ops.cast(y_true[:, :r], "int32")
+        logp = ops.log_softmax(ops.cast(y_pred, "float32"), axis=-1)
+        picked = ops.take_along_axis(logp, y[..., None], axis=-1)[..., 0]
+        return -ops.mean(picked, axis=-1)
+
+
+@keras.saving.register_keras_serializable(_PKG)
+class ReadoutAccuracy(keras.metrics.MeanMetricWrapper):
+    """Move accuracy of readout `index` against column `target` of y_true (-1: the database's
+    best move, i.e. the last column)."""
+
+    def __init__(self, index: int, target: int = -1, name=None, dtype=None):
+        self.index, self.target = index, target
+
+        def fn(y_true, y_pred):
+            y = ops.cast(y_true[:, target], "int32")
+            return ops.cast(ops.equal(ops.argmax(y_pred[:, index], axis=-1), y), "float32")
+        super().__init__(fn, name=name or f"acc_r{index}", dtype=dtype)
+
+    def get_config(self):
+        return {"index": self.index, "target": self.target, "name": self.name, "dtype": self.dtype}

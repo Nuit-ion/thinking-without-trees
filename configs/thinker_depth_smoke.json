@@ -1,0 +1,9 @@
+{
+  "arch": "thinker",
+  "model": {"d_model": 32, "n_prelude": 1, "n_core": 1, "n_heads": 4, "ffn_mult": 2, "d_policy": 16,
+            "value_bins": 16, "max_backprop": 2, "init_noise": 1.0, "distill": false,
+            "residual": true, "readouts": [1, 2, 4, 8]},
+  "train": {"batch_size": 64, "steps": 40, "eval_every": 20, "warmup_steps": 5, "lr": 1e-3,
+            "valid_batches": 4, "shuffle_buffer": 2000, "seed": 0, "verbose": 2,
+            "readout_targets": ["d1", "d4", "d12", "db"]}
+}

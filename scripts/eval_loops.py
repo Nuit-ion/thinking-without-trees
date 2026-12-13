@@ -42,7 +42,7 @@ def state_change(model, x: dict, n: int) -> list[float]:
         {**x, "k": np.ones((len(x["tokens"]), 1), np.int32)})
     s = np.zeros_like(e)
     if core.init_noise:   # the inference start: one fixed draw (as RecurrentCore.call)
-        s = s + np.asarray(keras.random.normal(e.shape, stddev=core.init_noise, seed=1234), e.dtype)
+        s = s + np.asarray(keras.random.normal((1,) + e.shape[1:], stddev=core.init_noise, seed=1234), e.dtype)
     out = []
     for _ in range(n):
         s2 = np.asarray(core.step(ops.convert_to_tensor(s), ops.convert_to_tensor(e)))

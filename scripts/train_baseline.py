@@ -5,6 +5,9 @@ Usage (local smoke test):
     python scripts/train_baseline.py --config configs/smoke.json --run smoke
 Kaggle / Colab (GPU):
     python scripts/train_baseline.py --config configs/baseline_10m.json --run baseline_v0 --mixed
+Depth-matched Thinker (model config "readouts", train config "readout_targets", depth-labelled
+shards): one pass runs max(readouts) loops and grades each readout against its own target;
+"val_policy_acc" is then the last readout's accuracy against the database's best move.
 Several GPUs: run with KERAS_BACKEND=jax; the global batch_size from the config is split evenly
 across all visible accelerators (keras.distribution.DataParallel). Checkpoints are backend-neutral
 .keras files, so a run started on TensorFlow can be resumed on JAX and vice versa.
@@ -32,7 +35,8 @@ import keras  # noqa: E402
 
 from chessr import paths, tfrecords  # noqa: E402
 from chessr.model import DEFAULT_CFG, build_baseline, expected_wp_error  # noqa: E402
-from chessr.thinker import THINKER_CFG, build_thinker, mean_of_pred  # noqa: E402
+from chessr.thinker import (THINKER_CFG, ReadoutAccuracy, ReadoutPolicyLoss, build_thinker,  # noqa: E402
+                            build_thinker_readouts, mean_of_pred)
 
 
 def with_loops(ds, k_fixed=None, median=8.0, sigma=0.6, k_min=1, k_max=64, loops_per_ply=None):
@@ -111,15 +115,20 @@ def main():
     bins = model_cfg["value_bins"]
     with_pv = bool(thinker and model_cfg.get("pv_plies"))
     soft_tau = tr.get("soft_policy_tau")   # None: one-hot best move; else multi-PV soft targets
+    readouts = model_cfg.get("readouts") if thinker else None
+    targets = tr.get("readout_targets") if readouts else None
+    if readouts and len(targets or []) != len(readouts):
+        sys.exit(f"readout_targets needs one target per readout {readouts}")
     shard_dirs = [d for d in a.shards.split(",") if d]
     train_ds = tfrecords.dataset([f"{d}/train-*.tfrecord*" for d in shard_dirs], tr["batch_size"], bins,
                                  shuffle_buffer=tr.get("shuffle_buffer", 200_000), seed=data_seed,
-                                 with_pv=with_pv, soft_tau=soft_tau)
+                                 with_pv=with_pv, soft_tau=soft_tau, readouts=targets)
     # validation always uses the first directory, so runs on bigger data stay comparable
     valid_ds = (tfrecords.dataset(f"{shard_dirs[0]}/valid-*.tfrecord*", tr["batch_size"], bins,
-                                  shuffle=False, repeat=False, with_pv=with_pv, soft_tau=soft_tau)
+                                  shuffle=False, repeat=False, with_pv=with_pv, soft_tau=soft_tau,
+                                  readouts=targets)
                 .take(tr.get("valid_batches", 50)).cache())
-    if thinker:
+    if thinker and not readouts:
         loops = tr.get("loops", {})
         lpp = tr.get("pv_loops_per_ply", 2) if with_pv else None
         train_ds = with_loops(train_ds, None, loops.get("median", 8), loops.get("sigma", 0.6),
@@ -152,6 +161,20 @@ def main():
         if step > 0 and restored == 0:
             # e.g. a mixed-precision checkpoint loaded without --mixed: the LR schedule would restart
             sys.exit("optimizer state was not restored; pass the same --mixed setting as the run that saved it")
+    elif readouts:
+        model = build_thinker_readouts(model_cfg)
+        last = len(readouts) - 1
+        # per readout: accuracy against its own target, and against the database's best move;
+        # "acc" (-> val_policy_acc, for best.keras) is the last readout against the database
+        metrics = [ReadoutAccuracy(last, -1, name="acc")]
+        for i, r in enumerate(readouts):
+            metrics += [ReadoutAccuracy(i, i, name=f"k{r}_own"), ReadoutAccuracy(i, -1, name=f"k{r}_db")]
+        model.compile(optimizer=opt,
+                      loss={"policy": ReadoutPolicyLoss(),
+                            "value": keras.losses.CategoricalCrossentropy(from_logits=True)},
+                      loss_weights={"policy": 1.0, "value": tr.get("value_weight", 1.0)},
+                      metrics={"policy": metrics})
+        initial_epoch = 0
     else:
         model = build_thinker(model_cfg) if thinker else build_baseline(model_cfg)
         policy_loss = (keras.losses.CategoricalCrossentropy(from_logits=True) if soft_tau

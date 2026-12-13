@@ -1,0 +1,101 @@
+"""Does thinking longer find deeper moves? Loop scaling on depth-labelled held-out positions.
+
+For each loop count k, move accuracy against the database's deepest answer and against
+Stockfish at each depth, on all positions and on the "depth matters" slice (Stockfish's depth-1
+and depth-12 moves differ). Works on a depth-matched (readout) checkpoint or an ordinary Thinker.
+
+    python scripts/eval_depth.py --model data/runs/thinker_depth_probe/last.keras \
+        --k 1,2,4,8,16,32,64 --n 4096 --out data/eval/depth_probe.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import numpy as np  # noqa: E402
+
+
+def load_play_model(path: str):
+    import keras
+    from chessr.thinker import play_model
+    m = keras.saving.load_model(path, compile=False)
+    names = {i.name for i in m.inputs}
+    if "k" in names:
+        return m
+    return play_model(m)
+
+
+def load_positions(pattern: str, n: int, batch: int):
+    import tensorflow as tf
+    from chessr import tfrecords
+    spec = {**tfrecords._TRAIN_SPEC, **tfrecords._DEPTH_SPEC}
+    parse = tfrecords.parse_batch_fn(64)
+    out = []
+    files = sorted(tf.io.gfile.glob(pattern))
+    ds = tf.data.TFRecordDataset(files, compression_type=tfrecords._compression_of(pattern)).batch(batch)
+    seen = 0
+    for raw in ds:
+        x, _ = parse(raw)
+        f = tf.io.parse_example(raw, spec)
+        out.append(({k: v.numpy() for k, v in x.items()}, f["best"].numpy(), f["sf_best"].numpy()))
+        seen += len(out[-1][1])
+        if seen >= n:
+            break
+    return out
+
+
+def main():
+    from chessr import paths
+    from chessr.tfrecords import SF_DEPTHS
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--k", default="1,2,4,8,16,32,64")
+    ap.add_argument("--n", type=int, default=4096)
+    ap.add_argument("--shards", default=str(paths.DATA / "shards_depth"))
+    ap.add_argument("--batch", type=int, default=256)
+    ap.add_argument("--out")
+    a = ap.parse_args()
+    ks = [int(x) for x in a.k.split(",")]
+
+    model = load_play_model(a.model)
+    batches = load_positions(f"{a.shards}/valid-*.tfrecord*", a.n, a.batch)
+    db = np.concatenate([b[1] for b in batches])[:a.n]
+    sf = np.concatenate([b[2] for b in batches])[:a.n]
+    hard = sf[:, 0] != sf[:, -1]          # depth 1 and depth 12 disagree
+
+    rows = []
+    for k in ks:
+        t0 = time.time()
+        moves = []
+        for x, _, _ in batches:
+            r = model.predict_on_batch({**x, "k": np.full((len(x["tokens"]), 1), k, np.int32)})
+            moves.append(np.asarray(r["policy"]).argmax(-1))
+        mv = np.concatenate(moves)[:a.n]
+        row = {"k": k, "db_all": float((mv == db).mean()), "db_hard": float((mv[hard] == db[hard]).mean()),
+               "seconds": round(time.time() - t0, 1)}
+        for j, d in enumerate(SF_DEPTHS):
+            row[f"sf{d}"] = float((mv == sf[:, j]).mean())
+        rows.append(row)
+        print(f"k={k:>3}  vs deepest: all {row['db_all']*100:5.2f}%  depth-matters {row['db_hard']*100:5.2f}%  |  "
+              + "  ".join(f"d{d} {row[f'sf{d}']*100:4.1f}" for d in SF_DEPTHS), flush=True)
+    ref = {f"sf{d}_db_all": float((sf[:, j] == db).mean()) for j, d in enumerate(SF_DEPTHS)}
+    ref.update({f"sf{d}_db_hard": float((sf[hard, j] == db[hard]).mean()) for j, d in enumerate(SF_DEPTHS)})
+    print("Stockfish itself vs deepest (all / depth-matters): "
+          + "  ".join(f"d{d} {ref[f'sf{d}_db_all']*100:.1f}/{ref[f'sf{d}_db_hard']*100:.1f}" for d in SF_DEPTHS))
+    res = {"model": a.model, "n": int(len(db)), "n_hard": int(hard.sum()), "rows": rows, "stockfish": ref}
+    if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps(res, indent=2))
+
+
+if __name__ == "__main__":
+    main()

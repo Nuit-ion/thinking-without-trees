@@ -94,3 +94,39 @@ def test_noise_start_is_repeatable_at_inference():
     x, _ = _batch(4, np.random.default_rng(2))
     a, b = m.predict_on_batch(x), m.predict_on_batch(x)
     np.testing.assert_allclose(a["policy"], b["policy"])
+
+
+def test_readout_model_trains_and_matches_the_play_model(tmp_path):
+    """Depth-matched variant: every weight trains from the multi-readout loss; after a
+    save/load, the k-input play model built from the same layers gives each readout's answer."""
+    from chessr.thinker import ReadoutAccuracy, ReadoutPolicyLoss, build_thinker_readouts, play_model
+    cfg = dict(TINY, residual=True, readouts=[1, 2, 4, 6], max_backprop=2)
+    m = build_thinker_readouts(cfg)
+    m.compile(optimizer=keras.optimizers.AdamW(1e-3),
+              loss={"policy": ReadoutPolicyLoss(), "value": keras.losses.CategoricalCrossentropy(from_logits=True)},
+              metrics={"policy": [ReadoutAccuracy(3, -1, name="acc")]})
+    rng = np.random.default_rng(0)
+    x, _ = _batch(1, rng)
+    x = {"tokens": x["tokens"], "legal": x["legal"]}
+    y = {"policy": np.zeros((B, 5), "int32"), "value": np.full((B, 4, 16), 1 / 16, "float32")}
+    before = [np.array(v) for v in m.trainable_variables]
+    out = m.train_on_batch(x, y, return_dict=True)
+    assert np.isfinite(out["loss"])
+    stuck = [v.path for v, b in zip(m.trainable_variables, before) if np.array_equal(np.array(v), b)]
+    assert not stuck, stuck
+    assert m.get_layer("core").grad_loops() == {1, 2, 3, 4, 5, 6}
+    m.save(tmp_path / "m.keras")
+    m2 = keras.saving.load_model(tmp_path / "m.keras")
+    ro = m2.predict_on_batch(x)
+    pm = play_model(m2)
+    for i, k in enumerate([1, 2, 4, 6]):
+        p = pm.predict_on_batch({**x, "k": np.full((B, 1), k, "int32")})
+        mask = x["legal"] > 0
+        np.testing.assert_allclose(np.where(mask, p["policy"], 0), np.where(mask, ro["policy"][:, i], 0), atol=1e-4)
+        np.testing.assert_allclose(p["value"], ro["value"][:, i], atol=1e-4)
+
+
+def test_readout_gradient_window_skips_middle_loops():
+    from chessr.thinker import RecurrentCore
+    c = RecurrentCore(32, 4, 1, max_backprop=8, readouts=[1, 2, 4, 8, 16, 32])
+    assert c.grad_loops() == set(range(1, 17)) | set(range(25, 33))
