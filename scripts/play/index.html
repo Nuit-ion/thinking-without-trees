@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Play the model</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #14161a; --panel: #1d2026; --line: #2c3038; --text: #e6e8ec; --muted: #8b919c;
+    --light: #e9dcc3; --dark: #a9825d; --accent: #6fb3ff; --sel: rgba(111,179,255,.55);
+    --last: rgba(255, 214, 102, .45); --check: rgba(235, 77, 75, .75);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { display: flex; gap: 24px; padding: 24px; justify-content: center; flex-wrap: wrap; }
+  .boardwrap { display: flex; gap: 10px; }
+  .evalbar { width: 14px; border-radius: 4px; background: #2a2a2a; position: relative; overflow: hidden; }
+  .evalbar .w { position: absolute; left: 0; right: 0; bottom: 0; background: #f1f1f1; transition: height .35s; }
+  .evalbar.flipped .w { top: 0; bottom: auto; }
+  #board { display: grid; grid-template-columns: repeat(8, 1fr);
+           width: min(78vh, 92vw, 640px); aspect-ratio: 1; border-radius: 6px; overflow: hidden;
+           box-shadow: 0 10px 40px rgba(0,0,0,.45); user-select: none; }
+  .sq { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
+  .sq.last::before, .sq.sel::before, .sq.check::before { content: ""; position: absolute; inset: 0; }
+  .sq.last::before { background: var(--last); }
+  .sq.sel::before { background: var(--sel); }
+  .sq.check::before { background: radial-gradient(circle, var(--check) 0%, transparent 72%); }
+  .sq.target::after { content: ""; position: absolute; width: 30%; height: 30%; border-radius: 50%;
+                      background: rgba(20, 30, 50, .28); }
+  .sq.target.occ::after { width: 92%; height: 92%; background: transparent;
+                          border: 5px solid rgba(20, 30, 50, .3); }
+  .pc { position: relative; z-index: 1; font-size: calc(min(78vh, 92vw, 640px) / 8 * .78);
+        line-height: 1; font-family: "Segoe UI Symbol", "DejaVu Sans", "Noto Sans Symbols 2", serif; }
+  .pc.w { color: #fbfbf8; text-shadow: 0 0 1px #222, 0 0 2px #222, 0 1px 1px #000; }
+  .pc.b { color: #1d1d1f; text-shadow: 0 0 1px #eee8; }
+  .coord { position: absolute; font-size: 11px; font-weight: 600; opacity: .7; z-index: 1; }
+  .coord.f { right: 4px; bottom: 2px; } .coord.r { left: 4px; top: 2px; }
+  .sq.l .coord { color: var(--dark); } .sq.d .coord { color: var(--light); }
+
+  aside { width: 340px; display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  h1 { font-size: 17px; margin: 0 0 2px; } h2 { font-size: 12px; margin: 0 0 10px; color: var(--muted);
+       text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button, select { background: #272b33; color: var(--text); border: 1px solid #383d47; border-radius: 7px;
+                   padding: 7px 12px; font: inherit; cursor: pointer; }
+  button:hover { background: #30353f; } button.primary { background: #2f5d8f; border-color: #3d73ad; }
+  button:disabled { opacity: .45; cursor: default; }
+  #status { font-weight: 600; min-height: 20px; }
+  #status.thinking { color: var(--accent); }
+  .wp { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+  .wp b { font-size: 26px; font-variant-numeric: tabular-nums; }
+  .cand { display: grid; grid-template-columns: 58px 1fr 48px; gap: 8px; align-items: center;
+          font-variant-numeric: tabular-nums; padding: 3px 0; }
+  .cand .bar { height: 8px; background: #2a2f38; border-radius: 4px; overflow: hidden; }
+  .cand .bar i { display: block; height: 100%; background: var(--accent); }
+  .cand.played span:first-child { color: var(--accent); font-weight: 700; }
+  .cand span:last-child { text-align: right; color: var(--muted); }
+  #moves { max-height: 190px; overflow-y: auto; font-variant-numeric: tabular-nums;
+           display: grid; grid-template-columns: 34px 1fr 1fr; row-gap: 2px; }
+  #moves .n { color: var(--muted); }
+  #moves .cur { color: var(--accent); font-weight: 700; }
+  .empty { color: var(--muted); font-style: italic; }
+  label { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="boardwrap">
+    <div class="evalbar" id="evalbar" title="Model's win probability, from White's side"><div class="w" id="evalw" style="height:50%"></div></div>
+    <div id="board"></div>
+  </div>
+  <aside>
+    <div class="card">
+      <h1>Play the model</h1>
+      <div class="sub" id="modelname">loading…</div>
+      <div class="sub">No search: one look at the board per move.</div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <label>You play</label>
+        <select id="side"><option value="white">White</option><option value="black">Black</option></select>
+        <label>Promote to</label>
+        <select id="promo"><option value="q">Queen</option><option value="r">Rook</option>
+          <option value="b">Bishop</option><option value="n">Knight</option></select>
+      </div>
+      <div class="row" id="krow" style="margin-bottom:10px; display:none">
+        <label>Loops k</label>
+        <select id="k"><option>1</option><option>2</option><option>4</option><option selected>8</option>
+          <option>16</option><option>32</option><option>64</option></select>
+      </div>
+      <div class="row">
+        <button class="primary" id="new">New game</button>
+        <button id="undo">Undo</button>
+        <button id="flip">Flip</button>
+        <button id="copy" title="Copy the game as PGN">Copy PGN</button>
+      </div>
+    </div>
+    <div class="card">
+      <div id="status">…</div>
+    </div>
+    <div class="card">
+      <h2>What it was thinking</h2>
+      <div class="wp"><b id="wpv">–</b><span class="sub" id="wpl">its chance to win, before its last move</span></div>
+      <div id="cands"><div class="empty">Make a move.</div></div>
+    </div>
+    <div class="card">
+      <h2>Moves</h2>
+      <div id="moves"><div class="empty" style="grid-column:1/-1">No moves yet.</div></div>
+    </div>
+  </aside>
+</main>
+<script>
+const GLYPH = {k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟︎"};
+let S = null, moves = [], flipped = false, sel = null, busy = false, human = "white";
+const $ = id => document.getElementById(id);
+
+async function post(ms) {
+  busy = true; render();
+  try {
+    const r = await fetch("/api/state", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({moves: ms, model_color: human === "white" ? "black" : "white", k: +$("k").value})});
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    S = j; moves = j.moves; sel = null;
+    if (j.thought) showThought(j.thought);
+  } catch (e) { $("status").textContent = "Error: " + e.message; }
+  busy = false; render();
+}
+
+function showThought(t) {
+  const wp = t.wp;   // side to move = the model
+  $("wpv").textContent = Math.round(wp * 100) + "%";
+  const whiteWp = human === "white" ? 1 - wp : wp;
+  $("evalw").style.height = (whiteWp * 100).toFixed(1) + "%";
+  $("cands").innerHTML = t.top.map(c =>
+    `<div class="cand ${c.uci === t.best ? "played" : ""}"><span>${c.san}</span>
+     <div class="bar"><i style="width:${(c.p * 100).toFixed(1)}%"></i></div><span>${(c.p * 100).toFixed(1)}%</span></div>`).join("");
+}
+
+function squares() {
+  const files = "abcdefgh", out = [];
+  for (let r = 7; r >= 0; r--) for (let f = 0; f < 8; f++) out.push(files[f] + (r + 1));
+  return flipped ? out.reverse() : out;
+}
+
+function render() {
+  const b = $("board"); b.innerHTML = "";
+  const last = S && S.last ? [S.last.slice(0, 2), S.last.slice(2, 4)] : [];
+  const targets = sel && S ? S.legal.filter(m => m.startsWith(sel)).map(m => m.slice(2, 4)) : [];
+  const kingSq = S && S.check ? Object.keys(S.pieces).find(s => S.pieces[s] === (S.turn === "white" ? "K" : "k")) : null;
+  squares().forEach((sq, i) => {
+    const f = "abcdefgh".indexOf(sq[0]), r = +sq[1] - 1;
+    const d = document.createElement("div");
+    d.className = "sq " + ((f + r) % 2 ? "l" : "d");
+    if (last.includes(sq)) d.classList.add("last");
+    if (sq === sel) d.classList.add("sel");
+    if (sq === kingSq) d.classList.add("check");
+    const pc = S && S.pieces[sq];
+    if (targets.includes(sq)) d.classList.add("target", ...(pc ? ["occ"] : []));
+    if (pc) {
+      const s = document.createElement("span");
+      s.className = "pc " + (pc === pc.toUpperCase() ? "w" : "b");
+      s.textContent = GLYPH[pc.toLowerCase()];
+      d.appendChild(s);
+    }
+    if (Math.floor(i / 8) === 7) d.insertAdjacentHTML("beforeend", `<span class="coord f">${sq[0]}</span>`);
+    if (i % 8 === 0) d.insertAdjacentHTML("beforeend", `<span class="coord r">${sq[1]}</span>`);
+    d.onclick = () => click(sq);
+    b.appendChild(d);
+  });
+  $("evalbar").classList.toggle("flipped", flipped);
+  // status
+  const st = $("status"); st.className = "";
+  if (!S) st.textContent = "Loading…";
+  else if (busy) { st.textContent = "The model is looking at the board…"; st.className = "thinking"; }
+  else if (S.status) {
+    let who = "";
+    if (S.status === "checkmate") who = (S.turn === human ? "The model wins" : "You win") + " by checkmate.";
+    st.textContent = who || S.status.charAt(0).toUpperCase() + S.status.slice(1) + ".";
+  } else st.textContent = S.turn === human ? (S.check ? "Check! Your move." : "Your move.") : "Model to move.";
+  // move list
+  const mv = $("moves");
+  if (!S || !S.sans.length) mv.innerHTML = '<div class="empty" style="grid-column:1/-1">No moves yet.</div>';
+  else {
+    let h = "";
+    for (let i = 0; i < S.sans.length; i += 2) {
+      const cur = j => j === S.sans.length - 1 ? ' class="cur"' : "";
+      h += `<span class="n">${i / 2 + 1}.</span><span${cur(i)}>${S.sans[i]}</span><span${cur(i + 1)}>${S.sans[i + 1] || ""}</span>`;
+    }
+    mv.innerHTML = h; mv.scrollTop = mv.scrollHeight;
+  }
+  $("undo").disabled = busy || !moves.length;
+  $("new").disabled = busy;
+}
+
+function click(sq) {
+  if (!S || busy || S.status || S.turn !== human) return;
+  const mine = p => p && (p === p.toUpperCase()) === (human === "white");
+  if (sel) {
+    let m = S.legal.find(x => x.slice(0, 4) === sel + sq && (x.length === 4 || x[4] === $("promo").value));
+    if (m) return post([...moves, m]);
+  }
+  sel = mine(S.pieces[sq]) && sel !== sq ? sq : null;
+  render();
+}
+
+function newGame() {
+  human = $("side").value; flipped = human === "black";
+  $("wpv").textContent = "–"; $("evalw").style.height = "50%";
+  $("cands").innerHTML = '<div class="empty">' + (human === "white" ? "Make a move." : "…") + "</div>";
+  post([]);
+}
+
+$("new").onclick = newGame;
+$("flip").onclick = () => { flipped = !flipped; render(); };
+$("undo").onclick = () => {
+  let ms = moves.slice(0, -1);
+  if (ms.length % 2 !== (human === "white" ? 0 : 1)) ms = ms.slice(0, -1);
+  $("cands").innerHTML = '<div class="empty">Undone.</div>';
+  post(ms);
+};
+$("copy").onclick = () => {
+  if (!S) return;
+  let pgn = `[White "${human === "white" ? "Human" : "Model"}"]\n[Black "${human === "black" ? "Human" : "Model"}"]\n\n`;
+  S.sans.forEach((s, i) => pgn += (i % 2 ? "" : (i / 2 + 1) + ". ") + s + " ");
+  navigator.clipboard.writeText(pgn.trim()).then(() => { $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy PGN", 1200); });
+};
+fetch("/api/info").then(r => r.json()).then(i => {
+  $("modelname").textContent = "Model: " + i.model;
+  if (i.looped) $("krow").style.display = "flex";
+});
+newGame();
+</script>
+</body>
+</html>
