@@ -67,9 +67,11 @@ class RecurrentCore(layers.Layer):
         k = ops.cast(ops.reshape(k, (-1,))[0], "int32")        # one loop count per batch
         s = ops.zeros_like(e)
         if self.init_noise:
-            # training: a fresh draw each step; inference: one fixed draw, so play is repeatable
-            seed = self.seed if training else 1234
-            s = s + ops.cast(keras.random.normal(ops.shape(e), stddev=self.init_noise, seed=seed), e.dtype)
+            if training:   # a fresh draw per example and step
+                noise = keras.random.normal(ops.shape(e), stddev=self.init_noise, seed=self.seed)
+            else:          # one fixed draw shared by every board, so a move never depends on the batch
+                noise = keras.random.normal((1,) + tuple(e.shape[1:]), stddev=self.init_noise, seed=1234)
+            s = s + ops.cast(noise, e.dtype)
         if not training:
             # inference: all k loops in one dynamic loop, no gradient bookkeeping
             s_k = ops.fori_loop(0, k, lambda i, st: self.step(st, e), s)
@@ -79,7 +81,8 @@ class RecurrentCore(layers.Layer):
         n_grad = ops.minimum(k, b)
         for j in range(b):                                       # last <= b loops, with gradient
             active = ops.greater_equal(j, b - n_grad)
-            s = ops.where(active, self.step(s, e, training=training), s)
+            # cond, not where: a skipped loop (k < b) costs nothing instead of a full step
+            s = ops.cond(active, lambda s=s: self.step(s, e, training=training), lambda s=s: s)
         teacher = self.run_free(s, e, k) if self.distill else ops.stop_gradient(s)
         return s, teacher
 

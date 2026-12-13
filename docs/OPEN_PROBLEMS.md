@@ -210,8 +210,9 @@ source that supports this?
   per loop, learning efficiency.
 
 ### P10. Smaller limitations
-- Chess960 castling ("king takes own rook") is outside the move vocabulary, so the
-  generalisation test uses only Chess960 positions where both sides have lost castling rights.
+- Chess960 castling: *corrected after review* - "king takes own rook" moves along the first
+  rank are already in the vocabulary (it holds every same-rank pair), so Chess960 castling can
+  be encoded; the loader still needs `chess960=True` for Shredder-FEN castling rights.
 - The line head has no legality mask (legal moves are only known for the current position, not for later plies).
 - Grant eligibility: some compute grants exclude undergraduates or need a faculty lead.
 

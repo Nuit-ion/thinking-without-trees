@@ -91,7 +91,13 @@ def main():
     (run_dir / "config.json").write_text(json.dumps(
         {"arch": "thinker" if thinker else "baseline", "model": model_cfg, "train": tr}, indent=2))
 
-    keras.utils.set_random_seed(tr.get("seed", 0))
+    # a resumed run must not replay the data order from step 0: offset the seeds by the step
+    resume_step = 0
+    if a.resume and (run_dir / "state.json").exists() and (run_dir / "last.keras").exists():
+        st = json.loads((run_dir / "state.json").read_text())
+        resume_step = int(st.get("step", st["epoch"] * tr["eval_every"]))
+    data_seed = tr.get("seed", 0) + resume_step
+    keras.utils.set_random_seed(data_seed)
     if a.mixed:
         keras.mixed_precision.set_global_policy("mixed_float16")
     backend = keras.backend.backend()
@@ -104,13 +110,14 @@ def main():
 
     bins = model_cfg["value_bins"]
     with_pv = bool(thinker and model_cfg.get("pv_plies"))
+    soft_tau = tr.get("soft_policy_tau")   # None: one-hot best move; else multi-PV soft targets
     shard_dirs = [d for d in a.shards.split(",") if d]
     train_ds = tfrecords.dataset([f"{d}/train-*.tfrecord*" for d in shard_dirs], tr["batch_size"], bins,
-                                 shuffle_buffer=tr.get("shuffle_buffer", 200_000), seed=tr.get("seed", 0),
-                                 with_pv=with_pv)
+                                 shuffle_buffer=tr.get("shuffle_buffer", 200_000), seed=data_seed,
+                                 with_pv=with_pv, soft_tau=soft_tau)
     # validation always uses the first directory, so runs on bigger data stay comparable
     valid_ds = (tfrecords.dataset(f"{shard_dirs[0]}/valid-*.tfrecord*", tr["batch_size"], bins,
-                                  shuffle=False, repeat=False, with_pv=with_pv)
+                                  shuffle=False, repeat=False, with_pv=with_pv, soft_tau=soft_tau)
                 .take(tr.get("valid_batches", 50)).cache())
     if thinker:
         loops = tr.get("loops", {})
@@ -147,7 +154,9 @@ def main():
             sys.exit("optimizer state was not restored; pass the same --mixed setting as the run that saved it")
     else:
         model = build_thinker(model_cfg) if thinker else build_baseline(model_cfg)
-        losses = {"policy": keras.losses.SparseCategoricalCrossentropy(from_logits=True),
+        policy_loss = (keras.losses.CategoricalCrossentropy(from_logits=True) if soft_tau
+                       else keras.losses.SparseCategoricalCrossentropy(from_logits=True))
+        losses = {"policy": policy_loss,
                   "value": keras.losses.CategoricalCrossentropy(from_logits=True)}
         weights = {"policy": 1.0, "value": tr.get("value_weight", 1.0)}
         if thinker:
@@ -159,7 +168,8 @@ def main():
             optimizer=opt,
             loss=losses,
             loss_weights=weights,
-            metrics={"policy": [keras.metrics.SparseCategoricalAccuracy(name="acc")],
+            metrics={"policy": [keras.metrics.CategoricalAccuracy(name="acc") if soft_tau
+                                else keras.metrics.SparseCategoricalAccuracy(name="acc")],
                      "value": [keras.metrics.MeanMetricWrapper(expected_wp_error, name="wp_err")]},
         )
         initial_epoch = 0

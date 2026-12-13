@@ -114,11 +114,15 @@ class PUCT:
         root.expand(moves, priors, value)
         evals, done = 1, 0
         board = board.copy()             # pushed and popped along each playout
+        # Batching collects several leaves before any of them is expanded. With a small budget
+        # that turns the search into a one-move fan-out (every playout stops at a root child),
+        # so budgets up to 64 nodes evaluate one leaf at a time.
+        batch_size = 1 if nodes <= 64 else self.cfg.batch_size
 
         while done < nodes:
             batch: list[tuple[list, Node, chess.Board]] = []
             pending: set[int] = set()
-            while len(batch) < self.cfg.batch_size and done + len(batch) < nodes:
+            while len(batch) < batch_size and done + len(batch) < nodes:
                 node, path = root, []
                 while node.moves is not None and node.terminal is None:
                     i = self._select(node)

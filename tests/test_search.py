@@ -62,3 +62,21 @@ def test_with_a_real_model(tmp_path):
     board = chess.Board("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3")
     res = PUCT(model_evaluator(player), SearchConfig(batch_size=8)).run(board, nodes=48)
     assert res.move in board.legal_moves and res.nodes == 48 and -1 <= res.value <= 1
+
+
+def test_small_budget_searches_below_the_root():
+    """With 8 nodes the search must expand a root child and look at its replies, not only
+    fan out over root moves (batching used to cap small searches at depth 1)."""
+    import chess
+    from chessr.search import PUCT, SearchConfig
+
+    def uniform(boards):
+        out = []
+        for b in boards:
+            moves = list(b.legal_moves)
+            out.append((moves, np.full(len(moves), 1.0 / len(moves)), 0.0))
+        return out
+
+    res = PUCT(uniform, SearchConfig(batch_size=16)).run(chess.Board(), 8)
+    assert res.nodes == 8
+    assert len(res.pv) >= 2

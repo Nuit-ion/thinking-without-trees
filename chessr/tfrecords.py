@@ -88,14 +88,34 @@ def parse_fn(n_value_bins: int):
 _MAX_LEGAL = 256  # the most legal moves in any chess position is 218
 _TRAIN_SPEC = {k: _SPEC[k] for k in ("tokens", "legal", "best", "wp")}
 _PV_SPEC = {"pv": tf.io.FixedLenFeature([PV_PLIES], tf.int64, default_value=[-1] * PV_PLIES)}
+_MPV_SPEC = {k: _SPEC[k] for k in ("mpv_moves", "mpv_wp")}
 
 
-def parse_batch_fn(n_value_bins: int, with_pv: bool = False):
+def soft_policy(mpv_moves: tf.SparseTensor, mpv_wp: tf.SparseTensor, batch, tau: float) -> tf.Tensor:
+    """Dense (B, N_MOVES) target over the multi-PV moves: weight exp((wp - best_wp) / tau),
+    normalised. Near-ties share probability; a move tau * 3 worse gets about 5% of the best's
+    weight. A position with one PV gets a one-hot target."""
+    moves = tf.cast(tf.sparse.to_dense(mpv_moves, default_value=-1), tf.int32)
+    wp = tf.sparse.to_dense(mpv_wp, default_value=-1e9)
+    # the deepest analysis's first PV wins exact ties, so the target's top move is the label's
+    wp = wp + 1e-4 * tf.one_hot(0, tf.shape(wp)[1])
+    valid = moves >= 0
+    best = tf.reduce_max(tf.where(valid, wp, -1e9), axis=1, keepdims=True)
+    w = tf.where(valid, tf.exp((wp - best) / tau), 0.0)
+    w = w / tf.reduce_sum(w, axis=1, keepdims=True)
+    coords = tf.where(valid)
+    rows = tf.cast(coords[:, 0], tf.int32)
+    idx = tf.stack([rows, tf.gather_nd(moves, coords)], axis=1)
+    return tf.tensor_scatter_nd_add(tf.zeros(tf.stack([batch, enc.N_MOVES])), idx, tf.gather_nd(w, coords))
+
+
+def parse_batch_fn(n_value_bins: int, with_pv: bool = False, soft_tau: float | None = None):
     """Vectorised version of parse_fn: parses a whole batch of serialized examples at once.
     Several times faster than per-example parsing, which matters on Kaggle's 4 CPU cores."""
 
     def _parse(serialized):
-        f = tf.io.parse_example(serialized, {**_TRAIN_SPEC, **(_PV_SPEC if with_pv else {})})
+        f = tf.io.parse_example(serialized, {**_TRAIN_SPEC, **(_PV_SPEC if with_pv else {}),
+                                             **(_MPV_SPEC if soft_tau else {})})
         tokens = tf.cast(tf.io.decode_raw(f["tokens"], tf.uint8, fixed_length=enc.N_TOKENS), tf.int32)
         # legal-move ids are int16 strings of varying length: decode zero-padded, then keep the valid prefix
         idx = tf.cast(tf.io.decode_raw(f["legal"], tf.int16, fixed_length=2 * _MAX_LEGAL), tf.int32)
@@ -111,6 +131,8 @@ def parse_batch_fn(n_value_bins: int, with_pv: bool = False):
         targets = {"policy": tf.cast(f["best"], tf.int32), "value": hl_gauss(f["wp"], n_value_bins)}
         if with_pv:
             targets["pv"] = tf.cast(f["pv"], tf.int32)   # -1 = no move at that ply
+        if soft_tau:
+            targets["policy"] = soft_policy(f["mpv_moves"], f["mpv_wp"], batch, soft_tau)
         return inputs, targets
 
     return _parse
@@ -137,6 +159,7 @@ def dataset(
     shuffle_buffer: int = 200_000,
     seed: int | None = None,
     with_pv: bool = False,
+    soft_tau: float | None = None,
 ) -> tf.data.Dataset:
     comp = _compression_of(pattern)
     files = tf.data.Dataset.list_files(pattern, shuffle=shuffle, seed=seed)
@@ -151,7 +174,7 @@ def dataset(
     if shuffle:
         ds = ds.shuffle(shuffle_buffer, seed=seed)
     ds = ds.batch(batch_size, drop_remainder=shuffle)
-    ds = ds.map(parse_batch_fn(n_value_bins, with_pv), num_parallel_calls=tf.data.AUTOTUNE)
+    ds = ds.map(parse_batch_fn(n_value_bins, with_pv, soft_tau), num_parallel_calls=tf.data.AUTOTUNE)
     return ds.prefetch(tf.data.AUTOTUNE)
 
 

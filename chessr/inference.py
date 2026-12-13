@@ -52,8 +52,15 @@ class ModelPlayer:
         n_bins = self.model.output["value"].shape[-1]
         self.centers = (np.arange(n_bins, dtype=np.float32) + 0.5) / n_bins
 
+    BUCKETS = (1, 16, 64, 256, 512)
+
     def evaluate(self, boards: list[chess.Board]):
-        """Returns (policy logits over the vocab, side-to-move win prob) for each board."""
+        """Returns (policy logits over the vocab, side-to-move win prob) for each board.
+        Batches are padded to a few fixed sizes so the compiled graph is reused, not rebuilt for
+        every new batch size (puzzle scoring shrinks its batch as puzzles finish)."""
+        n = len(boards)
+        size = next((b for b in self.BUCKETS if b >= n), n)
+        boards = list(boards) + [boards[-1]] * (size - n)
         tokens = np.stack([enc.encode_board(b) for b in boards]).astype(np.int32)
         legal = np.zeros((len(boards), enc.N_MOVES), np.float32)
         for i, b in enumerate(boards):
@@ -65,7 +72,7 @@ class ModelPlayer:
         v = np.asarray(out["value"], np.float64)
         v = np.exp(v - v.max(-1, keepdims=True))
         wp = (v / v.sum(-1, keepdims=True)) @ self.centers
-        return np.asarray(out["policy"]), wp
+        return np.asarray(out["policy"])[:n], wp[:n]
 
     def best_moves(self, boards: list[chess.Board], batch: int = 512) -> list[tuple[chess.Move, float]]:
         res = []
