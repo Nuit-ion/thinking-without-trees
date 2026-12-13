@@ -160,6 +160,69 @@ M1 first: a one-token change that fixes the known blind spot. Then M4, the resea
 M2 and M3 are run as comparisons, to show whether a longer explicit history adds anything that
 a compact memory does not.
 
+## Track S: a private, persistent scratchpad
+
+**Idea.** Today the Thinker loops, plays its move and throws its thinking away. With a
+scratchpad it plays its move *and* writes notes into a small private memory. On its next turn it
+sees the board and its own notes, so it can keep a plan across moves instead of rebuilding one
+from scratch each time. The scratchpad is never supervised and never shown to anyone: the model
+decides what to write.
+
+**How it differs from M4.** M4 carries the whole latent state over: implicit, as large as the
+board representation, and always on. The scratchpad is a separate, small memory (for example
+16 slots of width `d_model`) that the model reads and writes on purpose, can partly overwrite,
+and can probe on its own. M4 is the simple baseline the scratchpad must beat.
+
+### Design
+- **Slots:** S learned vectors at the start of each game; S around 16.
+- **Read:** the board tokens *cross-attend* to the scratchpad inside the core loops, rather
+  than the scratchpad being concatenated to the input. When the notes no longer fit the board,
+  the model can attend away from them.
+- **Write:** after the last loop, each slot attends to the final latent state and proposes new
+  contents. A per-slot gate mixes old and new: `slot ← g · new + (1 − g) · old`. A gate near 1
+  throws the old plan away; near 0 keeps it. This is the guard against tunnel vision, where a
+  plan survives after the opponent's move has wrecked it.
+- **Private:** no loss on the scratchpad's contents. Only the moves and values it helps produce
+  are graded.
+
+### Training: gradients across turns
+If each move is trained on its own, the model has no reason to write anything useful: the notes
+are never graded, so they become noise that it learns to ignore. Training therefore unrolls
+whole stretches of games: 4–8 of the model's own moves (8–16 plies), with backpropagation
+through the scratchpad across them, truncated at the window's start. The notes written at move
+*t* are graded by whether they improve the moves at *t + 2*, *t + 4* and so on.
+
+One caveat shapes what we can expect. With supervised labels (Stockfish's best move for each
+position), the correct answer at *t + 2* depends only on the board at *t + 2*. The notes cannot
+carry information the board lacks; they can only carry *finished thinking*, so less work is
+needed on later moves. Supervised training therefore tests "does the scratchpad let it reuse
+earlier thought?". Real planning, where a plan's worth only shows several moves later, needs
+reinforcement learning or self-play, which is where Phase 3 (the Hunter league) comes in. Track S
+is designed so the same scratchpad can be trained further with RL later.
+
+Data: whole games with labels, the same data as Track M.
+
+### Measurements
+- **Reuse at fixed compute:** strength at k = 2, 4, 8 with the scratchpad against the same
+  weights with the scratchpad cleared every move. If k = 4 with notes plays like k = 8 without,
+  the notes carry real thought.
+- **Planning probe:** linear probes on the scratchpad written at move *t*, predicting the move
+  the model actually plays at *t + 2* and the piece it will move next. A probe that beats one
+  trained on the board alone shows the notes hold a plan, not just a summary.
+- **Plan-break test:** game stretches where the opponent's reply refutes the model's evident
+  plan (taken from games where the evaluation swings). Compare accuracy on the move after the
+  refutation with notes, with notes cleared, and for M4. The scratchpad must not do worse than
+  cleared notes; the write gates should open, which can be measured directly.
+- **Foreign-notes test:** start a game stretch with the notes from a different game. Count how
+  many moves until play is back to normal. A model that checks its notes against the board
+  recovers in one or two moves.
+- **Side effect:** the repetition test set from Track M. Notes can record "we have been here
+  before", so the scratchpad may fix the repetition blind spot without being told to.
+
+### Order
+After the M1 and M4 runs, on the same game data and the pilot architecture. S = 16 slots, a
+4-move window first, then 8 if gradients stay stable.
+
 ## Order of work
 
 1. Finish the baseline. Evaluate it searchless (E1 tools) and calibrate search (E2).
@@ -169,6 +232,8 @@ a compact memory does not.
 5. Variants, then the main run and seeds. Repeat the suite on the final model.
 6. Track M (memory): build the game data, then M1, then M4, with M2 and M3 as comparisons.
    It can start once the pilot has passed the gate, in parallel with step 5.
+7. Track S (scratchpad), after M4, on the same game data. Later trained further with RL in
+   Phase 3.
 
 If the pilot curve is flat beyond k = 8, apply the research plan's fallbacks before scaling up:
 more distillation weight, a wider core, input re-injection variants. E3 and E5 then help show

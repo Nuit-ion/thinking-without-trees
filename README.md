@@ -102,4 +102,6 @@ loop scaling, latent thinking against tree search at equal FLOPs, adaptive compu
 generalisation (Chess960, studies, fortresses), concept probes and learning efficiency.
 It also adds a memory track: the model cannot see that a position has occurred before, so it
 can walk into a draw by repetition. The track compares ways to give it memory of the game, up
-to carrying the Thinker's latent state from one move to the next.
+to carrying the Thinker's latent state from one move to the next. A second track gives the Thinker a
+private, persistent scratchpad: it writes notes after each move and reads them on its next
+turn, trained across several moves at once so the notes are worth keeping.
