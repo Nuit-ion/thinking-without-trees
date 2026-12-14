@@ -37,6 +37,7 @@ from chessr import paths, tfrecords  # noqa: E402
 from chessr.model import DEFAULT_CFG, build_baseline, expected_wp_error  # noqa: E402
 from chessr.thinker import (THINKER_CFG, ReadoutAccuracy, ReadoutPolicyLoss, build_thinker,  # noqa: E402
                             build_thinker_readouts, mean_of_pred)
+from chessr.scratchpad import SCRATCH_CFG, PlyAccuracy, build_scratch_thinker  # noqa: E402
 
 
 def with_loops(ds, k_fixed=None, median=8.0, sigma=0.6, k_min=1, k_max=64, loops_per_ply=None):
@@ -82,7 +83,9 @@ def main():
 
     cfg = json.loads(Path(a.config).read_text())
     thinker = cfg.get("arch", "baseline") == "thinker"
-    model_cfg = {**(THINKER_CFG if thinker else DEFAULT_CFG), **cfg.get("model", {})}
+    scratch = thinker and bool(cfg.get("model", {}).get("pad_plies"))   # probe 4: line scratchpad
+    base_cfg = SCRATCH_CFG if scratch else THINKER_CFG if thinker else DEFAULT_CFG
+    model_cfg = {**base_cfg, **cfg.get("model", {})}
     tr = cfg["train"]
     run_dir = paths.RUNS / a.run
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -113,7 +116,7 @@ def main():
     print(f"backend: {backend}  devices: {devices or 'default'}  global batch: {tr['batch_size']}", flush=True)
 
     bins = model_cfg["value_bins"]
-    with_pv = bool(thinker and model_cfg.get("pv_plies"))
+    with_pv = bool(thinker and (model_cfg.get("pv_plies") or scratch))
     soft_tau = tr.get("soft_policy_tau")   # None: one-hot best move; else multi-PV soft targets
     readouts = model_cfg.get("readouts") if thinker else None
     targets = tr.get("readout_targets") if readouts else None
@@ -128,6 +131,12 @@ def main():
                                   shuffle=False, repeat=False, with_pv=with_pv, soft_tau=soft_tau,
                                   readouts=targets)
                 .take(tr.get("valid_batches", 50)).cache())
+    if scratch:   # the shards keep PV_PLIES plies of the line; the scratchpad may use fewer
+        n_pad = model_cfg["pad_plies"]
+        if n_pad > tfrecords.PV_PLIES:
+            sys.exit(f"pad_plies {n_pad} > the {tfrecords.PV_PLIES} plies the shards keep")
+        cut = lambda x, y: (x, {**y, "pv": y["pv"][:, :n_pad]})  # noqa: E731
+        train_ds, valid_ds = train_ds.map(cut), valid_ds.map(cut)
     if thinker and not readouts:
         loops = tr.get("loops", {})
         lpp = tr.get("pv_loops_per_ply", 2) if with_pv else None
@@ -162,18 +171,21 @@ def main():
             # e.g. a mixed-precision checkpoint loaded without --mixed: the LR schedule would restart
             sys.exit("optimizer state was not restored; pass the same --mixed setting as the run that saved it")
     elif readouts:
-        model = build_thinker_readouts(model_cfg)
+        model = build_scratch_thinker(model_cfg) if scratch else build_thinker_readouts(model_cfg)
         last = len(readouts) - 1
         # per readout: accuracy against its own target, and against the database's best move;
         # "acc" (-> val_policy_acc, for best.keras) is the last readout against the database
         metrics = [ReadoutAccuracy(last, -1, name="acc")]
         for i, r in enumerate(readouts):
             metrics += [ReadoutAccuracy(i, i, name=f"k{r}_own"), ReadoutAccuracy(i, -1, name=f"k{r}_db")]
-        model.compile(optimizer=opt,
-                      loss={"policy": ReadoutPolicyLoss(),
-                            "value": keras.losses.CategoricalCrossentropy(from_logits=True)},
-                      loss_weights={"policy": 1.0, "value": tr.get("value_weight", 1.0)},
-                      metrics={"policy": metrics})
+        losses = {"policy": ReadoutPolicyLoss(), "value": keras.losses.CategoricalCrossentropy(from_logits=True)}
+        weights = {"policy": 1.0, "value": tr.get("value_weight", 1.0)}
+        all_metrics = {"policy": metrics}
+        if scratch:   # the written line, graded against Stockfish's (pv_weight 0: the control)
+            losses["pv"] = keras.losses.SparseCategoricalCrossentropy(from_logits=True, ignore_class=-1)
+            weights["pv"] = tr.get("pv_weight", 1.0)
+            all_metrics["pv"] = [PlyAccuracy(p, name=f"ply{p}") for p in range(model_cfg["pad_plies"])]
+        model.compile(optimizer=opt, loss=losses, loss_weights=weights, metrics=all_metrics)
         initial_epoch = 0
     else:
         model = build_thinker(model_cfg) if thinker else build_baseline(model_cfg)

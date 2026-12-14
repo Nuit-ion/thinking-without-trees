@@ -2,7 +2,10 @@
 
 For each loop count k, move accuracy against the database's deepest answer and against
 Stockfish at each depth, on all positions and on the "depth matters" slice (Stockfish's depth-1
-and depth-12 moves differ). Works on a depth-matched (readout) checkpoint or an ordinary Thinker.
+and depth-12 moves differ). Works on a depth-matched (readout) checkpoint, a scratchpad
+checkpoint (probe 4) or an ordinary Thinker. For a scratchpad model it also reports the line it
+wrote: each ply's agreement with Stockfish's line, and the "first guess" (ply 0, written after
+loops_per_ply loops) against the deepest answer, to compare with the final policy.
 
     python scripts/eval_depth.py --model data/runs/thinker_depth_probe/last.keras \
         --k 1,2,4,8,16,32,64 --n 4096 --out data/eval/depth_probe.json
@@ -29,6 +32,7 @@ def load_play_model(path: str):
     import zipfile
 
     import keras
+    import chessr.scratchpad  # noqa: F401  (registers the scratchpad layers for loading)
     from chessr.thinker import play_model
     # GPU runs save mixed-precision models; rebuild in float32 (CPUs only emulate float16)
     with zipfile.ZipFile(path) as z:
@@ -44,7 +48,7 @@ def load_play_model(path: str):
 def load_positions(pattern: str, n: int, batch: int):
     import tensorflow as tf
     from chessr import tfrecords
-    spec = {**tfrecords._TRAIN_SPEC, **tfrecords._DEPTH_SPEC}
+    spec = {**tfrecords._TRAIN_SPEC, **tfrecords._DEPTH_SPEC, **tfrecords._PV_SPEC}
     parse = tfrecords.parse_batch_fn(64)
     out = []
     files = sorted(tf.io.gfile.glob(pattern))
@@ -53,7 +57,8 @@ def load_positions(pattern: str, n: int, batch: int):
     for raw in ds:
         x, _ = parse(raw)
         f = tf.io.parse_example(raw, spec)
-        out.append(({k: v.numpy() for k, v in x.items()}, f["best"].numpy(), f["sf_best"].numpy()))
+        out.append(({k: v.numpy() for k, v in x.items()}, f["best"].numpy(), f["sf_best"].numpy(),
+                    f["pv"].numpy()))
         seen += len(out[-1][1])
         if seen >= n:
             break
@@ -77,23 +82,37 @@ def main():
     batches = load_positions(f"{a.shards}/valid-*.tfrecord*", a.n, a.batch)
     db = np.concatenate([b[1] for b in batches])[:a.n]
     sf = np.concatenate([b[2] for b in batches])[:a.n]
+    pv = np.concatenate([b[3] for b in batches])[:a.n]
     hard = sf[:, 0] != sf[:, -1]          # depth 1 and depth 12 disagree
 
     rows = []
     for k in ks:
         t0 = time.time()
-        moves = []
-        for x, _, _ in batches:
+        moves, lines = [], []
+        for x, *_ in batches:
             r = model.predict_on_batch({**x, "k": np.full((len(x["tokens"]), 1), k, np.int32)})
             moves.append(np.asarray(r["policy"]).argmax(-1))
+            if "pv" in r:
+                lines.append(np.asarray(r["pv"]).argmax(-1))
         mv = np.concatenate(moves)[:a.n]
         row = {"k": k, "db_all": float((mv == db).mean()), "db_hard": float((mv[hard] == db[hard]).mean()),
                "seconds": round(time.time() - t0, 1)}
+        if lines:   # scratchpad: the line written so far (unwritten plies are all-zero logits)
+            ln = np.concatenate(lines)[:a.n]
+            written = np.asarray(r["pv"]).std(-1).max(0) > 0          # plies with any logits
+            row["first_all"] = float((ln[:, 0] == db).mean()) if written[0] else None
+            row["first_hard"] = float((ln[hard, 0] == db[hard]).mean()) if written[0] else None
+            row["ply_acc"] = [float((ln[pv[:, p] >= 0, p] == pv[pv[:, p] >= 0, p]).mean()) if written[p] else None
+                              for p in range(ln.shape[1])]
         for j, d in enumerate(SF_DEPTHS):
             row[f"sf{d}"] = float((mv == sf[:, j]).mean())
         rows.append(row)
         print(f"k={k:>3}  vs deepest: all {row['db_all']*100:5.2f}%  depth-matters {row['db_hard']*100:5.2f}%  |  "
               + "  ".join(f"d{d} {row[f'sf{d}']*100:4.1f}" for d in SF_DEPTHS), flush=True)
+        if row.get("first_all") is not None:
+            print(f"       first guess (ply 0): all {row['first_all']*100:5.2f}%  depth-matters "
+                  f"{row['first_hard']*100:5.2f}%  |  line plies vs Stockfish: "
+                  + " ".join("--" if v is None else f"{v*100:.1f}" for v in row["ply_acc"]), flush=True)
     ref = {f"sf{d}_db_all": float((sf[:, j] == db).mean()) for j, d in enumerate(SF_DEPTHS)}
     ref.update({f"sf{d}_db_hard": float((sf[hard, j] == db[hard]).mean()) for j, d in enumerate(SF_DEPTHS)})
     print("Stockfish itself vs deepest (all / depth-matters): "

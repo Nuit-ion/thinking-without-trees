@@ -1,0 +1,9 @@
+{
+  "arch": "thinker",
+  "model": {"d_model": 256, "n_prelude": 2, "n_core": 1, "n_heads": 8, "ffn_mult": 4, "d_policy": 128,
+            "value_bins": 64, "init_noise": 1.0, "readouts": [2, 4, 8, 16], "pad_plies": 8, "loops_per_ply": 2},
+  "train": {"batch_size": 1024, "steps": 8000, "eval_every": 1000, "warmup_steps": 500, "lr": 4e-4,
+            "weight_decay": 0.01, "clipnorm": 1.0, "value_weight": 1.0, "valid_batches": 20,
+            "shuffle_buffer": 500000, "seed": 0, "verbose": 2, "pv_weight": 0.0,
+            "readout_targets": ["db", "db", "db", "db"]}
+}

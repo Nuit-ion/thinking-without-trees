@@ -275,6 +275,9 @@ def play_model(readout_model: keras.Model) -> keras.Model:
     """The ordinary k-input Thinker (policy (B, N_MOVES), value (B, bins)) built from a readout
     model's own layers, so it shares their weights: any k, including past the last readout."""
     g = readout_model.get_layer
+    if hasattr(g("core"), "n_plies"):                  # scratchpad Thinker (probe 4)
+        from .scratchpad import scratch_play_model
+        return scratch_play_model(readout_model)
     tokens = keras.Input((enc.N_TOKENS,), dtype="int32", name="tokens")
     legal = keras.Input((enc.N_MOVES,), dtype="float32", name="legal")
     k = keras.Input((1,), dtype="int32", name="k")
