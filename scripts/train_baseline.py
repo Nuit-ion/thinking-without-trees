@@ -8,6 +8,8 @@ Kaggle / Colab (GPU):
 Depth-matched Thinker (model config "readouts", train config "readout_targets", depth-labelled
 shards): one pass runs max(readouts) loops and grades each readout against its own target;
 "val_policy_acc" is then the last readout's accuracy against the database's best move.
+Scratchpad Thinker (probe 4, model config "pad_plies"): the same readout pass, plus the line the
+model writes into its scratchpad as a "pv" output, graded against Stockfish's line (pv_weight).
 Several GPUs: run with KERAS_BACKEND=jax; the global batch_size from the config is split evenly
 across all visible accelerators (keras.distribution.DataParallel). Checkpoints are backend-neutral
 .keras files, so a run started on TensorFlow can be resumed on JAX and vice versa.

@@ -138,6 +138,32 @@ learn. The next design should give each loop something checkable to do: write a 
 line and read it back (Track S, the scratchpad), or be trained on outcomes rather than
 imitation.
 
+### Probe 4: write the line into a scratchpad and read it back (built, not yet run)
+
+Within one move, not across moves: Track S below keeps notes between moves, this probe keeps
+them between loops. Model (`chessr/scratchpad.py`): probe 3's residual 1-layer core, plus 8
+scratchpad slots that sit beside the 68 board tokens as extra input. Every 2 loops the model
+reads one move of its line from the board tokens (ply 0 after loop 2, ply 1 after loop 4, ...)
+and writes it into the next slot as a probability-weighted move embedding. Every later loop
+sees the notes written so far. Odd plies are the opponent's replies; only ply 0 is masked to
+legal moves, since the later positions are imagined. One training pass runs 16 loops, all
+with gradient, and reads the move and value out at 2, 4, 8 and 16 loops, each graded against
+the database's best move, as in probe 3's control.
+
+- **Probe** (`configs/thinker_scratch_probe.json`): ply p is also graded against move p of
+  Stockfish's line (`pv_weight` 1). The model is never fed the true line: it reads back only
+  what it wrote, so the final answer cannot copy the label.
+- **Control** (`configs/thinker_scratch_control.json`): the same model and compute, with the
+  line unsupervised (`pv_weight` 0). The scratchpad is still written, but nothing says what
+  to write.
+
+Same data, seed and evaluation as probe 3 (`shards_depth`, `scripts/eval_depth.py`, which now
+also reports the first guess and each ply's agreement with Stockfish's line).
+**Pass mark:** on the depth-matters slice, accuracy rises by at least 2 points from k = 4 to
+k = 16, the final answer beats the probe's own first guess (ply 0), and the probe beats the
+control. If the line's later plies stay near chance, the model is not tracking the imagined
+position; the next step would then be to also grade the board after each written move.
+
 ## The evaluation suite: is it reasoning?
 
 ### E1. Thinking that scales (the gate)
