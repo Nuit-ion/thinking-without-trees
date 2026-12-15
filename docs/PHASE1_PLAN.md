@@ -138,7 +138,7 @@ learn. The next design should give each loop something checkable to do: write a 
 line and read it back (Track S, the scratchpad), or be trained on outcomes rather than
 imitation.
 
-### Probe 4: write the line into a scratchpad and read it back (built, not yet run)
+### Probe 4: write the line into a scratchpad and read it back (stopped at step 5k, 2026-12-15)
 
 Within one move, not across moves: Track S below keeps notes between moves, this probe keeps
 them between loops. Model (`chessr/scratchpad.py`): probe 3's residual 1-layer core, plus 8
@@ -163,6 +163,35 @@ also reports the first guess and each ply's agreement with Stockfish's line).
 k = 16, the final answer beats the probe's own first guess (ply 0), and the probe beats the
 control. If the line's later plies stay near chance, the model is not tracking the imagined
 position; the next step would then be to also grade the board after each written move.
+
+**Result.** Both runs: 3.53M parameters, 258-289 ms/step on an A100, stopped at step 5k like
+probe 3. Move accuracy against the deepest answer, 8,192 held-out positions:
+
+| k | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| Probe, all | 35.34% | 36.96% | 37.22% | **37.41%** | 37.35% | 37.30% |
+| Control, all | 33.26% | 34.44% | 34.40% | 34.57% | 34.59% | 34.53% |
+| Probe, depth matters | 25.39% | 27.18% | 27.51% | **27.84%** | 27.68% | 27.71% |
+| Control, depth matters | 24.57% | 25.14% | 25.08% | 25.32% | 25.45% | 25.34% |
+
+The probe's first guess (ply 0, written after 2 loops): 36.17% all, 26.16% depth matters.
+Its written line against Stockfish's, ply 0 to 7: 36.2, 18.6, 10.0, 9.0, 6.9, 6.4, 5.2, 5.1%.
+The control's notes never match a move after ply 0 (0.0-0.1%).
+
+- **Gate (k = 4 to 16, +2 points on depth matters): fails**, +0.17. The loops settle by k = 8.
+- **Final answer beats the first guess:** yes, +1.5 points on depth matters. But the readout
+  at k = 2 already scores 27.18% from the same state, so most of that gap is the heads.
+- **Probe beats control:** yes, by 2.2-2.8 points at every k, including k = 1, before any
+  note exists. Much of the lead is the line acting as extra supervision.
+- **New:** from k = 1 to 8 the probe gains 2.45 points on depth matters (control 0.88,
+  probe 3's control 0). Loops now help until about 8 instead of 4, and the probe is the
+  strongest Phase 1 model so far (37.4% overall against probe 3's 34.9%).
+
+**Reading.** The plateau at k = 8 coincides with the line turning to noise: from ply 4 on
+(loops 8-16) the written moves are 5-7% accurate, so later notes carry little. Two ways to
+extend the useful range: make the imagined line more accurate (grade the board after each
+written move, so the model must track the imagined position), or train on outcomes (RL), so
+the target is winning rather than imitating a label the model already reaches at k = 8.
 
 ## The evaluation suite: is it reasoning?
 
