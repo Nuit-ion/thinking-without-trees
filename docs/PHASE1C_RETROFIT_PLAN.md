@@ -257,8 +257,9 @@ run might reach level. Nothing here suggests it would pull ahead.
 **The control is the strongest model so far:** +7.3 Elo [3.9, 10.9] above probe 6 at k = 1, so about
 28 above the baseline.
 
-**Reading.** Seven probes have now trained loops to imitate Stockfish's move, and none beat
-a plain single pass. Imitation does not reward thinking here. The next test changes the
+**Reading.** Seven runs have now trained loops to imitate Stockfish. In all of them extra loops
+stopped helping by about 8, and in both that could be compared fairly with a single pass (probes 6
+and 7) loops did not beat it. Imitation does not seem to reward thinking here. The next test changes the
 target: learning from wins (`PHASE1B_RL_PLAN.md`), again with a no-loop control.
 
 ## Not used: the route if probe 6 had passed
