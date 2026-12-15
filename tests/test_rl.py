@@ -71,7 +71,7 @@ def test_learns_to_win_from_results_alone(k):
     except FileNotFoundError:
         pytest.skip("no Stockfish here")
     keras.utils.set_random_seed(0)
-    learner = Learner(build_retrofit(CFG), lr=3e-3, temperature=1.0, warmup=5)
+    learner = Learner(build_retrofit(CFG), lr=2e-3, temperature=1.0, warmup=5, value_weight=0.02)
     rng, n = np.random.default_rng(0), [0]
 
     def spec():
@@ -80,7 +80,7 @@ def test_learns_to_win_from_results_alone(k):
     arena = Arena(spec, sf, workers=1, group=32, max_groups=2, max_plies=1, rep=True)
     won = []
     try:
-        for _ in range(14):
+        for _ in range(20):
             rec, games = Recorder(), []
             arena.run(learner.picker(k), 256, rec.on_batch, lambda r: (rec.on_game(r), games.append(r)))
             s = rec.samples(1.0)
@@ -89,7 +89,7 @@ def test_learns_to_win_from_results_alone(k):
     finally:
         arena.close()
     print(won)
-    assert won[0] < 0.25 and won[-1] > 0.8
+    assert won[0] < 0.25 and np.mean(won[-4:]) > 0.85
 
 
 def test_forecast_only_rounds_leave_the_play_alone():
@@ -107,6 +107,30 @@ def test_forecast_only_rounds_leave_the_play_alone():
     assert abs(up[0]["kl"]) < 1e-5 and abs(up[-1]["kl"]) < 1e-5 and up[-1]["clipped"] == 0   # playing = training pass
     assert up[-1]["value"] < up[0]["value"]
     assert learner.update(s, 3, 32, rng, epochs=4)["kl"] > 1e-4                              # now the policy moves
+
+
+def test_gradients_in_parts_equal_the_whole_batch():
+    keras.utils.set_random_seed(0)
+    m = build_retrofit(CFG)
+    rng = np.random.default_rng(0)
+    n = 32
+    legal = np.full((n, MAX_LEGAL), -1, np.int16)
+    legal[:, :20] = np.sort(rng.integers(0, enc.N_MOVES, (n, 20)), axis=1)
+    t = np.zeros((n, 68), np.uint8)
+    t[:, :64] = rng.integers(0, 13, (n, 64))
+    after = []
+    for micro in (1, 4):
+        le = Learner(m, lr=1e-3, warmup=1, micro=micro)
+        a, logp, v = (np.asarray(x) for x in le.picker(2)(t, legal))
+        s = dict(tokens=t, legal=legal, action=np.sort(legal[:, :20])[:, 3], logp=np.full(n, -3.0, "float32"),
+                 adv=np.linspace(-1, 1, n, dtype="float32"), ret=np.linspace(0, 1, n, dtype="float32"))
+        for _ in range(3):
+            le.update(s, 2, n, np.random.default_rng(1))
+        after.append([np.asarray(x) for x in le.tv])
+    moved = max(np.abs(x - np.asarray(v.value)).max() for x, v in zip(after[0], m.trainable_variables))
+    assert moved > 1e-4
+    for x, y in zip(*after):
+        np.testing.assert_allclose(x, y, atol=moved / 20)
 
 
 def test_positions_are_really_mate_in_one():

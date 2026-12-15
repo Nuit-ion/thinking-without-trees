@@ -13,7 +13,24 @@ from pathlib import Path
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from chessr import paths  # noqa: E402
+import chess  # noqa: E402
+
+from chessr import encoding as enc, paths  # noqa: E402
+
+
+def possible(key: str) -> bool:
+    """A position a game could reach, by piece counts and python-chess's checks, with a legal move.
+    The database has a few that are not (more than 32 men, 9 pawns); Stockfish 19 quits on them."""
+    b = enc.board_from_fen(key)
+    if not b.is_valid() or not any(b.generate_legal_moves()):
+        return False
+    for c in chess.COLORS:
+        n = {p: len(b.pieces(p, c)) for p in chess.PIECE_TYPES}
+        promoted = (max(n[chess.KNIGHT] - 2, 0) + max(n[chess.BISHOP] - 2, 0) + max(n[chess.ROOK] - 2, 0)
+                    + max(n[chess.QUEEN] - 1, 0))
+        if promoted + n[chess.PAWN] > 8:
+            return False
+    return True
 
 
 def main():
@@ -44,7 +61,8 @@ def main():
             for fen, wp in zip(x["fen"].numpy(), x["wp"].numpy()):
                 key = " ".join(fen.decode().split()[:4])
                 men = sum(c.isalpha() for c in key.split()[0])
-                if 0.35 <= wp <= 0.65 and men >= a.min_men and key not in banned and key not in pos:
+                if 0.35 <= wp <= 0.65 and men >= a.min_men and key not in banned and key not in pos \
+                        and possible(key):
                     pos.add(key)
                     n += 1
                     if n >= per:

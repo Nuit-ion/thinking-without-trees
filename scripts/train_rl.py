@@ -28,9 +28,12 @@ import numpy as np  # noqa: E402
 
 from chessr import paths  # noqa: E402
 
-DEFAULTS = dict(k=1, rounds=36, games=2048, batch=1024, lr=3e-5, warmup=200, temperature=0.5, lam=0.95, clip=0.2,
-                max_kl=0.02, epochs=1, value_weight=0.25, entropy_weight=0.0, value_rounds=2, selfplay=0.5,
-                sf_nodes=[30, 100, 300, 1000, 3000], starts="rl/starts.epd", keep_every=6, seed=0)
+# value_weight is small on purpose: measured on real games, the forecast's gradient in the shared
+# layers is 8 times the policy's, so at 0.25 it, not winning, decided how the play changed. The
+# value head itself still learns at full speed (Adam ignores the scale of its own loss).
+DEFAULTS = dict(k=1, rounds=36, games=2048, batch=1024, lr=1e-5, warmup=200, temperature=0.5, lam=0.95, clip=0.2,
+                max_kl=0.02, epochs=1, value_weight=0.02, entropy_weight=0.0, value_rounds=2, selfplay=0.5,
+                sf_nodes=[30, 100, 300, 1000, 3000], starts="rl/starts.epd", keep_every=6, seed=0, micro=1)
 
 
 class Opponents:
@@ -87,8 +90,10 @@ def main():
     if not all(starts):
         sys.exit("the start file needs openings and positions (scripts/make_rl_starts.py)")
     opponents = Opponents(cfg, starts, rng, state["scores"])
-    learner = Learner(load_for_rl(path, a.precision), cfg["lr"], cfg["temperature"], cfg["clip"], cfg["value_weight"],
-                      cfg["entropy_weight"], cfg["warmup"], seed=cfg["seed"] + state["round"])
+    model = load_for_rl(path, a.precision)
+    model.get_layer("core").max_loops = cfg["k"]       # memory for the loops used, not the most it ever had
+    learner = Learner(model, cfg["lr"], cfg["temperature"], cfg["clip"], cfg["value_weight"],
+                      cfg["entropy_weight"], cfg["warmup"], seed=cfg["seed"] + state["round"], micro=cfg["micro"])
     if a.resume and (run / "optimizer.npz").exists():
         z = np.load(run / "optimizer.npz")
         learner.ov = [learner._jax.numpy.asarray(z[f"a{i}"]) for i in range(len(learner.ov))]

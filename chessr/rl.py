@@ -82,18 +82,20 @@ def load_for_rl(path: str | Path, precision: str = "float32") -> keras.Model:
         cfg = z.read("config.json").decode()
     for old in ("mixed_float16", "mixed_bfloat16"):
         cfg = cfg.replace(f'"{old}"', f'"{precision}"')
+    # before building: the layers inside a block or the loop core follow the global policy
+    keras.config.set_dtype_policy(precision)
     m = keras.saving.deserialize_keras_object(json.loads(cfg))
     m.load_weights(str(path))
     if "k" not in m.input:
         raise ValueError("needs a model with a loop-count input (retrofit config with max_loops)")
-    keras.config.set_dtype_policy(precision)
     return retrofit.add_repetition_input(m)
 
 
 class Learner:
     def __init__(self, model: keras.Model, lr: float, temperature: float = 0.5, clip: float = 0.2,
                  value_weight: float = 0.5, entropy_weight: float = 0.0, warmup: int = 100, clipnorm: float = 1.0,
-                 seed: int = 0):
+                 seed: int = 0, micro: int = 1):
+        """micro: compute each batch's gradient in this many parts, to save memory."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -142,7 +144,16 @@ class Learner:
 
         @jax.jit
         def train_step(tv, ov, b, k, policy_on):
-            (_, m), g = jax.value_and_grad(loss_fn, has_aux=True)(tv, b, k, policy_on)
+            def part(x):
+                (_, m), g = jax.value_and_grad(loss_fn, has_aux=True)(tv, x, k, policy_on)
+                return m, g
+            if micro == 1:
+                m, g = part(b)
+            else:
+                parts = {q: v.reshape(micro, v.shape[0] // micro, *v.shape[1:]) for q, v in b.items()}
+                total, _ = jax.lax.scan(lambda acc, x: (jax.tree.map(jnp.add, acc, part(x)), None),
+                                        jax.tree.map(lambda a: jnp.zeros(a.shape, a.dtype), jax.eval_shape(part, jax.tree.map(lambda v: v[0], parts))), parts)
+                m, g = jax.tree.map(lambda a: a / micro, total)
             # forecast-only rounds move the value head alone: through the shared layers they
             # would change the policy with nothing to hold it
             g = [x if own else x * policy_on for x, own in zip(g, in_value_head)]
@@ -162,7 +173,8 @@ class Learner:
         n = len(s["adv"]) // batch * batch
         if not n:
             raise ValueError(f"{len(s['adv'])} moves are not enough for one batch of {batch}")
-        adv = (s["adv"] - s["adv"].mean()) / (s["adv"].std() + 1e-6)
+        adv = (s["adv"] - s["adv"].mean()) / max(s["adv"].std(), 0.1)   # floor: when every
+        # game ends alike there is little to learn, and noise must not be blown up into a signal
         data, log, stop = {**{q: s[q] for q in ("tokens", "legal", "action", "logp", "ret")}, "adv": adv}, [], False
         for _ in range(epochs):
             order = rng.permutation(len(adv))[:n]
