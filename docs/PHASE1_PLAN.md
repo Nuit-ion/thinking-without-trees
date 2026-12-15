@@ -232,6 +232,8 @@ when the run stopped (0.2% at 1k steps, 6.7% at 3k, 19.6% at 5k), so 5k steps ma
 short to learn the moves' consequences; and a 1-layer core gets only one loop to apply a
 move. Both are cheap to test: train longer, or give each ply more loops.
 
+**Next (draft):** train on winning with a free, ungraded scratchpad: `docs/PHASE1B_RL_PLAN.md`.
+
 ## The evaluation suite: is it reasoning?
 
 ### E1. Thinking that scales (the gate)
