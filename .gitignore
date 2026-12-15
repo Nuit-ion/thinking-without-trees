@@ -8,3 +8,8 @@ __pycache__/
 kaggle/sessions/
 # private drafts (grant applications)
 docs/grants/
+
+# cloud/lightning.py
+engine/
+rl_results.zip
+run.log
