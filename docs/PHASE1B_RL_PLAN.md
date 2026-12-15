@@ -50,9 +50,11 @@ vector from a learned write head. Freer, but the write head starts from scratch.
   - Stockfish 19 at 30, 100 and 300 nodes, with the rung chosen so the model scores about
     30-70% (a game it always loses or always wins teaches nothing).
   Never full-strength Stockfish.
-- **Ending a game:** checkmate, stalemate, the usual draw rules, or adjudication after 60
-  plies: Stockfish at depth 10 scores the final position; win probability above 0.75 is a
-  win, below 0.25 a loss, otherwise a draw.
+- **Ending a game:** only by the rules: checkmate, stalemate, repetition, the 50-move rule or
+  too little material, plus a draw at 300 plies. Stockfish never scores a game. (Changed
+  2026-12-15: the first draft had it judge positions after 60 plies, which would have brought
+  back the bias this phase removes. A plan Stockfish dislikes must be allowed to play out and
+  be paid if it wins.) Games are longer, so the games-per-hour figure below is too high.
 
 ### Learning (policy gradient with a baseline)
 For each move t the model made, in a game with result z (1 win, 0.5 draw, 0 loss, from its
@@ -70,7 +72,8 @@ played. Training batches group moves by k. Up to 16 loops get gradient; for k = 
 earlier loops run without it (truncated backprop, as in pilot 1 and probe 2).
 
 The KL term is a safety rail, not guidance about thinking: it only stops the policy drifting
-into nonsense early on. beta starts small (0.01) and can be zero.
+into nonsense early on. It also pulls the model toward the Stockfish-taught moves it started
+with, so beta starts small (0.01) and goes to zero during the pilot.
 
 ## How we will know
 

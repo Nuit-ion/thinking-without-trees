@@ -57,9 +57,16 @@ More loops start out harmful. Training has to turn this curve around.
 ## Probe 6 (`configs/retrofit_probe.json`)
 
 One pass runs 8 loops, all with gradient, and grades the move and value at 1, 2, 4 and 8 loops
-against the database's best move. Learning rate 1e-4 (a quarter of the baseline's), 8,000 steps,
-on both shard sets. The run must finish: the learning rate only comes down at the end, and
+against the database's best move. Learning rate 1e-4 (a quarter of the baseline's), 8,000 steps.
+The run must finish: the learning rate only comes down at the end, and
 accuracy is expected to dip first.
+
+**No overfitting this time.** The baseline overfitted: it saw its 19.8M positions about 10 times
+and ended at 57.8% on training positions against 53.9% on new ones. This run trains only on
+`shards_v1`, 79.2M newer positions, and needs 8.2M, so it sees each record at most once. In a
+sample, about 0.1% of those positions were also in the baseline's data, and none of the test
+positions were. Training accuracy is therefore itself close to accuracy on new positions; a gap
+of more than about 1 point to validation would be a warning sign.
 
 **Pass marks, set before training** (8,192 held-out positions, depth-matters slice):
 
