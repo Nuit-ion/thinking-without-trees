@@ -109,6 +109,30 @@ with its GPU on. Fixed in `chessr/arena.py` and tested (`tests/test_arena.py`); 
 kills a command that is over its time limit, silent for 15 minutes, or finished without exiting
 (`tests/test_cloud_shutoff.py`).
 
+### Long run of the twin: plan and pass marks, set before training (2026-12-15)
+
+The no-loop model was still improving when the pilot ended, so it continues from there for about an
+hour on one A100, up to 180 rounds (370,000 games, five times the pilot): `configs/rl_long.json`,
+`cloud/lightning.py --job long`. Three things change:
+
+- **A quarter of the games start at a tactic** (`scripts/make_tactic_starts.py`): 100,000 Lichess
+  puzzle positions rated 1000-2400, the model to move, never told the solution. This is for the 2
+  points the pilot lost on puzzles. No position from either puzzle test set is among them.
+- **Other opponents than the test's:** Stockfish 19 at 60, 200, 500, 1,000 and 3,000 nodes; the test
+  stays at 100 and 300. As before, most games go to the settings nearest an even score, so opponents
+  get stronger as the model does.
+- The optimizer starts fresh: the pilot did not keep the twin's.
+
+Pass marks, against today's twin (`rl_twin`):
+
+1. **Stronger:** at least +30 Elo on the 50,000 paired games, interval clear of zero.
+2. **Puzzles:** neither set falls by more than half a point (56.5% ours, 74.6% DeepMind's). Training
+   now includes positions of this kind, so a rise shows the tactical starts work on unseen puzzles of
+   the same kind, not more than that.
+3. **A 25,000-game match against today's twin** must agree with 1 in direction.
+
+Cost: about 80 minutes of one A100, never more than 82.
+
 ## Why
 
 Five Phase 1 runs graded the model on matching Stockfish's move. Under that grading, once

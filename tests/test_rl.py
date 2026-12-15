@@ -142,3 +142,21 @@ def test_positions_are_really_mate_in_one():
             mates += b.is_checkmate()
             b.pop()
         assert mates >= 1
+
+
+def test_tactical_games_give_the_model_the_move_and_do_not_set_the_opponent():
+    from scripts.train_rl import DEFAULTS, Opponents
+    w, b = "8/8/8/4k3/8/8/4P3/4K3 w - -", "8/8/8/4k3/8/8/4P3/4K3 b - -"
+    starts = [["opening w - -"], ["position w - -"], [w, b]]
+    o = Opponents({**DEFAULTS, "tactics": 0.25, "sf_scores": {"30": 0.7}}, starts, np.random.default_rng(0))
+    games = [o() for _ in range(4000)]
+    sharp = [g for g in games if g["tactic"]]
+    assert 0.22 < len(sharp) / len(games) < 0.28 and {g["fen"] for g in sharp} == {w, b}
+    assert all(g["white"] == (g["fen"] == w) for g in sharp)
+    assert all(not g["tactic"] for g in games if g["fen"] not in (w, b))
+    before = dict(o.score)
+    assert before[30] == 0.7
+    o.seen({"nodes": 100, "tactic": True, "score": 1.0})
+    assert o.score == before
+    o.seen({"nodes": 100, "tactic": False, "score": 1.0})
+    assert o.score[100] > before[100]

@@ -1,0 +1,3 @@
+{"init": "rl_twin/last.keras", "k": 1, "rounds": 180, "games": 2048, "tactics": 0.25, "value_rounds": 1,
+ "starts": "rl/starts_tactics.epd", "sf_nodes": [60, 200, 500, 1000, 3000],
+ "sf_scores": {"60": 0.6, "200": 0.45, "500": 0.28, "1000": 0.14, "3000": 0.03}, "keep_every": 30}

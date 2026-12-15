@@ -8,6 +8,9 @@ itself; the rest are against Stockfish 19 at fixed nodes, mostly at the rungs wh
 closest to even. The first `value_rounds` rounds train only the value head's forecast, so that
 the policy is judged against realistic expectations. Writes data/runs/<run>/: log.csv,
 state.json, last.keras and round_<n>.keras every `keep_every` rounds. --resume continues.
+
+A share `tactics` of the games starts where there is a tactic to find (scripts/make_tactic_starts.py),
+with the model to move. They are counted apart: they say nothing about which opponent is an even match.
 """
 from __future__ import annotations
 
@@ -33,7 +36,8 @@ from chessr import paths  # noqa: E402
 # value head itself still learns at full speed (Adam ignores the scale of its own loss).
 DEFAULTS = dict(k=1, rounds=36, games=2048, batch=1024, lr=1e-5, warmup=200, temperature=0.5, lam=0.95, clip=0.2,
                 max_kl=0.02, epochs=1, value_weight=0.02, entropy_weight=0.0, value_rounds=2, selfplay=0.5,
-                sf_nodes=[30, 100, 300, 1000, 3000], starts="rl/starts.epd", keep_every=6, seed=0, micro=1)
+                sf_nodes=[30, 100, 300, 1000, 3000], starts="rl/starts.epd", keep_every=6, seed=0, micro=1,
+                tactics=0.0, sf_scores={})
 
 
 class Opponents:
@@ -42,7 +46,7 @@ class Opponents:
     def __init__(self, cfg, starts, rng, scores=None):
         self.cfg, self.starts, self.rng, self.n = cfg, starts, rng, 0
         self.score = {int(n): 0.5 for n in cfg["sf_nodes"]}
-        self.score.update({int(k): v for k, v in (scores or {}).items()})
+        self.score.update({int(k): v for k, v in (scores or cfg["sf_scores"]).items()})
 
     def weights(self):
         s = np.array([self.score[n] for n in self.cfg["sf_nodes"]])
@@ -51,12 +55,14 @@ class Opponents:
 
     def __call__(self):
         self.n += 1
-        kind = self.starts[self.rng.integers(2)]
+        tactic = self.rng.random() < self.cfg["tactics"]
+        kind = self.starts[2 if tactic else self.rng.integers(2)]
         nodes = 0 if self.rng.random() < self.cfg["selfplay"] else int(self.rng.choice(self.cfg["sf_nodes"], p=self.weights()))
-        return {"fen": kind[self.rng.integers(len(kind))], "white": bool(self.n % 2), "nodes": nodes}
+        fen = kind[self.rng.integers(len(kind))]
+        return {"fen": fen, "white": fen.split()[1] == "w" if tactic else bool(self.n % 2), "nodes": nodes, "tactic": tactic}
 
     def seen(self, r):
-        if r["nodes"]:
+        if r["nodes"] and not r["tactic"]:
             self.score[r["nodes"]] += 0.005 * (r["score"] - self.score[r["nodes"]])
 
 
@@ -86,9 +92,10 @@ def main():
     rng = np.random.default_rng([cfg["seed"], state["round"]])
 
     lines = (paths.DATA / cfg["starts"]).read_text().splitlines()
-    starts = [[" ".join(x.split()[:4]) for x in lines if f'"{kind}"' in x] for kind in ("opening", "position")]
-    if not all(starts):
-        sys.exit("the start file needs openings and positions (scripts/make_rl_starts.py)")
+    starts = [[" ".join(x.split()[:4]) for x in lines if f'"{kind}"' in x] for kind in ("opening", "position", "tactic")]
+    if not all(starts[:3 if cfg["tactics"] else 2]):
+        sys.exit("the start file needs openings and positions (scripts/make_rl_starts.py), and tactics if the "
+                 "config asks for them (scripts/make_tactic_starts.py)")
     opponents = Opponents(cfg, starts, rng, state["scores"])
     model = load_for_rl(path, a.precision)
     model.get_layer("core").max_loops = cfg["k"]       # memory for the loops used, not the most it ever had
@@ -98,7 +105,7 @@ def main():
         z = np.load(run / "optimizer.npz")
         learner.ov = [learner._jax.numpy.asarray(z[f"a{i}"]) for i in range(len(learner.ov))]
     print(f"{path}: {learner.model.count_params():,} parameters, k = {cfg['k']}, round {state['round']} of "
-          f"{cfg['rounds']}; {len(starts[0]):,} openings, {len(starts[1]):,} positions", flush=True)
+          f"{cfg['rounds']}; {len(starts[0]):,} openings, {len(starts[1]):,} positions, {len(starts[2]):,} tactics", flush=True)
 
     arena = Arena(opponents, str(paths.stockfish_path()), a.workers, a.group, rep=True)
     rec, longest = Recorder(), 0.0
@@ -118,12 +125,15 @@ def main():
             t3 = time.time()
             by = defaultdict(list)
             for g in games:
-                by[g["nodes"]].append(g["score"])
+                if not g["tactic"]:
+                    by[g["nodes"]].append(g["score"])
             own = [g for g in games if g["nodes"] == 0]
+            sharp = [g["score"] for g in games if g["nodes"] and g["tactic"]]
             why = Counter(g["reason"] for g in games)
             row = {"round": r, "games": len(games), "moves": len(s["adv"]),
                    **{f"sf{n}": round(float(np.mean(by[n])), 4) if by[n] else "" for n in cfg["sf_nodes"]},
                    **{f"sf{n}_games": len(by[n]) for n in cfg["sf_nodes"]},
+                   "tactics": round(float(np.mean(sharp)), 4) if sharp else "", "tactics_games": len(sharp),
                    "self_draws": round(float(np.mean([g["score"] == 0.5 for g in own])), 4) if own else "",
                    "repetitions": round(why["repetition"] / len(games), 4),
                    "plies": round(float(np.mean([g["plies"] for g in games])), 1),
@@ -143,6 +153,7 @@ def main():
             state = {"round": r, "games": state["games"] + len(games), "scores": opponents.score}
             (run / "state.json").write_text(json.dumps(state))
             print(f"ROUND {r}/{cfg['rounds']}  " + "  ".join(f"sf{n} {100*np.mean(by[n]):.1f}% ({len(by[n])})" for n in cfg["sf_nodes"] if by[n])
+                  + (f"  tactics {100*np.mean(sharp):.1f}% ({len(sharp)})" if sharp else "")
                   + f"  self draws {row['self_draws']}  entropy {up['entropy']:.3f}  kl {up['kl']:.4f}  clipped {up['clipped']:.3f}"
                   f"  updates {up['updates']}  play {t2-t1:.0f}s train {t3-t2:.0f}s", flush=True)
             longest = max(longest, time.time() - t1)

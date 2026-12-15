@@ -1,4 +1,7 @@
-"""Finish the loop model's learning from wins on a Lightning AI Studio, then switch the machine off.
+"""Learning from wins on a Lightning AI Studio: train, test, then switch the machine off.
+
+Jobs (--job): "loops" finishes the loop model's 36 rounds; "long" trains the no-loop model for about
+an hour more, with tactical starts (configs/rl_long.json).
 
 1. On the free CPU machine, with the bundle uploaded to the home folder:
        git clone https://github.com/Nuit-ion/thinking-without-trees.git && cd thinking-without-trees
@@ -34,8 +37,13 @@ PY = ROOT / ".venv" / ("Scripts/python.exe" if WIN else "bin/python")
 SF_URL = ("https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
           "stockfish-linux-x86-64-universal.tar.gz")
 PACKAGES = ["keras==3.16.0", "jax[cuda12]==0.12.1", "tensorflow-cpu==2.22.0", "chess", "numpy"]
-RUN = "rl_loops"
-OLD = "fullloop_probe"          # the loop model before learning from wins
+# old: the model it plays at the end, its former self. puzzles: (run, k) to score on both puzzle sets.
+JOBS = {
+    "loops": dict(run="rl_loops", config="configs/rl_loops.json", k=8, old="fullloop_probe", old_name="loops", hours=0.6,
+                  group=96, puzzles=[], late_puzzles=[]),
+    "long": dict(run="rl_long", config="configs/rl_long.json", k=1, old="rl_twin", old_name="rl_twin", hours=0.9,
+                 group=96, puzzles=[("rl_long", 1)], late_puzzles=[("rl_loops", 8)]),
+}
 
 
 def say(*a):
@@ -87,29 +95,48 @@ def stop_machine():
 
 
 def state(run: str) -> dict:
-    return json.loads((DATA / "runs" / run / "state.json").read_text())
+    f = DATA / "runs" / run / "state.json"
+    return json.loads(f.read_text()) if f.exists() else {"round": 0}
 
 
-# --------------------------------------------------------------------------- steps
-def check() -> bool:
-    """The whole chain in miniature, on a copy: resume, play, learn, save, and a short duel."""
-    src, dst = DATA / "runs" / RUN, DATA / "runs" / "check"
-    shutil.rmtree(dst, ignore_errors=True)
-    shutil.rmtree(DATA / "matches" / "check", ignore_errors=True)
-    shutil.copytree(src, dst)
-    first = state(RUN)["round"]
-    cfg = {**json.loads((src / "config.json").read_text()), "rounds": first + 1, "games": 4, "batch": 32, "micro": 2}
-    (dst / "check.json").write_text(json.dumps(cfg))
-    ok = sh([PY, "scripts/train_rl.py", "--run", "check", "--config", dst / "check.json", "--resume", "--workers", 2,
-             "--group", 3], 25)
-    ok = ok and state("check")["round"] == first + 1
-    ok = ok and sh([PY, "scripts/arena.py", "--name", "check", "--n-openings", 2, "--workers", 1, "--duel",
-                    f"new={dst / 'last.keras'}:8", f"old={DATA / 'runs' / OLD / 'last.keras'}:8"], 25)
-    shutil.rmtree(dst, ignore_errors=True)
+def puzzles(runs, limit=None) -> bool:
+    ok = True
+    (DATA / "eval" / "results").mkdir(parents=True, exist_ok=True)
+    for run, k in runs:
+        for name in ("puzzles_eval", "puzzles_deepmind"):
+            ok = sh([PY, "scripts/eval_puzzles.py", "--model", DATA / "runs" / run / "last.keras", "--k", k, "--puzzles",
+                     DATA / "eval" / f"{name}.csv", "--out", DATA / "eval" / "results" / f"{name}_{run}.json",
+                     *(["--limit", limit] if limit else [])], 6) and ok
     return ok
 
 
-def setup(bundle: str):
+# --------------------------------------------------------------------------- steps
+def check(j: dict) -> bool:
+    """The whole chain in miniature, on a copy: start or resume, play, learn, save, a short duel, puzzles."""
+    src, dst = DATA / "runs" / j["run"], DATA / "runs" / "check"
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.rmtree(DATA / "matches" / "check", ignore_errors=True)
+    if (src / "state.json").exists():
+        shutil.copytree(src, dst)
+    else:
+        dst.mkdir(parents=True)
+    last = state("check")["round"] + 2
+    cfg = {**json.loads((ROOT / j["config"]).read_text()), "rounds": last, "games": 6, "batch": 32}
+    (dst / "check.json").write_text(json.dumps(cfg))
+    ok = sh([PY, "scripts/train_rl.py", "--run", "check", "--config", dst / "check.json", "--resume", "--workers", 2,
+             "--group", 3], 25)
+    ok = ok and state("check")["round"] == last
+    ok = ok and sh([PY, "scripts/arena.py", "--name", "check", "--n-openings", 2, "--workers", 1, "--duel",
+                    f"new={dst / 'last.keras'}:{j['k']}", f"old={DATA / 'runs' / j['old'] / 'last.keras'}:{j['k']}"], 25)
+    ok = ok and (not j["puzzles"] or puzzles([("check", j["k"])], limit=10))
+    for f in (DATA / "eval" / "results").glob("*_check.json"):
+        f.unlink()
+    shutil.rmtree(dst, ignore_errors=True)
+    say("PRACTICE ROUND", "OK" if ok else "FAILED")
+    return ok
+
+
+def setup(bundle: str, j: dict):
     say("installing")
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "uv", "lightning-sdk"], check=True)
     uv = [sys.executable, "-m", "uv"]
@@ -128,7 +155,7 @@ def setup(bundle: str):
     if "Stockfish 19" not in name:
         sys.exit("Stockfish 19 does not run here:\n" + name[:500])
     say("unpacking", bundle)
-    if (DATA / "runs" / RUN / "state.json").exists():
+    if (DATA / "runs" / j["old"] / "last.keras").exists():
         say("models are already here: keeping them")
     else:
         with zipfile.ZipFile(Path(bundle).expanduser()) as z:
@@ -140,13 +167,13 @@ def setup(bundle: str):
     except Exception as e:
         say("Lightning's package does not recognise this Studio:", repr(e)[:300])
         can_stop = False
-    ok = check()
+    ok = check(j)
     say(f"SETUP {'OK' if ok and can_stop else 'FAILED'}: practice round {'ok' if ok else 'FAILED'}, "
         f"self switch-off {'ok' if can_stop else 'NOT AVAILABLE'}")
     sys.exit(0 if ok and can_stop else 1)
 
 
-def run(max_minutes: float, keep_on: bool):
+def run(max_minutes: float, keep_on: bool, j: dict):
     if not shutil.which("nvidia-smi"):
         sys.exit("This machine has no GPU. Switch the Studio to one A100 first, then run this again.")
     t0 = time.time()
@@ -166,22 +193,28 @@ def run(max_minutes: float, keep_on: bool):
             return
         cores = os.cpu_count() or 4
         workers = max(2, cores - 1)
-        total = json.loads((DATA / "runs" / RUN / "config.json").read_text())["rounds"]
+        end, trained = time.time() + 3600 * j["hours"], False
         for _ in range(2):                 # once more from the last saved round if it breaks
-            if state(RUN)["round"] < total:
-                sh([PY, "scripts/train_rl.py", "--run", RUN, "--config", "configs/rl_loops.json", "--resume",
-                    "--precision", "mixed_bfloat16", "--workers", workers, "--group", 96, "--max-hours", 0.6], 42)
-        if state(RUN)["round"] < total:
-            say(f"training stopped at round {state(RUN)['round']} of {total}: no test games")
+            hours = (end - time.time()) / 3600
+            if not trained and hours > 0.05:
+                trained = sh([PY, "scripts/train_rl.py", "--run", j["run"], "--config", j["config"], "--resume",
+                              "--precision", "mixed_bfloat16", "--workers", workers, "--group", j["group"],
+                              "--max-hours", round(hours, 3)], 60 * hours + 4)
+        if not trained:
+            say(f"training broke at round {state(j['run'])['round']}: no test games")
             return
-        new, old = DATA / "runs" / RUN / "last.keras", DATA / "runs" / OLD / "last.keras"
+        new, old = DATA / "runs" / j["run"] / "last.keras", DATA / "runs" / j["old"] / "last.keras"
         base = [PY, "scripts/arena.py", "--n-openings", 12500, "--workers", workers, "--group", 160]
-        ok = sh(base + ["--name", "rl_loops_50k", "--player", f"rl_loops={new}:8"], 25)
-        ok = sh(base + ["--name", "duel_rl_loops", "--duel", f"rl_loops={new}:8", f"loops={old}:8"], 18) and ok
+        ok = sh(base + ["--name", f"{j['run']}_50k", "--player", f"{j['run']}={new}:{j['k']}"], 25)
+        ok = puzzles(j["puzzles"]) and ok
+        ok = sh(base + ["--name", f"duel_{j['run']}", "--duel", f"{j['run']}={new}:{j['k']}",
+                        f"{j['old_name']}={old}:{j['k']}"], 18) and ok
+        ok = puzzles(j["late_puzzles"]) and ok
     finally:
         out = ROOT / "rl_results.zip"
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for d in (DATA / "runs" / RUN, DATA / "matches" / "rl_loops_50k", DATA / "matches" / "duel_rl_loops"):
+            for d in (DATA / "runs" / j["run"], DATA / "matches" / f"{j['run']}_50k", DATA / "matches" / f"duel_{j['run']}",
+                      DATA / "eval" / "results"):
                 for f in d.glob("*") if d.exists() else []:
                     if not f.name.startswith("round_"):
                         z.write(f, f.relative_to(DATA))
@@ -192,7 +225,7 @@ def run(max_minutes: float, keep_on: bool):
 def bundle(out: str):
     """On the computer that has the models: everything the Studio needs, in one file."""
     import tempfile
-    files = [f"runs/{RUN}/{n}" for n in ("last.keras", "optimizer.npz", "state.json", "log.csv", "config.json")]
+    files = [f"runs/rl_loops/{n}" for n in ("last.keras", "optimizer.npz", "state.json", "log.csv", "config.json")]
     files += ["eval/book_10ply.epd", "rl/starts.epd"]
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(out, "w") as z:
         for f in files:
@@ -200,27 +233,30 @@ def bundle(out: str):
         slim = Path(tmp) / "last.keras"          # without its optimizer, which nothing here needs
         code = ("import sys, keras; sys.path.insert(0, '.'); import chessr.retrofit; "
                 "keras.saving.load_model(sys.argv[1], compile=False).save(sys.argv[2])")
-        subprocess.run([str(PY), "-c", code, str(DATA / "runs" / OLD / "last.keras"), str(slim)], cwd=ROOT, check=True,
+        subprocess.run([str(PY), "-c", code, str(DATA / "runs" / "fullloop_probe" / "last.keras"), str(slim)], cwd=ROOT, check=True,
                        env={**os.environ, "KERAS_BACKEND": "jax"})
-        z.write(slim, f"runs/{OLD}/last.keras")
+        z.write(slim, "runs/fullloop_probe/last.keras")
     say(f"{out}: {Path(out).stat().st_size / 1e6:.0f} MB")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
-    sub.add_parser("setup").add_argument("bundle")
+    st = sub.add_parser("setup")
+    st.add_argument("bundle")
     sub.add_parser("bundle").add_argument("out")
-    sub.add_parser("check")
+    ck = sub.add_parser("check")
     r = sub.add_parser("run")
     r.add_argument("--max-minutes", type=float, default=80)
     r.add_argument("--keep-on", action="store_true", help="do not switch the machine off")
+    for q in (st, ck, r):
+        q.add_argument("--job", choices=JOBS, default="loops")
     a = ap.parse_args()
     if a.what == "setup":
-        setup(a.bundle)
+        setup(a.bundle, JOBS[a.job])
     elif a.what == "bundle":
         bundle(a.out)
     elif a.what == "check":
-        sys.exit(0 if check() else 1)
+        sys.exit(0 if check(JOBS[a.job]) else 1)
     else:
-        run(a.max_minutes, a.keep_on)
+        run(a.max_minutes, a.keep_on, JOBS[a.job])
