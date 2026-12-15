@@ -1,6 +1,7 @@
 # Phase 1c: add thinking loops to the trained baseline
 
-Status: probe 6 trained and tested, 2026-12-15. The model got a little stronger; loops still do not help.
+Status: probes 6 and 7 trained and tested, 2026-12-15. The model got a little stronger, but loops still do
+not help: full-strength loops do real work, yet lose to the same model without loops.
 150,000 games against limited Stockfish 19 agree.
 
 ## Why
@@ -178,7 +179,7 @@ Two consequences for learning from wins: opponents this weak in endgames hand ou
 did not earn, and the arena plays 120 to 160 games a second over a whole match (about 300 at its
 peak), more than the 50 to 100 the RL draft assumed.
 
-## Probe 7: full-strength loops, graded on the last one (built, not trained)
+## Probe 7: full-strength loops, graded on the last one (trained, fails)
 
 Probe 6 let the model win by shrinking its later loops. Three changes (`configs/fullloop_probe.json`):
 
@@ -219,7 +220,48 @@ the control, more imitation is unlikely to help, and learning from wins is the n
 **Cost (estimate):** main run about 0.3 s a step, 40-50 minutes; control 15-20 minutes; 200,000
 games about 25 minutes. $4-5 in all.
 
-## If it passes
+### Result (2026-12-15)
+
+Main run 45 minutes, control 13, 200,000 games 27; about $4. No overfitting in either run.
+
+Games against Stockfish 19, 50,000 per version, same openings as before:
+
+| | 100 nodes | 300 nodes | Elo against the control, both |
+|---|---|---|---|
+| Control, no loops | +56 | -67 | |
+| k = 4 | +31 | -88 | -22.8 [-25.9, -19.3] |
+| k = 8 | +39 | -80 | **-14.8** [-18.1, -11.1] |
+| k = 12 | +33 | -88 | -22.1 [-25.9, -18.5] |
+
+Positions (8,192 held-out):
+
+| k | 1 | 2 | 4 | 6 | 8 | 12 | 16 | 24 | 32 | Control |
+|---|---|---|---|---|---|---|---|---|---|---|
+| All | 49.76 | 52.34 | 54.42 | 54.64 | 54.42 | 54.19 | 53.41 | 49.50 | 45.52 | **55.03** |
+| Depth matters | 35.93 | 38.31 | 40.57 | 40.92 | 40.72 | 40.46 | 39.86 | 36.01 | 32.85 | 40.72 |
+
+Our puzzles: k = 8 57.6%, k = 12 57.0%, control 58.2%. With the notes blanked, k = 8 falls from 54.42%
+to 46.84% (partly because blank notes are an input it never saw that late).
+
+**All three pass marks fail.**
+1. Games: 15 Elo below the control, not 20 above.
+2. Depth matters: level (+0.00 +- 0.41), not 2 points above.
+3. k = 12 is 7.4 Elo [4.0, 11.0] below k = 8.
+
+**What is new.** The loops now do real work: accuracy rises by about 5 points from k = 1 to 6, games
+by 8 Elo [4.4, 11.4] from k = 4 to 8, and the notes matter a great deal. But the work rebuilds what
+12 ordinary layers already do in one pass, at 3.3 times the compute, and past the trained range it
+decays. One caveat: the gap to the control was still closing slowly when training ended, so a longer
+run might reach level. Nothing here suggests it would pull ahead.
+
+**The control is the strongest model so far:** +7.3 Elo [3.9, 10.9] above probe 6 at k = 1, so about
+28 above the baseline.
+
+**Reading.** Seven probes have now trained loops to imitate Stockfish's move, and none beat
+a plain single pass. Imitation does not reward thinking here. The next test changes the
+target: learning from wins (`PHASE1B_RL_PLAN.md`), again with a no-loop control.
+
+## Not used: the route if probe 6 had passed
 
 RL on game results from this checkpoint instead of probe 4's, with the notes as they are: free
 vectors (option B of the RL draft).
