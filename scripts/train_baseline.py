@@ -10,6 +10,8 @@ shards): one pass runs max(readouts) loops and grades each readout against its o
 "val_policy_acc" is then the last readout's accuracy against the database's best move.
 Scratchpad Thinker (probe 4, model config "pad_plies"): the same readout pass, plus the line the
 model writes into its scratchpad as a "pv" output, graded against Stockfish's line (pv_weight).
+With model config "board_track" (probe 5) the imagined board after each written move is graded
+too ("board" output, weight board_weight).
 Several GPUs: run with KERAS_BACKEND=jax; the global batch_size from the config is split evenly
 across all visible accelerators (keras.distribution.DataParallel). Checkpoints are backend-neutral
 .keras files, so a run started on TensorFlow can be resumed on JAX and vice versa.
@@ -39,7 +41,8 @@ from chessr import paths, tfrecords  # noqa: E402
 from chessr.model import DEFAULT_CFG, build_baseline, expected_wp_error  # noqa: E402
 from chessr.thinker import (THINKER_CFG, ReadoutAccuracy, ReadoutPolicyLoss, build_thinker,  # noqa: E402
                             build_thinker_readouts, mean_of_pred)
-from chessr.scratchpad import SCRATCH_CFG, PlyAccuracy, build_scratch_thinker  # noqa: E402
+from chessr.scratchpad import (SCRATCH_CFG, BoardMetric, PlyAccuracy, board_loops,  # noqa: E402
+                               build_scratch_thinker)
 
 
 def with_loops(ds, k_fixed=None, median=8.0, sigma=0.6, k_min=1, k_max=64, loops_per_ply=None):
@@ -139,6 +142,13 @@ def main():
             sys.exit(f"pad_plies {n_pad} > the {tfrecords.PV_PLIES} plies the shards keep")
         cut = lambda x, y: (x, {**y, "pv": y["pv"][:, :n_pad]})  # noqa: E731
         train_ds, valid_ds = train_ds.map(cut), valid_ds.map(cut)
+        if model_cfg.get("board_track"):   # the board targets are made inside the model: dummies here
+            n_boards = len(board_loops(readouts[-1], model_cfg["loops_per_ply"], n_pad))
+
+            def dummies(x, y):
+                b = tf.shape(x["tokens"])[0]
+                return x, {**y, "board": tf.zeros([b]), "board_acc": tf.zeros([b, n_boards])}
+            train_ds, valid_ds = train_ds.map(dummies), valid_ds.map(dummies)
     if thinker and not readouts:
         loops = tr.get("loops", {})
         lpp = tr.get("pv_loops_per_ply", 2) if with_pv else None
@@ -187,6 +197,11 @@ def main():
             losses["pv"] = keras.losses.SparseCategoricalCrossentropy(from_logits=True, ignore_class=-1)
             weights["pv"] = tr.get("pv_weight", 1.0)
             all_metrics["pv"] = [PlyAccuracy(p, name=f"ply{p}") for p in range(model_cfg["pad_plies"])]
+        if scratch and model_cfg.get("board_track"):
+            losses["board"], weights["board"] = mean_of_pred, tr.get("board_weight", 1.0)
+            n_boards = len(model.get_layer("core").board_loops())
+            all_metrics["board_acc"] = [BoardMetric(j, kind, name=f"{kind}{j}")
+                                        for j in range(n_boards) for kind in ("exact", "graded")]
         model.compile(optimizer=opt, loss=losses, loss_weights=weights, metrics=all_metrics)
         initial_epoch = 0
     else:

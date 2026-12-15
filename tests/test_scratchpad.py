@@ -88,3 +88,69 @@ def test_the_notes_change_the_answer():
     b = m.predict_on_batch(x)["policy"][:, -1]
     mask = x["legal"] > 0
     assert not np.allclose(a[mask], b[mask])
+
+
+# --------------------------------------------------------------------------- board tracking (probe 5)
+def _board_model(lr=1e-3, others=1.0):
+    from chessr.scratchpad import BoardMetric
+    from chessr.thinker import mean_of_pred
+    m = build_scratch_thinker({**TINY, "board_track": True})
+    m.compile(optimizer=keras.optimizers.AdamW(lr),
+              loss={"policy": ReadoutPolicyLoss(), "value": keras.losses.CategoricalCrossentropy(from_logits=True),
+                    "pv": keras.losses.SparseCategoricalCrossentropy(from_logits=True, ignore_class=-1),
+                    "board": mean_of_pred},
+              loss_weights={"policy": others, "value": others, "pv": others, "board": 1.0},
+              metrics={"board_acc": [BoardMetric(j, k) for j in range(4) for k in ("exact", "graded")]})
+    return m
+
+
+def _real_batch():
+    import chess
+    rng = np.random.default_rng(5)
+    fens = ["rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+            "r3k2r/pppq1ppp/2npbn2/2b1p3/2B1P3/2NPBN2/PPPQ1PPP/R3K2R w KQkq - 4 9",
+            "8/1P4k1/8/8/8/8/5Kp1/8 w - - 0 1", chess.STARTING_FEN]
+    boards = [chess.Board(f) for f in fens]
+    tokens = np.stack([enc.encode_board(b) for b in boards]).astype("int32")
+    legal = np.zeros((B, enc.N_MOVES), "float32")
+    for i, b in enumerate(boards):
+        legal[i, enc.legal_move_indices(b)] = 1
+    x = {"tokens": tokens, "legal": legal}
+    y = {"policy": np.zeros((B, 5), "int32"), "value": np.full((B, 4, 16), 1 / 16, "float32"),
+         "pv": rng.integers(0, enc.N_MOVES, (B, 4)).astype("int32"),
+         "board": np.zeros(B, "float32"), "board_acc": np.zeros((B, 4), "float32")}
+    return x, y
+
+
+def test_board_tracking_trains_every_weight_and_grades_the_real_board():
+    m = _board_model()
+    assert m.get_layer("core").board_loops() == [1, 3, 5, 7]
+    x, y = _real_batch()
+    before = [np.array(v) for v in m.trainable_variables]
+    out = m.train_on_batch(x, y, return_dict=True)
+    assert np.isfinite(out["loss"]) and out["board_loss"] > 0
+    stuck = [v.path for v, b in zip(m.trainable_variables, before) if np.array_equal(np.array(v), b)]
+    assert not stuck, stuck
+    acc = m.predict_on_batch(x)["board_acc"]
+    assert acc.shape == (B, 4)
+    assert np.all(acc[:, 0] >= 0)                     # the real board is always graded
+    assert np.all(acc[:, 1] >= 0)                     # ply 0 is legal-masked, so always plausible
+    assert out["board_acc_graded0"] == 1.0
+
+
+def test_board_tracking_learns_the_real_board_and_saves(tmp_path):
+    """Trained on the board loss alone, the readout learns the real position (board 0) exactly
+    within a few hundred steps on one batch; the model survives save / load with the play model
+    still working."""
+    m = _board_model(lr=3e-3, others=0.0)
+    x, y = _real_batch()
+    for _ in range(400):
+        m.train_on_batch(x, y)
+    acc = m.predict_on_batch(x)["board_acc"]
+    assert np.all(acc[:, 0] == 1.0), acc[:, 0]
+    m.save(tmp_path / "b.keras")
+    m2 = keras.saving.load_model(tmp_path / "b.keras")
+    np.testing.assert_allclose(m2.predict_on_batch(x)["board_acc"], acc)
+    p = play_model(m2).predict_on_batch({**x, "k": np.full((B, 1), 8, "int32")})
+    np.testing.assert_allclose(np.where(x["legal"] > 0, p["policy"], 0),
+                               np.where(x["legal"] > 0, m2.predict_on_batch(x)["policy"][:, -1], 0), atol=1e-4)

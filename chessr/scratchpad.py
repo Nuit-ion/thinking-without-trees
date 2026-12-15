@@ -16,6 +16,16 @@ embedding), so the final loss also reaches the ply heads; they are never fed the
 
 Odd plies are the opponent's moves, in the opponent's frame, so their head mirrors the squares
 (as LineHead does). Only ply 0 is masked to legal moves: later positions are imagined.
+
+Board tracking (probe 5, model config "board_track"): the loops between writes are graded on
+the imagined position. With loops_per_ply = 2, loop 1 should hold the real board, loop 3 the
+board after the model's own ply 0, loop 5 after its ply 1, and so on: one loop to apply the
+move just written, one to choose the next. A per-square readout (BoardHead, 13 classes) reads
+the 64 square tokens at those loops. Its targets come from chessr.rules, which plays the
+model's own written moves (argmax, no gradient) from the real position; a board is graded
+only while every move before it is plausible. The per-example loss is the model's "board"
+output; "board_acc" gives, per graded board, 1 if all 64 squares are right, else 0 (-1: not
+graded).
 """
 from __future__ import annotations
 
@@ -26,6 +36,7 @@ from keras import layers, ops
 
 from . import encoding as enc
 from .model import BoardEmbedding, PolicyHead, TransformerBlock, ValueHead
+from .rules import apply_line
 from .thinker import THINKER_CFG, RecurrentCore
 
 _PKG = "chessr"
@@ -84,12 +95,13 @@ class ScratchCore(RecurrentCore):
 
     def __init__(self, d_model: int, n_heads: int, n_core: int = 1, ffn_mult: int = 4, dropout: float = 0.0,
                  init_noise: float = 1.0, readouts: list[int] | None = None, n_plies: int = 8,
-                 loops_per_ply: int = 2, d_policy: int = 128, **kw):
+                 loops_per_ply: int = 2, d_policy: int = 128, board_track: bool = False, **kw):
         for key in ("max_backprop", "distill", "residual"):
             kw.pop(key, None)
         super().__init__(d_model, n_heads, n_core, ffn_mult, dropout, max_backprop=0, init_noise=init_noise,
                          distill=False, residual=True, readouts=readouts, **kw)
         self.n_plies, self.loops_per_ply, self.d_policy = n_plies, loops_per_ply, d_policy
+        self.board_track = board_track
         self.ply_head = PlyHead(d_policy, n_plies, name="ply_head")
         self.pad_ln = layers.LayerNormalization(epsilon=1e-5, name="pad_ln")
 
@@ -124,11 +136,17 @@ class ScratchCore(RecurrentCore):
         note = ops.matmul(ops.softmax(logits, axis=-1), ops.cast(self.move_table, "float32"))
         return logits, note
 
+    def board_loops(self) -> list[int]:
+        """Loops whose square tokens are graded on a board: loop 1 (the real position), then
+        the loop after each write (the position after that ply), up to the last loop."""
+        return board_loops(self.readouts[-1], self.loops_per_ply, self.n_plies) if self.board_track else []
+
     # ------------------------------------------------------------------ passes
     def run_readouts(self, e, legal, training=None):
         L, P = self.loops_per_ply, self.n_plies
         s, pad = self.start(e, training)
-        states, line = [], [None] * P
+        states, line, boards = [], [None] * P, []
+        board_at = set(self.board_loops())
         for i in range(1, self.readouts[-1] + 1):
             s = self.loop(s, e, pad, training)
             p = i // L - 1
@@ -138,9 +156,12 @@ class ScratchCore(RecurrentCore):
                 pad = pad + ops.cast(ops.one_hot(p, P), pad.dtype)[None, :, None] * ops.cast(note, pad.dtype)[:, None, :]
             if i in self.readouts:
                 states.append(s[:, :enc.N_TOKENS])
+            if i in board_at:
+                boards.append(s[:, :64])
         zeros = ops.zeros((ops.shape(e)[0], enc.N_MOVES), "float32")
         line = [zeros if x is None else x for x in line]   # plies past the last loop are never written
-        return ops.stack(states, axis=1), ops.stack(line, axis=1)
+        out = (ops.stack(states, axis=1), ops.stack(line, axis=1))
+        return out + (ops.stack(boards, axis=1),) if boards else out
 
     def run_k(self, e, legal, k, training=None):
         L, P = self.loops_per_ply, self.n_plies
@@ -173,16 +194,99 @@ class ScratchCore(RecurrentCore):
         b, d = e.shape[0], e.shape[-1]
         line = keras.KerasTensor((b, self.n_plies, enc.N_MOVES), dtype="float32")
         if k is None:
-            return keras.KerasTensor((b, len(self.readouts), enc.N_TOKENS, d), dtype=e.dtype), line
+            states = keras.KerasTensor((b, len(self.readouts), enc.N_TOKENS, d), dtype=e.dtype)
+            if self.board_track:
+                return states, line, keras.KerasTensor((b, len(self.board_loops()), 64, d), dtype=e.dtype)
+            return states, line
         return keras.KerasTensor((b, enc.N_TOKENS, d), dtype=e.dtype), line
 
     def get_config(self):
         cfg = super().get_config()
-        return {**cfg, "n_plies": self.n_plies, "loops_per_ply": self.loops_per_ply, "d_policy": self.d_policy}
+        return {**cfg, "n_plies": self.n_plies, "loops_per_ply": self.loops_per_ply, "d_policy": self.d_policy,
+                "board_track": self.board_track}
+
+
+def board_loops(n_loops: int, loops_per_ply: int, n_plies: int) -> list[int]:
+    n = 1 + min(n_plies, (n_loops - 1) // loops_per_ply)
+    return [1 + loops_per_ply * j for j in range(n)]
+
+
+@keras.saving.register_keras_serializable(_PKG)
+class BoardHead(layers.Layer):
+    """Square tokens (B, J, 64, d) -> logits (B, J, 64, 13) over empty / own / opponent pieces."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.ln = layers.LayerNormalization(epsilon=1e-5)
+        self.out = layers.Dense(13, dtype="float32")
+
+    def build(self, x_shape):
+        self.ln.build(x_shape)
+        self.out.build(tuple(x_shape[:-1]) + (x_shape[-1],))
+
+    def call(self, x):
+        return self.out(self.ln(x))
+
+
+@keras.saving.register_keras_serializable(_PKG)
+class BoardTrack(layers.Layer):
+    """Grades the imagined boards against the model's own line played by chessr.rules.
+    Returns the per-example loss (B,) and board_acc (B, J): 1 / 0 for a graded board whose
+    64 squares are all right / not, -1 for a board not graded (the line went wrong before it)."""
+
+    def call(self, tokens, line, board_logits):
+        j = board_logits.shape[1]
+        moves = ops.argmax(ops.stop_gradient(line[:, : j - 1]), axis=-1)
+        boards, ok = apply_line(ops.stop_gradient(tokens), moves)
+        target = ops.stop_gradient(boards[:, :j])                                  # (B, J, 64)
+        graded = ops.concatenate([ops.ones_like(ok[:, :1]), ok[:, : j - 1]], axis=1)
+        graded = ops.cast(graded, "float32")
+        logp = ops.log_softmax(ops.cast(board_logits, "float32"), axis=-1)
+        ce = -ops.mean(ops.take_along_axis(logp, target[..., None], axis=-1)[..., 0], axis=-1)   # (B, J)
+        loss = ops.sum(ce * graded, axis=1) / ops.maximum(ops.sum(graded, axis=1), 1.0)
+        exact = ops.cast(ops.all(ops.equal(ops.cast(ops.argmax(logp, axis=-1), "int32"), target), axis=-1),
+                         "float32")
+        return loss, ops.where(graded > 0, exact, -ops.ones_like(exact))
+
+    def compute_output_spec(self, tokens, line, board_logits):
+        b, j = board_logits.shape[0], board_logits.shape[1]
+        return keras.KerasTensor((b,), dtype="float32"), keras.KerasTensor((b, j), dtype="float32")
+
+
+@keras.saving.register_keras_serializable(_PKG)
+class BoardMetric(keras.metrics.Metric):
+    """From the board_acc output: kind "exact", the share of graded boards j that are all
+    right; kind "graded", the share of examples whose line was still plausible at board j."""
+
+    def __init__(self, board: int, kind: str = "exact", name=None, dtype=None):
+        super().__init__(name=name or f"{kind}{board}", dtype=dtype)
+        self.board, self.kind = board, kind
+        self.num = self.add_variable(shape=(), initializer="zeros", name="num")
+        self.den = self.add_variable(shape=(), initializer="zeros", name="den")
+
+    def update_state(self, y_true, y_pred, sample_weight=None):
+        v = ops.cast(y_pred[:, self.board], "float32")
+        graded = ops.cast(v >= 0, "float32")
+        if self.kind == "exact":
+            self.num.assign_add(ops.sum(ops.maximum(v, 0.0)))
+            self.den.assign_add(ops.sum(graded))
+        else:
+            self.num.assign_add(ops.sum(graded))
+            self.den.assign_add(ops.cast(ops.shape(v)[0], "float32"))
+
+    def result(self):
+        return self.num / ops.maximum(self.den, 1.0)
+
+    def reset_state(self):
+        self.num.assign(0.0)
+        self.den.assign(0.0)
+
+    def get_config(self):
+        return {"board": self.board, "kind": self.kind, "name": self.name, "dtype": self.dtype}
 
 
 SCRATCH_CFG = {**THINKER_CFG, "n_core": 1, "init_noise": 1.0, "distill": False, "residual": True,
-               "readouts": [2, 4, 8, 16], "pad_plies": 8, "loops_per_ply": 2}
+               "readouts": [2, 4, 8, 16], "pad_plies": 8, "loops_per_ply": 2, "board_track": False}
 
 
 def _trunk(cfg):
@@ -202,9 +306,10 @@ def build_scratch_thinker(cfg: dict) -> keras.Model:
     if cfg["readouts"][-1] < cfg["pad_plies"] * cfg["loops_per_ply"]:
         raise ValueError("the last readout must come after the last ply is written")
     tokens, legal, e = _trunk(cfg)
-    states, line = ScratchCore(cfg["d_model"], cfg["n_heads"], cfg["n_core"], cfg["ffn_mult"], cfg["dropout"],
-                               cfg["init_noise"], cfg["readouts"], cfg["pad_plies"], cfg["loops_per_ply"],
-                               cfg["d_policy"], name="core")(e, legal)
+    core_out = ScratchCore(cfg["d_model"], cfg["n_heads"], cfg["n_core"], cfg["ffn_mult"], cfg["dropout"],
+                           cfg["init_noise"], cfg["readouts"], cfg["pad_plies"], cfg["loops_per_ply"],
+                           cfg["d_policy"], cfg["board_track"], name="core")(e, legal)
+    states, line = core_out[0], core_out[1]
     final_ln = layers.LayerNormalization(epsilon=1e-5, name="final_ln")
     policy_head = PolicyHead(cfg["d_policy"], name="policy_head")
     value_head = ValueHead(cfg["d_model"], cfg["value_bins"], name="value_head")
@@ -216,6 +321,11 @@ def build_scratch_thinker(cfg: dict) -> keras.Model:
     outputs = {"policy": layers.Identity(name="policy", dtype="float32")(ops.stack(ps, axis=1)),
                "value": layers.Identity(name="value", dtype="float32")(ops.stack(vs, axis=1)),
                "pv": layers.Identity(name="pv", dtype="float32")(line)}
+    if cfg["board_track"]:
+        board_logits = BoardHead(name="board_head")(core_out[2])
+        loss, acc = BoardTrack(name="board_track", dtype="float32")(tokens, line, board_logits)
+        outputs["board"] = layers.Identity(name="board", dtype="float32")(loss)
+        outputs["board_acc"] = layers.Identity(name="board_acc", dtype="float32")(acc)
     return keras.Model({"tokens": tokens, "legal": legal}, outputs, name="scratch_thinker")
 
 

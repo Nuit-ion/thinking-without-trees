@@ -41,8 +41,8 @@ def load_play_model(path: str):
     m.load_weights(path)
     names = {i.name for i in m.inputs}
     if "k" in names:
-        return m
-    return play_model(m)
+        return m, m
+    return play_model(m), m
 
 
 def load_positions(pattern: str, n: int, batch: int):
@@ -78,7 +78,8 @@ def main():
     a = ap.parse_args()
     ks = [int(x) for x in a.k.split(",")]
 
-    model = load_play_model(a.model)
+    from chessr.rules import apply_line
+    model, raw = load_play_model(a.model)
     batches = load_positions(f"{a.shards}/valid-*.tfrecord*", a.n, a.batch)
     db = np.concatenate([b[1] for b in batches])[:a.n]
     sf = np.concatenate([b[2] for b in batches])[:a.n]
@@ -104,6 +105,11 @@ def main():
             row["first_hard"] = float((ln[hard, 0] == db[hard]).mean()) if written[0] else None
             row["ply_acc"] = [float((ln[pv[:, p] >= 0, p] == pv[pv[:, p] >= 0, p]).mean()) if written[p] else None
                               for p in range(ln.shape[1])]
+            # is the written line playable? share of lines still plausible after each written ply
+            tokens = np.concatenate([b[0]["tokens"] for b in batches])[:a.n]
+            n_w = int(written.sum())
+            ok = np.asarray(apply_line(tokens, ln[:, :n_w])[1]) if n_w else np.zeros((len(ln), 0), bool)
+            row["line_plausible"] = [float(ok[:, p].mean()) for p in range(n_w)]
         for j, d in enumerate(SF_DEPTHS):
             row[f"sf{d}"] = float((mv == sf[:, j]).mean())
         rows.append(row)
@@ -113,11 +119,23 @@ def main():
             print(f"       first guess (ply 0): all {row['first_all']*100:5.2f}%  depth-matters "
                   f"{row['first_hard']*100:5.2f}%  |  line plies vs Stockfish: "
                   + " ".join("--" if v is None else f"{v*100:.1f}" for v in row["ply_acc"]), flush=True)
+            print("       line still plausible after each ply: "
+                  + " ".join(f"{v*100:.1f}" for v in row["line_plausible"]), flush=True)
     ref = {f"sf{d}_db_all": float((sf[:, j] == db).mean()) for j, d in enumerate(SF_DEPTHS)}
     ref.update({f"sf{d}_db_hard": float((sf[hard, j] == db[hard]).mean()) for j, d in enumerate(SF_DEPTHS)})
     print("Stockfish itself vs deepest (all / depth-matters): "
           + "  ".join(f"d{d} {ref[f'sf{d}_db_all']*100:.1f}/{ref[f'sf{d}_db_hard']*100:.1f}" for d in SF_DEPTHS))
     res = {"model": a.model, "n": int(len(db)), "n_hard": int(hard.sum()), "rows": rows, "stockfish": ref}
+    if "board_acc" in raw.output_names if hasattr(raw, "output_names") else False:
+        acc = np.concatenate([np.asarray(raw.predict_on_batch(x)["board_acc"]) for x, *_ in batches])[:a.n]
+        graded = acc >= 0
+        res["boards"] = {"exact": [float(acc[graded[:, j], j].mean()) if graded[:, j].any() else None
+                                   for j in range(acc.shape[1])],
+                         "graded": [float(graded[:, j].mean()) for j in range(acc.shape[1])]}
+        print("imagined board, all 64 squares right (board 0 = the real position): "
+              + " ".join("--" if v is None else f"{v*100:.1f}" for v in res["boards"]["exact"]))
+        print("share of lines graded at each board: "
+              + " ".join(f"{v*100:.1f}" for v in res["boards"]["graded"]))
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(json.dumps(res, indent=2))
