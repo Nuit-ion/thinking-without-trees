@@ -6,6 +6,7 @@ that gives immediate checkmate is accepted in place of the stored move.
 Usage:
     python scripts/eval_puzzles.py --model data/runs/baseline_v0/best.keras
     python scripts/eval_puzzles.py --stockfish-nodes 1000      # engine reference point
+    python scripts/eval_puzzles.py --dm9m D:/chess_research_data/external/dm9m_bc/raw_params.npz
 """
 from __future__ import annotations
 
@@ -77,6 +78,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model")
     ap.add_argument("--stockfish-nodes", type=int)
+    ap.add_argument("--dm9m", help="DeepMind's 9M behavioural-cloning weights (.npz from import_searchless.py)")
     ap.add_argument("--puzzles", default=str(paths.EVAL / "puzzles_eval.csv"))
     ap.add_argument("--limit", type=int)
     ap.add_argument("--out")
@@ -97,6 +99,22 @@ def main():
                 return [m for m, _ in player.best_moves(boards)]
             report(rows, choose, base if k is None else f"{base}-k{k}", a.out if len(ks) == 1 else None)
         return
+    elif a.dm9m:
+        import numpy as np
+        from chessr import searchless as sl
+        dm = sl.build_dm9m()
+        sl.load_dm9m_weights(dm, a.dm9m)
+        name = "deepmind-9M-bc"
+
+        def choose(boards):
+            out = []
+            for i in range(0, len(boards), 512):
+                bs = boards[i:i + 512]
+                x = {"tokens": np.stack([sl.tokenize(b.fen()) for b in bs]),
+                     "legal": np.stack([sl.legal_mask(b) for b in bs])}
+                top = np.asarray(dm.predict_on_batch(x)["policy"]).argmax(-1)
+                out += [chess.Move.from_uci(sl.DM_MOVES[t]) for t in top]
+            return out
     elif a.stockfish_nodes:
         eng = chess.engine.SimpleEngine.popen_uci(str(paths.stockfish_path()))
         eng.configure({"Threads": 1, "Hash": 16})
@@ -105,7 +123,7 @@ def main():
         def choose(boards):
             return [eng.play(b, chess.engine.Limit(nodes=a.stockfish_nodes)).move for b in boards]
     else:
-        sys.exit("give --model or --stockfish-nodes")
+        sys.exit("give --model, --dm9m or --stockfish-nodes")
 
     report(rows, choose, name, a.out)
     if a.stockfish_nodes:
