@@ -19,12 +19,14 @@ _PKG = "chessr"
 
 @keras.saving.register_keras_serializable(_PKG)
 class BoardEmbedding(layers.Layer):
-    """Raw token values -> shared vocab ids -> embeddings + learned slot embeddings."""
+    """Raw token values -> shared vocab ids -> embeddings + learned slot embeddings.
+    rep: two more values for the side-to-move slot (value + 2: this position has occurred before
+    in the game), see encoding.encode_board."""
 
-    def __init__(self, d_model: int, pad_tokens: int = 0, **kw):
+    def __init__(self, d_model: int, pad_tokens: int = 0, rep: bool = False, **kw):
         super().__init__(**kw)
-        self.d_model, self.pad_tokens = d_model, pad_tokens
-        self.tok = layers.Embedding(enc.VOCAB_SIZE, d_model, name="tok")
+        self.d_model, self.pad_tokens, self.rep = d_model, pad_tokens, rep
+        self.tok = layers.Embedding(enc.VOCAB_SIZE + 2 * rep, d_model, name="tok")
         self.pos = layers.Embedding(enc.N_TOKENS, d_model, name="pos")
         self.offsets = ops.convert_to_tensor(enc.TOKEN_OFFSETS[None, :], dtype="int32")
         self.slots = ops.convert_to_tensor(np.arange(enc.N_TOKENS)[None, :], dtype="int32")
@@ -45,7 +47,7 @@ class BoardEmbedding(layers.Layer):
         return x
 
     def get_config(self):
-        return {**super().get_config(), "d_model": self.d_model, "pad_tokens": self.pad_tokens}
+        return {**super().get_config(), "d_model": self.d_model, "pad_tokens": self.pad_tokens, "rep": self.rep}
 
 
 @keras.saving.register_keras_serializable(_PKG)

@@ -24,6 +24,10 @@ checkpoints on the volume). Versions that are already complete are not played ag
         --players "baseline=baseline_v0/best.keras k1=retrofit_probe/last.keras:1 k8=retrofit_probe/last.keras:8"
     .venv\\Scripts\\modal.exe volume get chessr-data /matches/retrofit data/matches/
 
+Learn from wins (scripts/train_rl.py; needs the start positions on the volume):
+    .venv\\Scripts\\modal.exe volume put chessr-data data/rl/starts.epd /rl/starts.epd
+    .venv\\Scripts\\modal.exe run --detach cloud/modal_app.py::rl --run rl_twin --config configs/rl_twin.json --max-hours 1
+
 Fetch results:
     .venv\\Scripts\\modal.exe volume get chessr-data /runs/thinker_pilot data/runs/
 """
@@ -136,6 +140,7 @@ match_image = (
                   "chmod +x $(readlink /opt/stockfish) && echo uci | /opt/stockfish | grep -m1 'id name'")
     .add_local_dir("chessr", f"{CODE}/chessr")
     .add_local_dir("scripts", f"{CODE}/scripts")
+    .add_local_dir("configs", f"{CODE}/configs")
 )
 
 
@@ -155,6 +160,19 @@ def arena(name: str, players: str, n_openings: int = 12500, sf_nodes: str = "100
     t0 = time.time()
     print("exit code", job_arena.remote(name, players, n_openings, sf_nodes, book, workers),
           f"wall time {time.time() - t0:.0f}s")
+
+
+@app.function(gpu="A100-40GB", image=match_image, volumes={"/data": vol}, timeout=4 * 3600, cpu=16, memory=49152)
+def job_rl(run: str, config: str, max_hours: float, workers: int) -> int:
+    return _stream([sys.executable, "-u", "scripts/train_rl.py", "--run", run, "--config", config, "--resume",
+                    "--precision", "mixed_bfloat16", "--workers", str(workers), "--max-hours", str(max_hours)],
+                   {**ENV, "STOCKFISH": "/opt/stockfish"}, commit_every=300)
+
+
+@app.local_entrypoint()
+def rl(run: str, config: str, max_hours: float = 1.0, workers: int = 28):
+    t0 = time.time()
+    print("exit code", job_rl.remote(run, config, max_hours, workers), f"wall time {time.time() - t0:.0f}s")
 
 
 @app.local_entrypoint()

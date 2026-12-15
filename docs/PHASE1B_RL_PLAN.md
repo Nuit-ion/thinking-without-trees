@@ -1,8 +1,52 @@
-# Phase 1b (draft): train the Thinker on winning, with a free scratchpad
+# Phase 1b: train the Thinker on winning, with a free scratchpad
 
-Status: draft for review, 2026-12-15. Nothing here is built yet.
-The starting model below (probe 4) may be replaced by the baseline with loops added:
-`PHASE1C_RETROFIT_PLAN.md`.
+Status: built and tested locally, 2026-12-15; the pilot has not run. The section below is what was
+built. The rest is the original draft, kept for its reasoning; where they differ, this section wins.
+
+## What was built (`chessr/rl.py`, `scripts/train_rl.py`)
+
+Two models get the same training: the loop model at 8 loops (`configs/rl_loops.json`, from probe 7)
+and its no-loop twin (`configs/rl_twin.json`). Each round adds 2,048 finished games and trains once
+on every move in them; the pilot is 36 rounds, about 74,000 games per model.
+
+- **The only teacher is the result:** 1, 0.5 or 0, by the rules of chess. No Stockfish label, no pull
+  toward the starting policy (the draft's KL rail is dropped), no loss on the notes. What limits
+  each round is PPO's clip and an early stop when the policy has moved far enough.
+- **Credit for moves:** a move is judged by how much better things then went than the model's own
+  value head expected, fading over later moves (GAE, lambda 0.95). The value head started from
+  Stockfish's evaluations but is now trained on what actually happened. The first two rounds train
+  only the value head, with the rest of the network frozen.
+- **Opponents:** half self-play (current model, both sides' moves are used), half Stockfish 19 at 30
+  to 3,000 nodes, drawn mostly where the score is closest to even. No league of old snapshots yet.
+- **Start positions:** half openings, half balanced positions from the training data. None is an
+  opening from the evaluation book.
+- **Variety:** moves are drawn at temperature 0.5: the top move about 75% of the time.
+- **Repetition input:** the model is told when the current position has occurred before in the game.
+  It starts with no effect on play. Nothing else about draws is hinted at.
+- **Not built:** notes that last from move to move. They need training on stretches of games rather
+  than single moves; worth it only if the pilot shows learning.
+
+**Checked:** on four positions with a mate in one, playing real games and seeing only who won, a tiny
+model goes from 8% to 100% wins within 14 rounds, at 1 and at 3 loops (`tests/test_rl.py`).
+
+### Pilot: pass marks, set before training
+
+50,000 games each with the best move always played, against Stockfish 19 at 100 and 300 nodes, same
+openings as before. Starting point: the loop model is 14.8 Elo below the twin.
+
+1. **It learns:** the twin gains at least 10 Elo over its own start.
+2. **Winning rewards thinking (the main question):** the loop model gains at least 10 Elo more than
+   the twin does, with the interval clear of zero.
+3. **Not just tricks against weak Stockfish:** puzzle accuracy does not fall by more than 1 point for
+   either model. These opponents also appear in training, so this is the guard against overfitting
+   to them.
+
+A pass on 2 would still leave the loop model near the twin, not above it: it says the direction is
+right and a longer run is worth paying for. If 1 fails, the method or the amount of play is at
+fault and 2 says nothing.
+
+**Cost (estimate):** loops about an hour, twin about half an hour, 100,000 evaluation games about 12
+minutes: $5 to $6.
 
 ## Why
 

@@ -28,6 +28,7 @@ only; the input pipeline draws k and never below 2 (train_baseline.with_loop_cur
 from __future__ import annotations
 
 import keras
+import numpy as np
 from keras import layers, ops
 
 from . import encoding as enc
@@ -136,7 +137,7 @@ class LoopCore(layers.Layer):
 
 RETROFIT_CFG = dict(d_model=256, n_prelude=4, n_core=4, n_coda=4, n_heads=8, ffn_mult=4, dropout=0.0,
                     d_policy=128, value_bins=64, readouts=[1, 2, 4, 8], n_notes=16, step_init=0.1,
-                    full_steps=False, max_loops=None)
+                    full_steps=False, max_loops=None, rep=False)
 
 
 def _inputs():
@@ -157,7 +158,7 @@ def build_retrofit(cfg: dict) -> keras.Model:
     cfg = {**RETROFIT_CFG, **cfg}
     d, args = cfg["d_model"], (cfg["d_model"], cfg["n_heads"], cfg["ffn_mult"], cfg["dropout"])
     tokens, legal = _inputs()
-    e = BoardEmbedding(d, name="embed")(tokens)
+    e = BoardEmbedding(d, rep=cfg["rep"], name="embed")(tokens)
     for i in range(cfg["n_prelude"]):
         e = TransformerBlock(*args, name=f"prelude_{i}")(e)
     core = LoopCore(d, cfg["n_heads"], cfg["n_core"], cfg["ffn_mult"], cfg["dropout"], cfg["readouts"],
@@ -197,8 +198,9 @@ def load_baseline_weights(model: keras.Model, baseline: keras.Model) -> None:
         for b, src in zip(model.get_layer("core").blocks, baseline.get_layer("core").blocks, strict=True):
             b.set_weights(src.get_weights())
         for l in model.layers:
-            if l.name.startswith(("prelude_", "coda_")) or l.name in ("embed", "final_ln", "policy_head", "value_head"):
+            if l.name.startswith(("prelude_", "coda_")) or l.name in ("final_ln", "policy_head", "value_head"):
                 l.set_weights(baseline.get_layer(l.name).get_weights())
+        _copy_embedding(model.get_layer("embed"), baseline.get_layer("embed"))
         return
     n_pre = sum(l.name.startswith("prelude_") for l in model.layers)
     core, coda = model.get_layer("core").blocks, _coda(model)
@@ -210,6 +212,32 @@ def load_baseline_weights(model: keras.Model, baseline: keras.Model) -> None:
         t.set_weights(baseline.get_layer(f"block_{i}").get_weights())
     for name in ("embed", "final_ln", "policy_head", "value_head"):
         model.get_layer(name).set_weights(baseline.get_layer(name).get_weights())
+
+
+def _copy_embedding(dst, src) -> None:
+    """Into an embedding with repetition input, the "seen before" values start equal to the plain
+    side-to-move values, so the model plays the same until it learns a use for them."""
+    w = src.get_weights()
+    if dst.rep and not src.rep:
+        w = [np.concatenate([x, x[-2:]]) if x.shape[0] == enc.VOCAB_SIZE else x for x in w]
+    dst.set_weights(w)
+
+
+def add_repetition_input(model: keras.Model) -> keras.Model:
+    """The same k-input model (config "max_loops") with repetition input and every weight kept."""
+    if model.get_layer("embed").rep:
+        return model
+    cfg = model.get_config()
+    for l in cfg["layers"]:
+        if l["name"] == "embed":
+            l["config"]["rep"] = True
+    new = keras.Model.from_config(cfg)
+    for l in new.layers:
+        if l.name == "embed":
+            _copy_embedding(l, model.get_layer("embed"))
+        else:
+            l.set_weights(model.get_layer(l.name).get_weights())
+    return new
 
 
 def retrofit_play_model(m: keras.Model) -> keras.Model:

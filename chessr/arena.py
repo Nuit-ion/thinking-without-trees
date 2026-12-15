@@ -8,6 +8,10 @@ one batch, so the GPU sees large batches and each game still gets its moves in o
 Games end only by the rules (checkmate, stalemate, threefold repetition, 50 moves, insufficient
 material), or as a draw after `max_plies`. Nothing adjudicates. Stockfish gets the whole move list,
 so it sees repetitions. Its hash is shared by a worker's games, not cleared between them.
+
+play_match plays a fixed list of games. Arena keeps going: games are added as others finish, the
+model may change in between, and nodes = 0 means self-play (the model makes every move, and the
+score is White's). It is the game generator for learning from wins (chessr/rl.py).
 """
 from __future__ import annotations
 
@@ -58,16 +62,26 @@ class Uci:
 
 
 class Game:
-    """One game, with its own repetition count. `over` is None or (model's score, reason)."""
+    """One game, with its own repetition count. `over` is None or (model's score, reason); in
+    self-play (nodes 0) the score is White's."""
 
     def __init__(self, spec: dict, max_plies: int = 600):
         self.spec, self.max_plies = spec, max_plies
         self.board = enc.board_from_fen(spec["fen"])
         self.start = self.board.fen()
         self.color = chess.WHITE if spec["white"] else chess.BLACK     # the model's colour
+        self.selfplay = spec["nodes"] == 0
+        if self.selfplay:
+            self.color = chess.WHITE
         self.moves: list[str] = []
         self.seen = Counter([self.board._transposition_key()])
         self.over = None
+
+    def models_turn(self) -> bool:
+        return self.selfplay or self.board.turn == self.color
+
+    def repeated(self) -> bool:
+        return self.seen[self.board._transposition_key()] >= 2
 
     def push(self, mv: chess.Move):
         b = self.board
@@ -100,26 +114,29 @@ class Game:
 
 
 def _arrays(shm, n_groups: int, g: int):
-    """tokens (n_groups, g, 68) uint8, legal ids (n_groups, g, 218) int16 with -1 padding, picks int16."""
-    a, b = n_groups * g * enc.N_TOKENS, n_groups * g * MAX_LEGAL * 2
-    return (np.ndarray((n_groups, g, enc.N_TOKENS), np.uint8, shm.buf, 0),
-            np.ndarray((n_groups, g, MAX_LEGAL), np.int16, shm.buf, a),
-            np.ndarray((n_groups, g), np.int16, shm.buf, a + b))
+    """tokens (n_groups, g, 68) uint8, legal ids (n_groups, g, 218) int16 with -1 padding, picks int16,
+    and the number of the game in each slot (spec "uid"), int32."""
+    n = n_groups * g
+    return (np.ndarray((n_groups, g), np.int32, shm.buf, 0),
+            np.ndarray((n_groups, g, MAX_LEGAL), np.int16, shm.buf, 4 * n),
+            np.ndarray((n_groups, g), np.int16, shm.buf, 4 * n + 2 * n * MAX_LEGAL),
+            np.ndarray((n_groups, g, enc.N_TOKENS), np.uint8, shm.buf, 6 * n + 2 * n * MAX_LEGAL))
 
 
 def shm_bytes(n_groups: int, g: int) -> int:
-    return n_groups * g * (enc.N_TOKENS + 2 * MAX_LEGAL + 2)
+    return n_groups * g * (enc.N_TOKENS + 2 * MAX_LEGAL + 6)
 
 
-def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, ask, answer, out, max_plies: int):
+def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, ask, answer, out, max_plies: int,
+            rep: bool = False):
     try:
         shm = shared_memory.SharedMemory(name=shm_name)
-        tokens, legal, picks = _arrays(shm, n_groups, g)
+        uid, legal, picks, tokens = _arrays(shm, n_groups, g)
         sf = Uci(sf_path)
         groups = {2 * wid: [None] * g, 2 * wid + 1: [None] * g}
 
         def sf_turn(game):
-            if game.over is None and game.board.turn != game.color:
+            if game.over is None and not game.models_turn():
                 game.push(sf.move(game.start, game.moves, game.spec["nodes"]))
 
         def refill(gid) -> bool:
@@ -140,7 +157,8 @@ def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, 
                 if slots[i] is not None:
                     b = slots[i].board
                     ids = enc.legal_move_indices(b)
-                    tokens[gid, i] = enc.encode_board(b)
+                    tokens[gid, i] = enc.encode_board(b, rep and slots[i].repeated())
+                    uid[gid, i] = slots[i].spec.get("uid", -1)
                     legal[gid, i, :len(ids)] = ids
                     live = True
             return live
@@ -168,7 +186,7 @@ def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, 
 
 
 def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int = 128, max_groups: int = 8,
-               max_plies: int = 600, report=None, sink=None) -> dict:
+               max_plies: int = 600, report=None, sink=None, rep: bool = False) -> dict:
     """Play every spec {"id", "fen", "white", "nodes"}. pick(tokens (n, 68), legal ids (n, 218)) ->
     move ids; it is called with n = group * (1, 2, 4 or ... max_groups). sink(result) per game."""
     ctx = mp.get_context("spawn")
@@ -181,12 +199,12 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
     stats = {"games": 0, "positions": 0, "batches": 0, "model_s": 0.0}
     t0 = last = time.time()
     try:
-        tokens, legal, picks = _arrays(shm, n_groups, group)
+        _, legal, picks, tokens = _arrays(shm, n_groups, group)
         for s in specs:
             jobs.put(s)
         jobs.put(None)
         procs = [ctx.Process(target=_worker, daemon=True, args=(
-            w, shm.name, n_groups, group, sf_path, jobs, ask, answers[w], out, max_plies)) for w in range(workers)]
+            w, shm.name, n_groups, group, sf_path, jobs, ask, answers[w], out, max_plies, rep)) for w in range(workers)]
         for p in procs:
             p.start()
 
@@ -270,4 +288,89 @@ def model_picker(path: str, k: int | None):
         if player.looped:
             x["k"] = jnp.full((n, 1), k or 1, jnp.int32)
         return player.model(x, training=False)["policy"].argmax(-1).astype(jnp.int16)
+    f.rep = player.rep
     return f
+
+
+class Arena:
+    """Games without end. next_spec() supplies {"fen", "white", "nodes"} whenever a game finishes;
+    run(pick, n) plays until n more games are done and leaves the rest standing for the next run.
+
+    pick(tokens, legal ids) -> (move ids, extra arrays...). Each position the model moved in is
+    passed to on_batch(uid, tokens, legal, *pick's outputs), without empty slots, in the order of
+    play within a game; each finished game to on_game(result)."""
+
+    def __init__(self, next_spec, sf_path: str, workers: int, group: int = 64, max_groups: int = 8,
+                 max_plies: int = 600, rep: bool = False):
+        ctx = mp.get_context("spawn")
+        self.next_spec, self.group, self.max_groups, self.workers = next_spec, group, max_groups, workers
+        n_groups = 2 * workers
+        self.shm = shared_memory.SharedMemory(create=True, size=shm_bytes(n_groups, group))
+        self.uid, self.legal, self.picks, self.tokens = _arrays(self.shm, n_groups, group)
+        self.jobs, self.ask, self.out = ctx.Queue(), ctx.Queue(), ctx.Queue()
+        self.answers = [ctx.Queue() for _ in range(workers)]
+        self.n_jobs, self.waiting, self.slots = 0, [], n_groups * group
+        for _ in range(2 * self.slots):       # twice the slots, so a worker never waits for a game
+            self._feed()
+        self.procs = [ctx.Process(target=_worker, daemon=True, args=(
+            w, self.shm.name, n_groups, group, sf_path, self.jobs, self.ask, self.answers[w], self.out, max_plies,
+            rep)) for w in range(workers)]
+        for p in self.procs:
+            p.start()
+
+    def _feed(self):
+        self.jobs.put({**self.next_spec(), "uid": self.n_jobs})
+        self.n_jobs += 1
+
+    def _drain(self, on_game) -> int:
+        n = 0
+        while not self.out.empty():
+            r = self.out.get()
+            if "error" in r:
+                raise RuntimeError("worker failed:\n" + r["error"])
+            self._feed()
+            on_game(r)
+            n += 1
+        return n
+
+    def run(self, pick, n_games: int, on_batch=lambda *a: None, on_game=lambda r: None) -> dict:
+        t0, done, positions = time.time(), 0, 0
+        while done < n_games:
+            deadline = time.time() + 120
+            while not self.waiting:
+                done += self._drain(on_game)
+                try:
+                    self.waiting.append(self.ask.get(timeout=0.5))
+                except Exception:               # queue.Empty
+                    if time.time() > deadline or not all(p.is_alive() for p in self.procs):
+                        self._drain(on_game)    # raises the worker's own error if there is one
+                        raise RuntimeError("the game workers stopped answering")
+            while len(self.waiting) < self.max_groups and not self.ask.empty():
+                self.waiting.append(self.ask.get())
+            if None in self.waiting:
+                self._drain(on_game)
+                raise RuntimeError("a game worker stopped")
+            gids, self.waiting = self.waiting, []
+            size = 1
+            while size < len(gids):
+                size *= 2
+            idx = gids + [gids[0]] * (size - len(gids))
+            tokens, legal = self.tokens[idx].reshape(-1, enc.N_TOKENS), self.legal[idx].reshape(-1, MAX_LEGAL)
+            res = [np.asarray(a) for a in pick(tokens, legal)]
+            n = len(gids) * self.group
+            live = np.flatnonzero(legal[:n, 0] >= 0)
+            on_batch(self.uid[gids].reshape(-1)[live], tokens[live], legal[live], *[a[live] for a in res])
+            positions += len(live)
+            for j, gid in enumerate(gids):
+                self.picks[gid] = res[0][j * self.group:(j + 1) * self.group]
+                self.answers[gid // 2].put(gid)
+            done += self._drain(on_game)
+        return {"games": done, "positions": positions, "seconds": time.time() - t0}
+
+    def close(self):
+        for p in self.procs:
+            p.terminate()
+        for p in self.procs:
+            p.join(timeout=5)
+        self.shm.close()
+        self.shm.unlink()

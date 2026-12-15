@@ -26,6 +26,8 @@ scripts/
   run_ladder.py         cutechess-cli round robin / gauntlet + Elo fit
   arena.py              thousands of GPU-batched games against Stockfish, paired comparisons
   make_big_book.py      tens of thousands of different balanced openings for arena.py
+  make_rl_starts.py     start positions for learning from wins, none from the evaluation openings
+  train_rl.py           learning from wins: play, learn from the results, repeat
   check_gate0.py        the Phase 0 gate
 configs/                smoke.json (CPU test), baseline_10m.json (the real baseline)
 tests/                  pytest suite (encoding, labels, model save/load, Elo)

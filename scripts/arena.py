@@ -135,7 +135,8 @@ def main():
                     print(f"  {name}: {s['games']:,}/{len(specs):,} games, {t:.0f}s, "
                           f"{s['positions'] / t:,.0f} model moves/s", flush=True)
                 st = play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups,
-                                report=report, sink=lambda r: f.write(json.dumps(r) + "\n"))
+                                report=report, sink=lambda r: f.write(json.dumps(r) + "\n"),
+                                rep=pick.rep)
             part.replace(final)
             print(f"{name}: {st['games']:,} games in {st['seconds']:.0f}s ({st['games'] / st['seconds']:.1f}/s, "
                   f"{st['positions'] / st['seconds']:,.0f} model moves/s, waiting on the model "

@@ -53,6 +53,7 @@ class ModelPlayer:
             self.model = _thinker.play_model(self.model)   # a readout (training) checkpoint
         self.k = k
         self.looped = "k" in self.model.input
+        self.rep = any(getattr(l, "rep", False) for l in self.model.layers)   # sees repetitions
         n_bins = self.model.output["value"].shape[-1]
         self.centers = (np.arange(n_bins, dtype=np.float32) + 0.5) / n_bins
 
@@ -65,7 +66,7 @@ class ModelPlayer:
         n = len(boards)
         size = next((b for b in self.BUCKETS if b >= n), n)
         boards = list(boards) + [boards[-1]] * (size - n)
-        tokens = np.stack([enc.encode_board(b) for b in boards]).astype(np.int32)
+        tokens = np.stack([enc.encode_board(b, self.rep and b.is_repetition(2)) for b in boards]).astype(np.int32)
         legal = np.zeros((len(boards), enc.N_MOVES), np.float32)
         for i, b in enumerate(boards):
             legal[i, enc.legal_move_indices(b)] = 1.0

@@ -9,7 +9,9 @@ Token layout (N_TOKENS = 68), raw values per slot:
     64     castling rights  4-bit mask: own K, own Q, opp K, opp Q  (0..15)
     65     en passant file  0 none, 1..8 file a..h (only if an ep capture is legal)
     66     halfmove clock   min(clock, 100)
-    67     side to move     0 white, 1 black (absolute colour; everything else is relative)
+    67     side to move     0 white, 1 black (absolute colour; everything else is relative);
+                            + 2 if the position occurred before in this game, for models with
+                            repetition input only (model.BoardEmbedding rep=True)
 
 The model adds TOKEN_OFFSETS so all slots share one embedding table of size VOCAB_SIZE.
 """
@@ -94,7 +96,7 @@ def legal_move_indices(board: chess.Board) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------- board
-def encode_board(board: chess.Board) -> np.ndarray:
+def encode_board(board: chess.Board, repeated: bool = False) -> np.ndarray:
     """Board -> uint8[68] raw token values (see module docstring)."""
     t = np.zeros(N_TOKENS, dtype=np.uint8)
     us = board.turn
@@ -111,7 +113,7 @@ def encode_board(board: chess.Board) -> np.ndarray:
     if board.ep_square is not None and board.has_legal_en_passant():
         t[65] = chess.square_file(board.ep_square) + 1
     t[66] = min(board.halfmove_clock, HALFMOVE_CAP)
-    t[67] = 0 if us == chess.WHITE else 1
+    t[67] = (0 if us == chess.WHITE else 1) + 2 * bool(repeated)
     return t
 
 
