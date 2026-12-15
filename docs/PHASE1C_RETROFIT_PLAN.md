@@ -132,6 +132,11 @@ Run with DeepMind's own model code and weights (`scripts/eval_dm9m_av.py`): **86
 10,000 puzzles. Their paper reports 88.9%; the cause of the difference is not known. It scores
 every legal move, about 30 passes per move against our one.
 
+| | Our puzzles (9,999) | DeepMind's puzzles | Our positions, all | Depth matters |
+|---|---|---|---|---|
+| DeepMind 9M, move-scoring | 73.3% | 86.2% | 57.5% | 43.8% |
+| Ours, k = 1 | 58.1% | 76.4% | 54.9% | 41.0% |
+
 ## Matches (`scripts/arena.py`)
 
 A few hundred games cannot separate close versions (240 games: about +-40 Elo). The arena plays
