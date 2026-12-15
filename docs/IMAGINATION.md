@@ -2,8 +2,8 @@
 
 ## Why
 
-Nine training runs have now given the model thinking loops, and loops never beat the same model
-without them (docs/PHASE1_PLAN.md, PHASE1B_RL_PLAN.md, PHASE1C_RETROFIT_PLAN.md). Probe 5 measured a
+Eight training runs have now given the model thinking loops, and wherever a fair comparison with a
+single pass was possible, loops did not beat it (docs/PHASE1_PLAN.md, PHASE1B_RL_PLAN.md, PHASE1C_RETROFIT_PLAN.md). Probe 5 measured a
 likely reason: asked to picture the board after its own moves, the model had all 64 squares right
 19.7% of the time after one half-move, 2.5% after two and 0.5% after three. Loops gave it time to
 think, with nothing new to think about.
