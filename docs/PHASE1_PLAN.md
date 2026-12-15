@@ -193,6 +193,45 @@ extend the useful range: make the imagined line more accurate (grade the board a
 written move, so the model must track the imagined position), or train on outcomes (RL), so
 the target is winning rather than imitating a label the model already reaches at k = 8.
 
+### Probe 5: grade the imagined board after each written move (stopped at step 5k, 2026-12-15)
+
+Probe 4 plus board tracking (`configs/thinker_scratch_board.json`). With 2 loops per ply,
+loop 1 is graded on the real board, loop 3 on the board after the model's own ply 0, loop 5
+after its ply 1, and so on: one loop to apply the move just written, one to choose the next.
+A per-square readout (13 classes) reads the 64 square tokens at those loops. The targets come
+from `chessr/rules.py`, which plays the model's own written moves from the real position
+(castling, en passant, promotions; checks not tested) and stops grading at its first
+implausible move. The rules match python-chess on random legal lines and on every vocab move.
+Probe 4 is the comparison (same data, seed, steps and model, no board loss). 287 ms/step on an
+A100, ~$1.20.
+
+| k | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| Board, all | 35.42% | 36.82% | 37.11% | 37.19% | **37.41%** | 37.26% |
+| Probe 4, all | 35.34% | 36.96% | 37.22% | **37.41%** | 37.35% | 37.30% |
+| Board, depth matters | 25.08% | 26.76% | 27.13% | 27.18% | **27.26%** | 27.15% |
+| Probe 4, depth matters | 25.39% | 27.18% | 27.51% | **27.84%** | 27.68% | 27.71% |
+
+Share of written lines still plausible after each ply (k = 16), and the imagined board:
+
+| Ply | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| Probe 4, line plausible | 100% | 90.5% | 50.2% | 16.6% | 2.9% | 0.3% |
+| Board, line plausible | 100% | 90.5% | 57.1% | 20.3% | 3.8% | 0.6% |
+| Board, all 64 squares right after this ply | 19.7% | 2.5% | 0.5% | 0.0% | 0.0% | 0.0% |
+
+The real position (loop 1) is read back 97.8% exactly.
+
+**Result: no gain.** The gate fails (+0.13 points from k = 4 to 16 on depth matters), and the
+board run is level with probe 4 overall and 0.3-0.7 points below it on depth matters (the
+standard error there is about 0.7 points, so this is a tie, not a loss). The written line
+stays plausible a little longer, but the imagined board is still mostly wrong: one ply ahead
+it is fully right a fifth of the time, two plies ahead almost never. Notes about a position
+the model cannot picture do not help later loops. Board-1 accuracy was still climbing fast
+when the run stopped (0.2% at 1k steps, 6.7% at 3k, 19.6% at 5k), so 5k steps may be too
+short to learn the moves' consequences; and a 1-layer core gets only one loop to apply a
+move. Both are cheap to test: train longer, or give each ply more loops.
+
 ## The evaluation suite: is it reasoning?
 
 ### E1. Thinking that scales (the gate)
