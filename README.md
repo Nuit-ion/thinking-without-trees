@@ -24,6 +24,8 @@ scripts/
   make_book.py          reproducible balanced 8-ply opening book (EPD)
   uci_engine.py         UCI wrapper so cutechess-cli can play a model
   run_ladder.py         cutechess-cli round robin / gauntlet + Elo fit
+  arena.py              thousands of GPU-batched games against Stockfish, paired comparisons
+  make_big_book.py      tens of thousands of different balanced openings for arena.py
   check_gate0.py        the Phase 0 gate
 configs/                smoke.json (CPU test), baseline_10m.json (the real baseline)
 tests/                  pytest suite (encoding, labels, model save/load, Elo)

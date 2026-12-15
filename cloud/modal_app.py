@@ -10,12 +10,19 @@ One-time setup (from the repo root):
     .venv\\Scripts\\modal.exe volume put chessr-data D:/chess_research_data/shards_v1 /shards_v1
 
 Benchmark the Thinker on one GPU type (a few minutes):
-    .venv\\Scripts\\modal.exe run cloud/modal_app.py --gpu a100 --mode bench
+    .venv\\Scripts\\modal.exe run cloud/modal_app.py::main --gpu a100 --mode bench
 
 Train (resumes from the volume's runs/<run>/ if a checkpoint is there; --detach keeps it
 running after this terminal closes):
-    .venv\\Scripts\\modal.exe run --detach cloud/modal_app.py --gpu a100 --mode train \\
+    .venv\\Scripts\\modal.exe run --detach cloud/modal_app.py::main --gpu a100 --mode train \\
         --run thinker_pilot --config configs/thinker_pilot.json --max-hours 20
+
+Play matches against Stockfish 19 at fixed nodes (scripts/arena.py; needs the opening book and the
+checkpoints on the volume). Versions that are already complete are not played again:
+    .venv\\Scripts\\modal.exe volume put chessr-data data/eval/book_10ply.epd /eval/book_10ply.epd
+    .venv\\Scripts\\modal.exe run --detach cloud/modal_app.py::arena --name retrofit --n-openings 12500 \\
+        --players "baseline=baseline_v0/best.keras k1=retrofit_probe/last.keras:1 k8=retrofit_probe/last.keras:8"
+    .venv\\Scripts\\modal.exe volume get chessr-data /matches/retrofit data/matches/
 
 Fetch results:
     .venv\\Scripts\\modal.exe volume get chessr-data /runs/thinker_pilot data/runs/
@@ -115,6 +122,39 @@ def job_a100(mode: str, run: str = "", config: str = "", max_hours: float = 20.0
 def job_h100(mode: str, run: str = "", config: str = "", max_hours: float = 20.0,
              shards: str = SHARDS) -> dict:
     return _job("h100", mode, run, config, max_hours, shards)
+
+
+# official Linux build of Stockfish 19, same release as the local Windows one
+SF_URL = ("https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
+          "stockfish-linux-x86-64-universal.tar.gz")
+match_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("tensorflow-cpu==2.22.0", "keras==3.16.0", "jax[cuda12]==0.12.1", "chess", "numpy")
+    .apt_install("curl")
+    .run_commands(f"mkdir -p /opt/sf && curl -sSfL {SF_URL} | tar xz -C /opt/sf",
+                  "ln -s $(find /opt/sf -type f -name 'stockfish-linux*' -size +1M | head -1) /opt/stockfish",
+                  "chmod +x $(readlink /opt/stockfish) && echo uci | /opt/stockfish | grep -m1 'id name'")
+    .add_local_dir("chessr", f"{CODE}/chessr")
+    .add_local_dir("scripts", f"{CODE}/scripts")
+)
+
+
+@app.function(gpu="A100-40GB", image=match_image, volumes={"/data": vol}, timeout=2 * 3600, cpu=16, memory=32768)
+def job_arena(name: str, players: str, n_openings: int, sf_nodes: str, book: str, workers: int) -> int:
+    cmd = [sys.executable, "-u", "scripts/arena.py", "--name", name, "--openings", f"/data/eval/{book}",
+           "--n-openings", str(n_openings), "--sf-nodes", *sf_nodes.split(), "--workers", str(workers)]
+    for p in players.split():
+        who, ckpt = p.split("=", 1)
+        cmd += ["--player", f"{who}=/data/runs/{ckpt}"]
+    return _stream(cmd, {**ENV, "STOCKFISH": "/opt/stockfish"}, commit_every=120)
+
+
+@app.local_entrypoint()
+def arena(name: str, players: str, n_openings: int = 12500, sf_nodes: str = "100 300",
+          book: str = "book_10ply.epd", workers: int = 28):
+    t0 = time.time()
+    print("exit code", job_arena.remote(name, players, n_openings, sf_nodes, book, workers),
+          f"wall time {time.time() - t0:.0f}s")
 
 
 @app.local_entrypoint()

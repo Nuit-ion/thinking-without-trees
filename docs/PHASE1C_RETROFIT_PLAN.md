@@ -1,6 +1,7 @@
 # Phase 1c: add thinking loops to the trained baseline
 
-Status: built and tested locally, 2026-12-15. Not trained yet.
+Status: probe 6 trained and tested, 2026-12-15. The model got a little stronger; loops still do not help.
+Matches against Stockfish are next.
 
 ## Why
 
@@ -84,6 +85,61 @@ add nothing under this kind of training, and the next step is reinforcement lear
 
 **Cost (estimate):** about 52 block passes per position against probe 4's 18, so roughly 0.4-0.8 s
 a step: 1-2 hours on an A100, $3-5. The first 1,000 steps give the real figure.
+
+### Result (2026-12-15)
+
+8,000 steps, 382 ms a step, 53 minutes on an A100, about $2.40. No overfitting: 53.1% on training
+positions and 53.5% on validation at the end. 8,192 held-out positions, all versions on the same
+ones:
+
+| | All | Depth matters |
+|---|---|---|
+| Baseline | 54.17% | 40.59% |
+| k = 1 | 54.87% | 41.03% |
+| k = 2 | 54.76% | 40.87% |
+| k = 4 | 54.77% | 40.94% |
+| k = 8 | 54.80% | 41.03% |
+| k = 16 | 54.81% | 41.01% |
+| k = 32 | 54.87% | 41.05% |
+| k = 8, notes blanked | 53.76% | 39.97% |
+
+| Puzzles | Baseline | k = 1 | k = 8 |
+|---|---|---|---|
+| Ours (9,999) | 56.6% | 58.1% | 58.1% |
+| DeepMind's (10,000) | 74.4% | 76.4% | 76.3% |
+
+1. **Nothing lost: passes.** Depth matters +0.44 +- 0.46 (standard error) over the baseline, all
+   positions +0.62 +- 0.31. Puzzles improve by 1.5 and 2 points. The gain is there at k = 1, so it
+   comes from training on new positions, not from looping.
+2. **Loops pay: fails.** k = 8 against k = 1 on depth matters: +0.00 +- 0.15. The extra loops
+   change 1.8% of the moves there, fixing 23 and breaking 23.
+3. **They keep paying: level** (-0.02 +- 0.14), which means nothing without 2.
+
+**Why.** Training turned the loops down instead of using them. At step 2,000, 8 loops moved the
+state by 7% of its size, against 32% before training, and the mean step size ended at 0.065 from
+0.1. Two design choices allowed it: later loops were small steps the model could shrink, and the
+k = 1 readout was graded too, so the first loop was pushed to do everything.
+
+**Notes.** Blanking them costs about 1 point at k = 8, so the model relies on them. With them,
+8 loops only match 1 loop: they seem to keep the state steady rather than improve the move.
+(Blank notes are also an input it never saw at that stage, so part of the loss may be that.)
+
+**Next.** Grade only the last loop, at a random k; make every loop a full pass; then reward wins.
+
+### DeepMind's move-scoring 9M model
+
+Run with DeepMind's own model code and weights (`scripts/eval_dm9m_av.py`): **86.2%** on their
+10,000 puzzles. Their paper reports 88.9%; the cause of the difference is not known. It scores
+every legal move, about 30 passes per move against our one.
+
+## Matches (`scripts/arena.py`)
+
+A few hundred games cannot separate close versions (240 games: about +-40 Elo). The arena plays
+hundreds of games at once on one GPU: every version plays the same 12,500 openings, with both
+colours, against Stockfish 19 at 100 and 300 nodes, 50,000 games each, for about +-3 Elo. The
+openings must differ, because both sides play almost deterministically. Games end only by the
+rules. In the baseline's earlier 150 games, 27 of its 47 draws were by the 50-move rule and 17 by
+repetition; the arena records how every game ends.
 
 ## If it passes
 
