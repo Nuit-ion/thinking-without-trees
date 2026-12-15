@@ -1,6 +1,7 @@
 # Phase 1b: train the Thinker on winning, with a free scratchpad
 
-Status: built and tested locally, 2026-12-15; the pilot has not run. The section below is what was
+Status: 2026-12-15, the twin's pilot is done (+31 Elo); the loop model's stopped at round 25 of 36 when
+the Modal budget ran out, so the main question is still open. The section below is what was
 built. The rest is the original draft, kept for its reasoning; where they differ, this section wins.
 
 ## What was built (`chessr/rl.py`, `scripts/train_rl.py`)
@@ -47,6 +48,51 @@ fault and 2 says nothing.
 
 **Cost (estimate):** loops about an hour, twin about half an hour, 100,000 evaluation games about 12
 minutes: $5 to $6.
+
+### Pilot results so far (2026-12-15)
+
+**The twin (no loops), 36 rounds, 73,824 games, 14 minutes on an A100:**
+
+| | Before | After |
+|---|---|---|
+| Stockfish 19, 100 nodes | +56 Elo | +86 |
+| Stockfish 19, 300 nodes | -67 | -35 |
+| Both, paired by opening | | **+31.0** [27.2, 34.8] |
+| Against its old self, 25,000 games | | **+34.7** [31.3, 38.0] |
+| Our puzzles | 58.2% | 56.5% |
+| DeepMind's puzzles | 76.7% | 74.6% |
+| Held-out positions, all / depth matters | 55.0 / 40.7% | 54.3 / 40.5% |
+| Draws by repetition or stalemate while clearly ahead | about 1,600 | 868 |
+
+1. **It learns: passes** (+31, the mark was +10). All the supervised training of the same day had
+   added about 28.
+2. **Open:** the loop model has not finished.
+3. **Puzzles: fails** (-1.7 and -2.1 points, the mark was 1). The match against its old self, an
+   opponent it never trained on, shows the gain is not just a knack for weak Stockfish, so it looks
+   like a trade: better ordinary play, slightly weaker tactics.
+
+**The loop model:** 25 of 36 rounds (51,266 games), saved in `data/runs/rl_loops` with its optimizer.
+Training scores by five rounds, best moves not always played, so only a rough guide:
+
+| Rounds | Twin, 100 / 300 nodes | Loops, 100 / 300 nodes |
+|---|---|---|
+| 1-5 | 45.3 / 25.7% | 42.5 / 24.7% |
+| 6-10 | 44.1 / 32.6% | 42.6 / 27.1% |
+| 11-15 | 47.9 / 29.4% | 47.6 / 32.0% |
+| 16-20 | 49.9 / 35.4% | 49.5 / 36.4% |
+| 21-25 | 52.9 / 36.6% | 49.6 / 35.3% |
+
+Both are climbing. Nothing here says whether loops gain more.
+
+**Changed during the pilot, before any counted round:** learning rate 1e-5 (3e-5 hit the safety stop
+after 13 updates) and value weight 0.02 (at 0.25 the forecast's gradient in the shared layers was
+twice the policy's).
+
+**The overspend.** The pilot was priced at $5 to $6 and cost $13.8; about $9 of it was idle GPUs. At
+exit Python waits for queued messages to be read, so every crashed or finished training job hung
+with its GPU on. Fixed in `chessr/arena.py` and tested (`tests/test_arena.py`); the cloud job now also
+kills a command that is over its time limit, silent for 15 minutes, or finished without exiting
+(`tests/test_cloud_shutoff.py`).
 
 ## Why
 

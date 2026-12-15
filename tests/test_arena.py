@@ -69,3 +69,61 @@ def test_a_match_plays_every_game_legally_and_once():
         assert g["plies"] == len(b.move_stack)
         if g["reason"] == "checkmate":
             assert b.is_checkmate() and g["score"] == float((not b.turn) == (chess.WHITE if g["white"] else chess.BLACK))
+
+
+def test_a_duel_gives_each_model_its_own_side():
+    from chessr.arena import duel_picker
+    try:
+        sf = str(paths.stockfish_path())
+    except FileNotFoundError:
+        pytest.skip("no Stockfish here")
+
+    def mover(which):              # first or last legal move in the list: tells the two apart
+        def pick(tokens, legal):
+            assert tokens[:, 67].max() <= 1                  # neither asked for repetitions
+            n = (legal >= 0).sum(1)
+            return legal[np.arange(len(legal)), 0 if which == "first" else np.maximum(n - 1, 0)]
+        pick.rep = False
+        return pick
+    fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"
+    specs = [{"opening": i, "fen": fen, "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i in range(3) for w in (True, False)]
+    games = []
+    play_match(duel_picker(mover("first"), mover("last")), specs, sf, workers=1, group=3, max_plies=12, sink=games.append)
+    assert len(games) == 6
+    for g in games:
+        b = enc.board_from_fen(g["fen"])
+        for u in g["moves"].split():
+            ids = enc.legal_move_indices(b)
+            first_to_move = (b.turn == chess.WHITE) == g["white"]
+            assert enc.index_to_move(int(ids[0 if first_to_move else -1]), b.turn).uci() == u
+            b.push_uci(u)
+
+
+@pytest.mark.parametrize("ending", ["crash", "finish"])
+def test_the_program_exits_with_games_still_queued(tmp_path, ending):
+    """It once did not: Python waits at exit for queued games nobody will play. On a rented GPU
+    that cost about $9 before it was noticed."""
+    import subprocess
+    import sys
+    try:
+        sf = str(paths.stockfish_path())
+    except FileNotFoundError:
+        pytest.skip("no Stockfish here")
+    script = tmp_path / "run.py"
+    script.write_text(f"""
+import sys
+sys.path.insert(0, {str(paths.ROOT)!r})
+import chess
+from chessr.arena import Arena
+if __name__ == "__main__":
+    a = Arena(lambda: {{"fen": chess.STARTING_FEN, "white": True, "nodes": 0, "pad": "x" * 400}}, {sf!r}, 1, group=512, max_plies=2)
+    try:
+        a.run(lambda t, l: (l[:, 0],), 10)
+        if {ending == "crash"}:
+            raise ValueError("boom")
+    finally:
+        a.close()
+    print("end")
+""")
+    p = subprocess.run([sys.executable, str(script)], timeout=60, capture_output=True, text=True)
+    assert (p.returncode, "boom" in p.stderr) == ((1, True) if ending == "crash" else (0, False)), p.stderr

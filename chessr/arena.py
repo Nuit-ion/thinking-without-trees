@@ -113,6 +113,14 @@ class Game:
                 "moves": " ".join(self.moves)}
 
 
+def _abandon(queues):
+    """Let the program exit with messages unread: by default Python waits at exit until someone
+    has taken them, which is for ever once the workers are gone."""
+    for q in queues:
+        q.close()
+        q.cancel_join_thread()
+
+
 def _arrays(shm, n_groups: int, g: int):
     """tokens (n_groups, g, 68) uint8, legal ids (n_groups, g, 218) int16 with -1 padding, picks int16,
     and the number of the game in each slot (spec "uid"), int32."""
@@ -199,7 +207,7 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
     stats = {"games": 0, "positions": 0, "batches": 0, "model_s": 0.0}
     t0 = last = time.time()
     try:
-        _, legal, picks, tokens = _arrays(shm, n_groups, group)
+        uid, legal, picks, tokens = _arrays(shm, n_groups, group)
         for s in specs:
             jobs.put(s)
         jobs.put(None)
@@ -241,7 +249,8 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
                     size *= 2
                 idx = gids + [gids[0]] * (size - len(gids))     # few batch shapes, so few compilations
                 t1 = time.time()
-                mv = np.asarray(pick(tokens[idx].reshape(-1, enc.N_TOKENS), legal[idx].reshape(-1, MAX_LEGAL)))
+                args = (tokens[idx].reshape(-1, enc.N_TOKENS), legal[idx].reshape(-1, MAX_LEGAL))
+                mv = np.asarray(pick(*args, uid[idx].reshape(-1)) if getattr(pick, "by_game", False) else pick(*args))
                 stats["model_s"] += time.time() - t1
                 mv = mv.reshape(size, group)
                 for j, gid in enumerate(gids):
@@ -264,6 +273,7 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
             p.join(timeout=5)
             if p.is_alive():
                 p.terminate()
+        _abandon([jobs, ask, out, *answers])
         shm.close()
         shm.unlink()
     stats["seconds"] = time.time() - t0
@@ -290,6 +300,19 @@ def model_picker(path: str, k: int | None):
         return player.model(x, training=False)["policy"].argmax(-1).astype(jnp.int16)
     f.rep = player.rep
     return f
+
+
+def duel_picker(a, b):
+    """Two models against each other, in games with nodes = 0: a has White in games with an even
+    uid. Both models look at every position and the one to move is listened to."""
+    def pick(tokens, legal, uid):
+        a_moves = (tokens[:, 67] & 1) == (uid & 1)
+        plain = tokens.copy()
+        plain[:, 67] &= 1                      # for a model without repetition input
+        x, y = a(tokens if a.rep else plain, legal), b(tokens if b.rep else plain, legal)
+        return np.where(a_moves, np.asarray(x), np.asarray(y))
+    pick.by_game, pick.rep = True, a.rep or b.rep
+    return pick
 
 
 class Arena:
@@ -372,5 +395,6 @@ class Arena:
             p.terminate()
         for p in self.procs:
             p.join(timeout=5)
+        _abandon([self.jobs, self.ask, self.out, *self.answers])
         self.shm.close()
         self.shm.unlink()

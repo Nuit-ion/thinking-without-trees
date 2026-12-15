@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -61,9 +62,14 @@ SHARDS = "/data/shards,/data/shards_v1"   # training reads all; validation reads
 OPTS = dict(image=image, volumes={"/data": vol}, timeout=24 * 3600, cpu=8, memory=32768)
 
 
-def _stream(cmd: list[str], env: dict, commit_every: float = 600) -> int:
-    """Run a command, echoing its output, committing the volume every few minutes."""
+def _stream(cmd: list[str], env: dict, commit_every: float = 600, max_hours: float = 1.0,
+            max_silence: float = 900) -> int:
+    """Run a command, echoing its output, committing the volume every few minutes. A GPU must never
+    wait for a program that does not exit (on 2026-12-15 four of them did, for about $9): the
+    command is killed after max_hours, after max_silence seconds without output, or 60 s after it
+    prints a last line ("done", "total ..."  or an error traceback's final line)."""
     stop = threading.Event()
+    seen = {"last": time.time(), "ended": None}
 
     def committer():
         while not stop.wait(commit_every):
@@ -75,8 +81,25 @@ def _stream(cmd: list[str], env: dict, commit_every: float = 600) -> int:
     t.start()
     p = subprocess.Popen(cmd, cwd=CODE, env={**os.environ, **env}, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True)
+    t0 = time.time()
+
+    def watchdog():
+        while not stop.wait(5):
+            now = time.time()
+            why = ("time limit" if now - t0 > max_hours * 3600 else "no output" if now - seen["last"] > max_silence
+                   else "finished but did not exit" if seen["ended"] and now - seen["ended"] > 60 else None)
+            if why:
+                print(f"WATCHDOG: stopping the command ({why})", flush=True)
+                p.kill()
+                return
+    threading.Thread(target=watchdog, daemon=True).start()
     for line in p.stdout:
         print(line, end="", flush=True)
+        seen["last"] = time.time()
+        if re.match(r"(done\b|total \d|[\w.]*(Error|Exception|Interrupt)\b)", line):
+            seen["ended"] = time.time()
+        elif line.startswith("ROUND") or "/step" in line:
+            seen["ended"] = None               # still working: that error was only a warning
     rc = p.wait()
     stop.set()
     vol.commit()
@@ -104,7 +127,7 @@ def _job(gpu: str, mode: str, run: str, config: str, max_hours: float, shards: s
         cmd = [sys.executable, "-u", "scripts/train_baseline.py", "--config", config, "--run", run,
                "--shards", shards, "--mixed", "--resume",
                "--epoch-steps", "1000", "--max-hours", str(max_hours)]
-        rc = _stream(cmd, ENV)
+        rc = _stream(cmd, ENV, max_hours=max_hours + 0.25)
         state = f"/data/runs/{run}/state.json"
         return {"returncode": rc, "state": json.load(open(state)) if os.path.exists(state) else None}
     raise ValueError(mode)
@@ -145,20 +168,23 @@ match_image = (
 
 
 @app.function(gpu="A100-40GB", image=match_image, volumes={"/data": vol}, timeout=2 * 3600, cpu=16, memory=32768)
-def job_arena(name: str, players: str, n_openings: int, sf_nodes: str, book: str, workers: int) -> int:
+def job_arena(name: str, players: str, n_openings: int, sf_nodes: str, book: str, workers: int,
+              duel: str = "") -> int:
     cmd = [sys.executable, "-u", "scripts/arena.py", "--name", name, "--openings", f"/data/eval/{book}",
            "--n-openings", str(n_openings), "--sf-nodes", *sf_nodes.split(), "--workers", str(workers)]
     for p in players.split():
         who, ckpt = p.split("=", 1)
         cmd += ["--player", f"{who}=/data/runs/{ckpt}"]
-    return _stream(cmd, {**ENV, "STOCKFISH": "/opt/stockfish"}, commit_every=120)
+    if duel:
+        cmd += ["--duel"] + ["{}=/data/runs/{}".format(*p.split("=", 1)) for p in duel.split()]
+    return _stream(cmd, {**ENV, "STOCKFISH": "/opt/stockfish"}, commit_every=120, max_hours=1.0)
 
 
 @app.local_entrypoint()
-def arena(name: str, players: str, n_openings: int = 12500, sf_nodes: str = "100 300",
+def arena(name: str, players: str = "", duel: str = "", n_openings: int = 12500, sf_nodes: str = "100 300",
           book: str = "book_10ply.epd", workers: int = 28):
     t0 = time.time()
-    print("exit code", job_arena.remote(name, players, n_openings, sf_nodes, book, workers),
+    print("exit code", job_arena.remote(name, players, n_openings, sf_nodes, book, workers, duel),
           f"wall time {time.time() - t0:.0f}s")
 
 
@@ -166,7 +192,7 @@ def arena(name: str, players: str, n_openings: int = 12500, sf_nodes: str = "100
 def job_rl(run: str, config: str, max_hours: float, workers: int) -> int:
     return _stream([sys.executable, "-u", "scripts/train_rl.py", "--run", run, "--config", config, "--resume",
                     "--precision", "mixed_bfloat16", "--workers", str(workers), "--max-hours", str(max_hours)],
-                   {**ENV, "STOCKFISH": "/opt/stockfish"}, commit_every=300)
+                   {**ENV, "STOCKFISH": "/opt/stockfish"}, commit_every=300, max_hours=max_hours + 0.25)
 
 
 @app.local_entrypoint()
