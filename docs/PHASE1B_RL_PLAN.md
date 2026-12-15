@@ -49,7 +49,7 @@ fault and 2 says nothing.
 **Cost (estimate):** loops about an hour, twin about half an hour, 100,000 evaluation games about 12
 minutes: $5 to $6.
 
-### Pilot results so far (2026-12-15)
+### Pilot results (2026-12-15)
 
 **The twin (no loops), 36 rounds, 73,824 games, 14 minutes on an A100:**
 
@@ -66,23 +66,38 @@ minutes: $5 to $6.
 
 1. **It learns: passes** (+31, the mark was +10). All the supervised training of the same day had
    added about 28.
-2. **Open:** the loop model has not finished.
+2. **Winning rewards thinking: fails.** The loop model gained 1.2 Elo more than the twin, not 10 (below).
 3. **Puzzles: fails** (-1.7 and -2.1 points, the mark was 1). The match against its old self, an
    opponent it never trained on, shows the gain is not just a knack for weak Stockfish, so it looks
    like a trade: better ordinary play, slightly weaker tactics.
 
-**The loop model:** 25 of 36 rounds (51,266 games), saved in `data/runs/rl_loops` with its optimizer.
-Training scores by five rounds, best moves not always played, so only a rough guide:
+**The loop model (k = 8), 36 rounds, 73,848 games.** The first 25 rounds ran on Modal, the last 11 and
+the test games on Lightning AI (`cloud/lightning.py`). 50,000 games per version, the same 12,500
+openings for all four (`scripts/arena_gains.py`):
 
-| Rounds | Twin, 100 / 300 nodes | Loops, 100 / 300 nodes |
-|---|---|---|
-| 1-5 | 45.3 / 25.7% | 42.5 / 24.7% |
-| 6-10 | 44.1 / 32.6% | 42.6 / 27.1% |
-| 11-15 | 47.9 / 29.4% | 47.6 / 32.0% |
-| 16-20 | 49.9 / 35.4% | 49.5 / 36.4% |
-| 21-25 | 52.9 / 36.6% | 49.6 / 35.3% |
+| | Before | After | Gain, 95% interval |
+|---|---|---|---|
+| Twin, no loops | -5.8 | +25.2 | +31.0 [27.3, 34.6] |
+| Loops, k = 8 | -20.5 | +11.6 | +32.1 [28.5, 35.7] |
+| Loops minus twin | -14.7 | **-13.6** [-17.2, -10.1] | **+1.2** [-3.9, +6.3] |
 
-Both are climbing. Nothing here says whether loops gain more.
+(Elo against Stockfish 19, the mean of 100 and 300 nodes.)
+
+- Against its old self, 25,000 games: +30.5 [27.2, 33.8]; the twin's figure was +34.7 [31.3, 38.0].
+- Draws by repetition or stalemate while clearly ahead: about 1,580 before, about 920 after. The twin improved
+  as much, so this comes from learning from wins, not from the loops.
+
+- Training scores of the last eleven rounds (26-30, then 31-36; moves sampled, so a rough guide): twin
+  54.8 / 37.9%, then 56.2 / 39.0% at 100 / 300 nodes; loops 51.8 / 35.2%, then 52.7 / 36.5%. The twin
+  had not levelled off.
+- Puzzles (mark 3) for the loop model: still running when this was written.
+
+**Reading.** Learning from wins works, and works the same with and without loops. The interval rules
+out the 10 Elo advantage that would have justified a longer run of the loops. It covers the luck of
+the games, not of training: there is one training run per model. Together with probes 6 and 7, loops
+have now failed to beat a single pass under both kinds of teaching, imitation and winning, in a
+model of this size, at 3.3 times the compute. Keeping the notes from move to move was conditional on
+this mark, so it is not being built.
 
 **Changed during the pilot, before any counted round:** learning rate 1e-5 (3e-5 hit the safety stop
 after 13 updates) and value weight 0.02 (at 0.25 the forecast's gradient in the shared layers was

@@ -25,6 +25,7 @@ scripts/
   uci_engine.py         UCI wrapper so cutechess-cli can play a model
   run_ladder.py         cutechess-cli round robin / gauntlet + Elo fit
   arena.py              thousands of GPU-batched games against Stockfish, paired comparisons
+  arena_gains.py        did one version gain more from training than another? paired by opening
   make_big_book.py      tens of thousands of different balanced openings for arena.py
   make_rl_starts.py     start positions for learning from wins, none from the evaluation openings
   train_rl.py           learning from wins: play, learn from the results, repeat
