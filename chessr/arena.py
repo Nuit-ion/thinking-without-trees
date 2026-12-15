@@ -60,7 +60,7 @@ class Uci:
 class Game:
     """One game, with its own repetition count. `over` is None or (model's score, reason)."""
 
-    def __init__(self, spec: dict, max_plies: int = 300):
+    def __init__(self, spec: dict, max_plies: int = 600):
         self.spec, self.max_plies = spec, max_plies
         self.board = enc.board_from_fen(spec["fen"])
         self.start = self.board.fen()
@@ -168,7 +168,7 @@ def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, 
 
 
 def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int = 128, max_groups: int = 8,
-               max_plies: int = 300, report=None, sink=None) -> dict:
+               max_plies: int = 600, report=None, sink=None) -> dict:
     """Play every spec {"id", "fen", "white", "nodes"}. pick(tokens (n, 68), legal ids (n, 218)) ->
     move ids; it is called with n = group * (1, 2, 4 or ... max_groups). sink(result) per game."""
     ctx = mp.get_context("spawn")

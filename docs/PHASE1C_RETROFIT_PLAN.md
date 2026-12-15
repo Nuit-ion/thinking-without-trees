@@ -1,7 +1,7 @@
 # Phase 1c: add thinking loops to the trained baseline
 
 Status: probe 6 trained and tested, 2026-12-15. The model got a little stronger; loops still do not help.
-Matches against Stockfish are next.
+150,000 games against limited Stockfish 19 agree.
 
 ## Why
 
@@ -138,8 +138,40 @@ A few hundred games cannot separate close versions (240 games: about +-40 Elo). 
 hundreds of games at once on one GPU: every version plays the same 12,500 openings, with both
 colours, against Stockfish 19 at 100 and 300 nodes, 50,000 games each, for about +-3 Elo. The
 openings must differ, because both sides play almost deterministically. Games end only by the
-rules. In the baseline's earlier 150 games, 27 of its 47 draws were by the 50-move rule and 17 by
-repetition; the arena records how every game ends.
+rules, or as a draw after 300 moves (2 or fewer games in 50,000).
+
+### Result (2026-12-15): 150,000 games in 18 minutes, about $1
+
+Elo relative to each opponent, with 95% intervals:
+
+| | vs Stockfish, 100 nodes | vs Stockfish, 300 nodes | Wins / draws, both |
+|---|---|---|---|
+| Baseline | +24 [+21, +28] | -92 [-95, -88] | 30.0% / 30.6% |
+| k = 1 | +45 [+41, +48] | -71 [-75, -67] | 31.9% / 32.6% |
+| k = 8 | +48 [+44, +52] | -71 [-74, -67] | 32.6% / 31.7% |
+
+Paired by opening, over both opponents: k = 1 is **+20.6 Elo** [+17.1, +24.2] above the baseline,
+and k = 8 is **+1.6** [-2.1, +5.3] above k = 1. The extra training made a stronger player; the loops
+add nothing measurable.
+
+**Draws** (`scripts/arena_draws.py`; "clearly ahead" is 5 or more points of material). About a third
+of the games are drawn. For k = 8:
+
+| Drawn by | Games | Model clearly ahead | Close | Model clearly behind |
+|---|---|---|---|---|
+| 50-move rule | 7,852 | 0.0% | 1.3% | 98.7% |
+| Repetition | 6,394 | 18.9% | 76.0% | 5.1% |
+| Insufficient material | 1,098 | 0.0% | 100.0% | 0.0% |
+| Stalemate | 493 | 81.7% | 11.2% | 7.1% |
+
+The 50-move draws are Stockfish's failures, not the model's: at 100 to 300 nodes it often cannot
+mate a bare king, even with a queen. The model's own waste is repetition and stalemate while
+clearly ahead: about 1,600 games, 3.2% of all it played. Another 4,900 games were repeated in
+roughly level positions; nothing has ever told the model that playing on is worth more.
+
+Two consequences for learning from wins: opponents this weak in endgames hand out draws the model
+did not earn, and the arena plays 120 to 160 games a second over a whole match (about 300 at its
+peak), more than the 50 to 100 the RL draft assumed.
 
 ## If it passes
 
