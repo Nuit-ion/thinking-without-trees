@@ -19,6 +19,11 @@ The scratchpad is `n_notes` private vectors. The model reads them with cross-att
 each loop and writes to them after it. Nothing grades or constrains what it writes; the only
 losses are on the move and the value. `wipe_notes` (evaluation only) blanks the notes before
 every read, to measure whether the model uses them.
+
+Full-strength variant (probe 7, model config "full_steps"): every loop is a whole pass,
+s <- core(h), with no step size to shrink. The training model then takes the loop count k as an
+input (one per batch, up to "max_loops", all loops with gradient) and is graded on the last loop
+only; the input pipeline draws k and never below 2 (train_baseline.with_loop_curriculum).
 """
 from __future__ import annotations
 
@@ -34,12 +39,14 @@ _PKG = "chessr"
 @keras.saving.register_keras_serializable(_PKG)
 class LoopCore(layers.Layer):
     """call(e) -> states (B, R, 68, d) at each readout (training: static unroll, full gradient);
-    call(e, k) -> state (B, 68, d) after k loops (k >= 1, one value per batch)."""
+    call(e, k) -> state (B, 68, d) after k loops (k >= 1, one value per batch). With max_loops, the
+    training pass can be differentiated: loops past k are skipped, so k must not exceed max_loops."""
 
     def __init__(self, d_model: int, n_heads: int, n_core: int = 4, ffn_mult: int = 4, dropout: float = 0.0,
                  readouts: list[int] | None = None, n_notes: int = 16, step_init: float = 0.1,
-                 wipe_notes: bool = False, **kw):
+                 wipe_notes: bool = False, full_steps: bool = False, max_loops: int | None = None, **kw):
         super().__init__(**kw)
+        self.full_steps, self.max_loops = full_steps, max_loops
         self.d_model, self.n_heads, self.n_core, self.ffn_mult = d_model, n_heads, n_core, ffn_mult
         self.dropout, self.n_notes, self.step_init, self.wipe_notes = dropout, n_notes, step_init, wipe_notes
         self.readouts = sorted(int(r) for r in (readouts or [1, 2, 4, 8]))
@@ -63,8 +70,9 @@ class LoopCore(layers.Layer):
         self.read.build(e_shape, notes)
         self.write.build(notes, e_shape)
         self.note_emb = self.add_weight(shape=(self.n_notes, d), initializer="random_normal", name="note_emb")
-        self.step_size = self.add_weight(shape=(d,), initializer=keras.initializers.Constant(self.step_init),
-                                         name="step_size")
+        if not self.full_steps:
+            self.step_size = self.add_weight(shape=(d,), name="step_size",
+                                             initializer=keras.initializers.Constant(self.step_init))
 
     # ------------------------------------------------------------------ pieces
     def core(self, h, training):
@@ -84,6 +92,8 @@ class LoopCore(layers.Layer):
         h = s + self.inject(self.inject_ln(e))
         seen = self.notes_ln(self.blank(e) if self.wipe_notes else notes)
         h = h + self.read_out(self.read(self.state_ln(s), seen, training=training))
+        if self.full_steps:
+            return self.core(h, training)
         return s + ops.cast(self.step_size, s.dtype) * (self.core(h, training) - h)
 
     # ------------------------------------------------------------------ passes
@@ -105,6 +115,10 @@ class LoopCore(layers.Layer):
             s, notes = carry
             s = ops.cast(self.think(s, e, notes, training), s.dtype)
             return s, ops.cast(self.take_notes(notes, s, training), notes.dtype)
+        if training and self.max_loops:     # a while loop has no reverse gradient: unroll and skip
+            for i in range(1, self.max_loops):
+                s, notes = ops.cond(i < k, lambda s=s, n=notes: body(i, (s, n)), lambda s=s, n=notes: (s, n))
+            return s
         return ops.fori_loop(1, k, body, (s, notes))[0]
 
     def compute_output_spec(self, e, k=None, training=None):
@@ -116,11 +130,13 @@ class LoopCore(layers.Layer):
     def get_config(self):
         return {**super().get_config(), "d_model": self.d_model, "n_heads": self.n_heads, "n_core": self.n_core,
                 "ffn_mult": self.ffn_mult, "dropout": self.dropout, "readouts": self.readouts,
-                "n_notes": self.n_notes, "step_init": self.step_init, "wipe_notes": self.wipe_notes}
+                "n_notes": self.n_notes, "step_init": self.step_init, "wipe_notes": self.wipe_notes,
+                "full_steps": self.full_steps, "max_loops": self.max_loops}
 
 
 RETROFIT_CFG = dict(d_model=256, n_prelude=4, n_core=4, n_coda=4, n_heads=8, ffn_mult=4, dropout=0.0,
-                    d_policy=128, value_bins=64, readouts=[1, 2, 4, 8], n_notes=16, step_init=0.1)
+                    d_policy=128, value_bins=64, readouts=[1, 2, 4, 8], n_notes=16, step_init=0.1,
+                    full_steps=False, max_loops=None)
 
 
 def _inputs():
@@ -136,19 +152,31 @@ def _coda(m: keras.Model):
 
 
 def build_retrofit(cfg: dict) -> keras.Model:
-    """Training model: policy (B, R, N_MOVES) and value (B, R, bins), one row per readout."""
+    """Training model: policy (B, R, N_MOVES) and value (B, R, bins), one row per readout. With
+    "max_loops" instead: an ordinary k-input model, policy (B, N_MOVES) and value (B, bins)."""
     cfg = {**RETROFIT_CFG, **cfg}
     d, args = cfg["d_model"], (cfg["d_model"], cfg["n_heads"], cfg["ffn_mult"], cfg["dropout"])
     tokens, legal = _inputs()
     e = BoardEmbedding(d, name="embed")(tokens)
     for i in range(cfg["n_prelude"]):
         e = TransformerBlock(*args, name=f"prelude_{i}")(e)
-    states = LoopCore(d, cfg["n_heads"], cfg["n_core"], cfg["ffn_mult"], cfg["dropout"], cfg["readouts"],
-                      cfg["n_notes"], cfg["step_init"], name="core")(e)
+    core = LoopCore(d, cfg["n_heads"], cfg["n_core"], cfg["ffn_mult"], cfg["dropout"], cfg["readouts"],
+                    cfg["n_notes"], cfg["step_init"], full_steps=cfg["full_steps"], max_loops=cfg["max_loops"],
+                    name="core")
     coda = [TransformerBlock(*args, name=f"coda_{i}") for i in range(cfg["n_coda"])]
     final_ln = layers.LayerNormalization(epsilon=1e-5, name="final_ln")
     policy_head = PolicyHead(cfg["d_policy"], name="policy_head")
     value_head = ValueHead(d, cfg["value_bins"], name="value_head")
+    if cfg["max_loops"]:
+        k = keras.Input((1,), dtype="int32", name="k")
+        x = core(e, k)
+        for block in coda:
+            x = block(x)
+        x = final_ln(x)
+        outputs = {"policy": layers.Identity(name="policy", dtype="float32")(policy_head(x[:, :64, :], legal)),
+                   "value": layers.Identity(name="value", dtype="float32")(value_head(x))}
+        return keras.Model({"tokens": tokens, "legal": legal, "k": k}, outputs, name="retrofit_k")
+    states = core(e)
     ps, vs = [], []
     for r in range(len(cfg["readouts"])):
         x = states[:, r]
@@ -163,7 +191,15 @@ def build_retrofit(cfg: dict) -> keras.Model:
 
 
 def load_baseline_weights(model: keras.Model, baseline: keras.Model) -> None:
-    """Copy every weight of a baseline (model.build_baseline) into a retrofit model."""
+    """Copy every weight of a baseline (model.build_baseline) into a retrofit model. From another
+    retrofit model, copy what its first loop uses: the loop connections and notes start fresh."""
+    if any(l.name == "core" for l in baseline.layers):
+        for b, src in zip(model.get_layer("core").blocks, baseline.get_layer("core").blocks, strict=True):
+            b.set_weights(src.get_weights())
+        for l in model.layers:
+            if l.name.startswith(("prelude_", "coda_")) or l.name in ("embed", "final_ln", "policy_head", "value_head"):
+                l.set_weights(baseline.get_layer(l.name).get_weights())
+        return
     n_pre = sum(l.name.startswith("prelude_") for l in model.layers)
     core, coda = model.get_layer("core").blocks, _coda(model)
     targets = [model.get_layer(f"prelude_{i}") for i in range(n_pre)] + list(core) + coda

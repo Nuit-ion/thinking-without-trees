@@ -1,0 +1,8 @@
+{
+  "arch": "retrofit",
+  "model": {"full_steps": true, "max_loops": 1, "n_notes": 16},
+  "train": {"batch_size": 1024, "steps": 8000, "eval_every": 1000, "warmup_steps": 500, "lr": 1e-4,
+            "weight_decay": 0.01, "clipnorm": 1.0, "value_weight": 1.0, "valid_batches": 50,
+            "shuffle_buffer": 500000, "seed": 1, "verbose": 2,
+            "init_from": "retrofit_probe/last.keras", "loops": {"k_start": 1, "k_final": 1, "valid_k": 1}}
+}

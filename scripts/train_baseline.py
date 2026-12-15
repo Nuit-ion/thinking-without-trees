@@ -12,7 +12,8 @@ Scratchpad Thinker (probe 4, model config "pad_plies"): the same readout pass, p
 model writes into its scratchpad as a "pv" output, graded against Stockfish's line (pv_weight).
 Loops added to the trained baseline (config "arch": "retrofit", train config "init_from": the
 baseline's checkpoint, relative to the runs directory): chessr/retrofit.py, one graded readout
-per entry of "readouts".
+per entry of "readouts". With model config "max_loops" (probe 7): one loop count per batch, graded
+after the last loop only (with_loop_curriculum).
 With model config "board_track" (probe 5) the imagined board after each written move is graded
 too ("board" output, weight board_weight).
 Several GPUs: run with KERAS_BACKEND=jax; the global batch_size from the config is split evenly
@@ -72,6 +73,25 @@ def with_loops(ds, k_fixed=None, median=8.0, sigma=0.6, k_min=1, k_max=64, loops
     return ds.map(add)
 
 
+def loop_range(step, total, k_start=2, k_final=12, ramp=0.4):
+    """Loop counts drawn at a step: hi grows from k_start to k_final over the first `ramp` of the
+    run, lo is half of it, and never below 2 unless k_final is 1 (the no-loop control)."""
+    f = tf.minimum(tf.cast(step, tf.float32) / (ramp * float(total)), 1.0)
+    hi = tf.cast(tf.round(k_start + (k_final - k_start) * f), tf.int32)
+    return tf.minimum(tf.maximum((hi + 1) // 2, 2), hi), hi
+
+
+def with_loop_curriculum(ds, first_step, total, seed=0, **kw):
+    """Add the loop count k, one per batch, uniform in loop_range. The model is graded after loop
+    k only, so early loops are free to prepare instead of having to answer."""
+    def add(step, xy):
+        x, y = xy
+        lo, hi = loop_range(step + first_step, total, **kw)
+        k = tf.random.stateless_uniform([], [seed, tf.cast(step, tf.int32) + first_step], lo, hi + 1, tf.int32)
+        return {**x, "k": tf.fill([tf.shape(x["tokens"])[0], 1], k)}, y
+    return ds.enumerate().map(add)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
@@ -128,7 +148,7 @@ def main():
     bins = model_cfg["value_bins"]
     with_pv = bool(thinker and (model_cfg.get("pv_plies") or scratch))
     soft_tau = tr.get("soft_policy_tau")   # None: one-hot best move; else multi-PV soft targets
-    readouts = model_cfg.get("readouts") if thinker else None
+    readouts = model_cfg.get("readouts") if thinker and not model_cfg.get("max_loops") else None
     targets = tr.get("readout_targets") if readouts else None
     if readouts and len(targets or []) != len(readouts):
         sys.exit(f"readout_targets needs one target per readout {readouts}")
@@ -154,7 +174,17 @@ def main():
                 b = tf.shape(x["tokens"])[0]
                 return x, {**y, "board": tf.zeros([b]), "board_acc": tf.zeros([b, n_boards])}
             train_ds, valid_ds = train_ds.map(dummies), valid_ds.map(dummies)
-    if thinker and not readouts:
+    loop_k = retrofit and bool(model_cfg.get("max_loops"))   # probe 7: graded on the last loop only
+    if loop_k:
+        loops = tr["loops"]
+        if loops["k_final"] > model_cfg["max_loops"]:
+            sys.exit("loops.k_final is more than the model's max_loops")
+        train_ds = with_loop_curriculum(train_ds, resume_step, tr["steps"], tr.get("seed", 0),
+                                        k_start=loops.get("k_start", 2), k_final=loops["k_final"],
+                                        ramp=loops.get("ramp", 0.4))
+        fixed = loops.get("valid_k", loops["k_final"])
+        valid_ds = valid_ds.map(lambda x, y: ({**x, "k": tf.fill([tf.shape(x["tokens"])[0], 1], fixed)}, y))
+    elif thinker and not readouts:
         loops = tr.get("loops", {})
         lpp = tr.get("pv_loops_per_ply", 2) if with_pv else None
         train_ds = with_loops(train_ds, None, loops.get("median", 8), loops.get("sigma", 0.6),
@@ -215,13 +245,18 @@ def main():
         model.compile(optimizer=opt, loss=losses, loss_weights=weights, metrics=all_metrics)
         initial_epoch = 0
     else:
-        model = build_thinker(model_cfg) if thinker else build_baseline(model_cfg)
+        model = (build_retrofit(model_cfg) if loop_k else build_thinker(model_cfg) if thinker
+                 else build_baseline(model_cfg))
+        if loop_k and tr.get("init_from"):
+            src = paths.RUNS / tr["init_from"]
+            load_baseline_weights(model, keras.saving.load_model(src, compile=False))
+            print(f"weights loaded from {src}", flush=True)
         policy_loss = (keras.losses.CategoricalCrossentropy(from_logits=True) if soft_tau
                        else keras.losses.SparseCategoricalCrossentropy(from_logits=True))
         losses = {"policy": policy_loss,
                   "value": keras.losses.CategoricalCrossentropy(from_logits=True)}
         weights = {"policy": 1.0, "value": tr.get("value_weight", 1.0)}
-        if thinker:
+        if thinker and not loop_k:
             losses["distill"], weights["distill"] = mean_of_pred, tr.get("distill_weight", 0.5)
         if with_pv:
             losses["pv"] = keras.losses.SparseCategoricalCrossentropy(from_logits=True, ignore_class=-1)

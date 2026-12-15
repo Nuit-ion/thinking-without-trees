@@ -72,3 +72,43 @@ def test_play_model_matches_each_readout_after_save_load_and_notes_matter(tmp_pa
     wiped = play_model(m)
     np.testing.assert_allclose(_k(wiped, 1, x)["value"], want["value"][:, 0], atol=1e-3)   # no read in loop 1
     assert np.abs(_k(wiped, 4, x)["value"] - want["value"][:, 2]).max() > 1e-4
+
+
+FULL = dict(SIZE, n_prelude=1, n_core=2, n_coda=1, n_notes=3, full_steps=True, max_loops=4)
+
+
+def _train_k(m, ks):
+    m.compile(optimizer=keras.optimizers.AdamW(1e-2),
+              loss={"policy": keras.losses.SparseCategoricalCrossentropy(from_logits=True),
+                    "value": keras.losses.CategoricalCrossentropy(from_logits=True)})
+    y = {"policy": np.zeros(B, "int32"), "value": np.full((B, 16), 1 / 16, "float32")}
+    for k in ks:
+        assert np.isfinite(m.train_on_batch({**_x(), "k": np.full((B, 1), k, "int32")}, y, return_dict=True)["loss"])
+
+
+def test_full_steps_start_from_a_retrofit_model_and_one_loop_is_unchanged():
+    _, probe6 = _pair()
+    _train(probe6, 2)
+    m = build_retrofit(FULL)
+    load_baseline_weights(m, probe6)
+    want = probe6.predict_on_batch(_x())
+    np.testing.assert_allclose(_k(m, 1, _x())["value"], want["value"][:, 0], atol=1e-4)
+    assert not any("step_size" in v.path for v in m.variables)
+
+
+def test_full_steps_training_pass_equals_inference_and_trains_every_weight(tmp_path):
+    m = build_retrofit(FULL)
+    before = [np.array(v) for v in m.trainable_variables]
+    _train_k(m, [3, 4, 2, 4])
+    stuck = [v.path for v, b in zip(m.trainable_variables, before) if np.array_equal(np.array(v), b)]
+    assert not stuck
+    m.save(tmp_path / "m.keras")
+    m = keras.saving.load_model(tmp_path / "m.keras", compile=False)
+    e = np.random.default_rng(0).normal(size=(B, enc.N_TOKENS, 32)).astype("float32")
+    core, outs = m.get_layer("core"), []
+    for k in (1, 2, 4):     # the unrolled training pass skips exactly the loops past k
+        kk = np.full((B, 1), k, "int32")
+        outs.append(np.array(core(e, kk, training=False)))
+        np.testing.assert_allclose(np.array(core(e, kk, training=True)), outs[-1], atol=1e-4)
+    assert np.abs(outs[2] - outs[1]).max() > 1e-3
+    _k(m, 9, _x())          # more loops than in training still run at inference

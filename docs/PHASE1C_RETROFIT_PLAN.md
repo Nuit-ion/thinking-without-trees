@@ -173,6 +173,47 @@ Two consequences for learning from wins: opponents this weak in endgames hand ou
 did not earn, and the arena plays 120 to 160 games a second over a whole match (about 300 at its
 peak), more than the 50 to 100 the RL draft assumed.
 
+## Probe 7: full-strength loops, graded on the last one (built, not trained)
+
+Probe 6 let the model win by shrinking its later loops. Three changes (`configs/fullloop_probe.json`):
+
+1. **Full passes.** Every loop is s <- core(h). There is no step size left to shrink.
+2. **Early loops are never graded.** Each batch draws one loop count k and grades the answer after
+   loop k only. k starts at 2 and grows to 6-12 over the first 40% of the run, so loops 1-5 end
+   up free to prepare instead of having to answer.
+3. **Fresh loop connections.** It starts from probe 6's trained blocks, with new board feed-in and
+   notes: they start better than the ones probe 6 had learned to keep quiet.
+
+Drawing k at random is not what makes the difference. On average it gives the same training signal
+as grading every loop count, which is what probe 6 did. The difference is that small k are left
+out, and that a loop can no longer be turned down by one number.
+
+Before training, the current model with full-strength loops (2,048 positions, all / depth matters):
+
+| k | 1 | 2 | 3 | 4 | 8 |
+|---|---|---|---|---|---|
+| New connections | 55.7 / 41.9 | 53.7 / 39.7 | 50.4 / 37.5 | 47.0 / 34.1 | 34.0 / 24.5 |
+| Probe 6's connections | | 50.6 / 36.9 | 43.2 / 32.6 | 40.3 / 30.8 | 36.4 / 28.0 |
+
+**The comparison has to change.** This model's k = 1 will get worse, because it is never graded, so
+"k = 8 beats its own k = 1" would pass without meaning anything. The control
+(`configs/fullloop_control.json`) is the same model with the same 8,000 extra steps on the same
+data and no loops: an ordinary 12-layer network.
+
+**Pass marks, set before training:**
+1. **Games (the main test):** at k = 8, at least 20 Elo above the control over 50,000 games each.
+2. **Positions:** at k = 8, at least 2 points above the control where depth matters.
+3. **More is better:** k = 12 at least level with k = 8 in games.
+
+k = 8 uses 40 layer passes against the control's 12, so even a pass only says that thinking helps,
+not that it is the cheapest way to spend the compute.
+
+**Known risk.** The target is still Stockfish's move. If full-strength loops only draw level with
+the control, more imitation is unlikely to help, and learning from wins is the next test.
+
+**Cost (estimate):** main run about 0.3 s a step, 40-50 minutes; control 15-20 minutes; 200,000
+games about 25 minutes. $4-5 in all.
+
 ## If it passes
 
 RL on game results from this checkpoint instead of probe 4's, with the notes as they are: free
