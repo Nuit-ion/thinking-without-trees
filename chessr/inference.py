@@ -32,7 +32,9 @@ class ModelPlayer:
         import keras
 
         from . import model as _model  # noqa: F401  (registers custom layers)
-        from . import thinker as _thinker  # noqa: F401
+        from . import retrofit as _retrofit  # noqa: F401
+        from . import scratchpad as _scratchpad  # noqa: F401
+        from . import thinker as _thinker
 
         with zipfile.ZipFile(path) as z:
             config = z.read("config.json").decode()
@@ -47,6 +49,8 @@ class ModelPlayer:
             if mixed:
                 keras.mixed_precision.set_global_policy("mixed_float16")
             self.model = keras.saving.load_model(str(path), compile=False)
+        if "k" not in self.model.input and any(l.name == "core" for l in self.model.layers):
+            self.model = _thinker.play_model(self.model)   # a readout (training) checkpoint
         self.k = k
         self.looped = "k" in self.model.input
         n_bins = self.model.output["value"].shape[-1]

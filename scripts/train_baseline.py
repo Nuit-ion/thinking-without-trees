@@ -10,6 +10,9 @@ shards): one pass runs max(readouts) loops and grades each readout against its o
 "val_policy_acc" is then the last readout's accuracy against the database's best move.
 Scratchpad Thinker (probe 4, model config "pad_plies"): the same readout pass, plus the line the
 model writes into its scratchpad as a "pv" output, graded against Stockfish's line (pv_weight).
+Loops added to the trained baseline (config "arch": "retrofit", train config "init_from": the
+baseline's checkpoint, relative to the runs directory): chessr/retrofit.py, one graded readout
+per entry of "readouts".
 With model config "board_track" (probe 5) the imagined board after each written move is graded
 too ("board" output, weight board_weight).
 Several GPUs: run with KERAS_BACKEND=jax; the global batch_size from the config is split evenly
@@ -39,6 +42,7 @@ import keras  # noqa: E402
 
 from chessr import paths, tfrecords  # noqa: E402
 from chessr.model import DEFAULT_CFG, build_baseline, expected_wp_error  # noqa: E402
+from chessr.retrofit import RETROFIT_CFG, build_retrofit, load_baseline_weights  # noqa: E402
 from chessr.thinker import (THINKER_CFG, ReadoutAccuracy, ReadoutPolicyLoss, build_thinker,  # noqa: E402
                             build_thinker_readouts, mean_of_pred)
 from chessr.scratchpad import (SCRATCH_CFG, BoardMetric, PlyAccuracy, board_loops,  # noqa: E402
@@ -87,9 +91,10 @@ def main():
     t_start = time.time()
 
     cfg = json.loads(Path(a.config).read_text())
-    thinker = cfg.get("arch", "baseline") == "thinker"
+    retrofit = cfg.get("arch") == "retrofit"
+    thinker = retrofit or cfg.get("arch", "baseline") == "thinker"
     scratch = thinker and bool(cfg.get("model", {}).get("pad_plies"))   # probe 4: line scratchpad
-    base_cfg = SCRATCH_CFG if scratch else THINKER_CFG if thinker else DEFAULT_CFG
+    base_cfg = RETROFIT_CFG if retrofit else SCRATCH_CFG if scratch else THINKER_CFG if thinker else DEFAULT_CFG
     model_cfg = {**base_cfg, **cfg.get("model", {})}
     tr = cfg["train"]
     run_dir = paths.RUNS / a.run
@@ -101,7 +106,7 @@ def main():
                 shutil.copy(src, run_dir / name)
         a.resume = True
     (run_dir / "config.json").write_text(json.dumps(
-        {"arch": "thinker" if thinker else "baseline", "model": model_cfg, "train": tr}, indent=2))
+        {"arch": cfg.get("arch", "baseline"), "model": model_cfg, "train": tr}, indent=2))
 
     # a resumed run must not replay the data order from step 0: offset the seeds by the step
     resume_step = 0
@@ -164,7 +169,7 @@ def main():
         warmup_target=tr["lr"], warmup_steps=tr["warmup_steps"])
     opt = keras.optimizers.AdamW(sched, weight_decay=tr.get("weight_decay", 0.01), beta_2=0.98,
                                  clipnorm=tr.get("clipnorm", 1.0))
-    opt.exclude_from_weight_decay(var_names=["bias", "gamma", "beta", "embeddings"])
+    opt.exclude_from_weight_decay(var_names=["bias", "gamma", "beta", "embeddings", "step_size"])
 
     ckpt = run_dir / "last.keras"
     if a.resume and ckpt.exists():
@@ -183,7 +188,12 @@ def main():
             # e.g. a mixed-precision checkpoint loaded without --mixed: the LR schedule would restart
             sys.exit("optimizer state was not restored; pass the same --mixed setting as the run that saved it")
     elif readouts:
-        model = build_scratch_thinker(model_cfg) if scratch else build_thinker_readouts(model_cfg)
+        model = (build_retrofit(model_cfg) if retrofit else build_scratch_thinker(model_cfg) if scratch
+                 else build_thinker_readouts(model_cfg))
+        if retrofit and tr.get("init_from"):
+            src = paths.RUNS / tr["init_from"]
+            load_baseline_weights(model, keras.saving.load_model(src, compile=False))
+            print(f"weights loaded from {src}", flush=True)
         last = len(readouts) - 1
         # per readout: accuracy against its own target, and against the database's best move;
         # "acc" (-> val_policy_acc, for best.keras) is the last readout against the database

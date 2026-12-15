@@ -233,6 +233,8 @@ short to learn the moves' consequences; and a 1-layer core gets only one loop to
 move. Both are cheap to test: train longer, or give each ply more loops.
 
 **Next (draft):** train on winning with a free, ungraded scratchpad: `docs/PHASE1B_RL_PLAN.md`.
+Before that (probe 6): add the loops and a free scratchpad to the trained baseline instead of
+training from zero: `docs/PHASE1C_RETROFIT_PLAN.md`.
 
 ## The evaluation suite: is it reasoning?
 

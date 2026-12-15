@@ -27,18 +27,21 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 
 
-def load_play_model(path: str):
+def load_play_model(path: str, wipe_notes: bool = False):
     import json
     import zipfile
 
     import keras
-    import chessr.scratchpad  # noqa: F401  (registers the scratchpad layers for loading)
+    import chessr.retrofit  # noqa: F401  (these two register their layers for loading)
+    import chessr.scratchpad  # noqa: F401
     from chessr.thinker import play_model
     # GPU runs save mixed-precision models; rebuild in float32 (CPUs only emulate float16)
     with zipfile.ZipFile(path) as z:
         config = z.read("config.json").decode()
     m = keras.saving.deserialize_keras_object(json.loads(config.replace("mixed_float16", "float32")))
     m.load_weights(path)
+    if wipe_notes:
+        m.get_layer("core").wipe_notes = True
     names = {i.name for i in m.inputs}
     if "k" in names:
         return m, m
@@ -74,12 +77,14 @@ def main():
     ap.add_argument("--n", type=int, default=4096)
     ap.add_argument("--shards", default=str(paths.DATA / "shards_depth"))
     ap.add_argument("--batch", type=int, default=256)
+    ap.add_argument("--wipe-notes", action="store_true",
+                    help="retrofit models: blank the scratchpad before every read")
     ap.add_argument("--out")
     a = ap.parse_args()
     ks = [int(x) for x in a.k.split(",")]
 
     from chessr.rules import apply_line
-    model, raw = load_play_model(a.model)
+    model, raw = load_play_model(a.model, a.wipe_notes)
     batches = load_positions(f"{a.shards}/valid-*.tfrecord*", a.n, a.batch)
     db = np.concatenate([b[1] for b in batches])[:a.n]
     sf = np.concatenate([b[2] for b in batches])[:a.n]

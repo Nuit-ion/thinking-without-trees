@@ -1,6 +1,8 @@
 # Phase 1b (draft): train the Thinker on winning, with a free scratchpad
 
 Status: draft for review, 2026-12-15. Nothing here is built yet.
+The starting model below (probe 4) may be replaced by the baseline with loops added:
+`PHASE1C_RETROFIT_PLAN.md`.
 
 ## Why
 

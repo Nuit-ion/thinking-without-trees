@@ -115,8 +115,7 @@ def readout_targets(f: dict, cols: list[int], n_value_bins: int):
     """policy (B, R + 1): each readout's move, then the database's best (for metrics);
     value (B, R, bins): each readout's HL-Gauss win-probability target."""
     best = tf.cast(f["best"], tf.int32)
-    sf_best = tf.cast(f["sf_best"], tf.int32)
-    moves = [best if c < 0 else sf_best[:, c] for c in cols] + [best]
+    moves = [best if c < 0 else tf.cast(f["sf_best"][:, c], tf.int32) for c in cols] + [best]
     wps = [f["wp"] if c < 0 else f["sf_wp"][:, c] for c in cols]
     return tf.stack(moves, axis=1), hl_gauss(tf.stack(wps, axis=1), n_value_bins)
 
@@ -143,13 +142,13 @@ def parse_batch_fn(n_value_bins: int, with_pv: bool = False, soft_tau: float | N
                    readouts: list[str] | None = None):
     """Vectorised version of parse_fn: parses a whole batch of serialized examples at once.
     Several times faster than per-example parsing, which matters on Kaggle's 4 CPU cores.
-    readouts: per-readout target names (depth-matched Thinker; needs depth-labelled shards)."""
+    readouts: per-readout target names (depth-matched Thinker; d1..d12 need depth-labelled shards)."""
     cols = readout_columns(readouts) if readouts else None
 
     def _parse(serialized):
         f = tf.io.parse_example(serialized, {**_TRAIN_SPEC, **(_PV_SPEC if with_pv else {}),
                                              **(_MPV_SPEC if soft_tau else {}),
-                                             **(_DEPTH_SPEC if readouts else {})})
+                                             **(_DEPTH_SPEC if cols and max(cols) >= 0 else {})})
         tokens = tf.cast(tf.io.decode_raw(f["tokens"], tf.uint8, fixed_length=enc.N_TOKENS), tf.int32)
         # legal-move ids are int16 strings of varying length: decode zero-padded, then keep the valid prefix
         idx = tf.cast(tf.io.decode_raw(f["legal"], tf.int16, fixed_length=2 * _MAX_LEGAL), tf.int32)

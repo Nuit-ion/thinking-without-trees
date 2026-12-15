@@ -1,0 +1,7 @@
+{
+  "arch": "retrofit",
+  "model": {"readouts": [1, 2, 4], "n_notes": 4},
+  "train": {"batch_size": 32, "steps": 20, "eval_every": 10, "warmup_steps": 5, "lr": 1e-4,
+            "valid_batches": 8, "shuffle_buffer": 2000, "seed": 0, "verbose": 2,
+            "init_from": "baseline_v0/best.keras", "readout_targets": ["db", "db", "db"]}
+}
