@@ -27,6 +27,8 @@ scripts/
   arena.py              thousands of GPU-batched games against Stockfish, paired comparisons
   arena_gains.py        did one version gain more from training than another? paired by opening
   make_tactic_starts.py tactical start positions for learning from wins (test puzzles excluded)
+  eval_lookahead.py     how much the model would gain from perfect imagination (docs/IMAGINATION.md)
+  export_web.py         put a model on the browser chess page (scripts/play_web/)
   make_big_book.py      tens of thousands of different balanced openings for arena.py
   make_rl_starts.py     start positions for learning from wins, none from the evaluation openings
   train_rl.py           learning from wins: play, learn from the results, repeat

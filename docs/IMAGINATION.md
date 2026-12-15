@@ -1,0 +1,53 @@
+# Does the model need to see the future? A test with perfect imagination (2026-12-15)
+
+## Why
+
+Nine training runs have now given the model thinking loops, and loops never beat the same model
+without them (docs/PHASE1_PLAN.md, PHASE1B_RL_PLAN.md, PHASE1C_RETROFIT_PLAN.md). Probe 5 measured a
+likely reason: asked to picture the board after its own moves, the model had all 64 squares right
+19.7% of the time after one half-move, 2.5% after two and 0.5% after three. Loops gave it time to
+think, with nothing new to think about.
+
+Before building a part that learns to picture the board, this asks whether it would be worth it: what
+does the *same* model gain if the picture is perfect?
+
+## The test (`chessr/lookahead.py`, `scripts/eval_lookahead.py`)
+
+The model (`rl_long`, 10.5M parameters, no further training) names its most likely moves. The real
+rules show the board after each one; the same model supplies the opponent's likely replies and judges
+what it sees. It plays the move with the best outcome after the worst of those replies, plus a little
+trust in its first look.
+
+This is a tiny explicit search, used as a measuring stick. It is not the design we are after, which
+must do this inside the network, without the rules at play time.
+
+## Results
+
+Agreement with the deepest known move, 4,096 held-out positions. The trust setting was chosen on
+the first half; these numbers are from the second half (1,158 of its positions are "depth matters").
+
+| | All | Depth matters |
+|---|---|---|
+| One look | 53.5% | 40.4% |
+| 4 candidates, only the board after its own move | 55.3% | 41.5% |
+| 4 candidates, plus the likely reply | 57.1% | 43.4% |
+| 4 candidates, 2 replies, 3 half-moves | 57.6% (+4.2 +- 0.8) | 44.9% (+4.5 +- 1.1) |
+
+The best move is among its first 4 candidates 87% of the time, and is its first choice 53% of the time.
+
+Games against itself with one look, 200 openings with both colours, best move always played:
+
+| Look-ahead | Boards judged per move | Score | Elo, 95% interval |
+|---|---|---|---|
+| 3 candidates, 1 reply, 2 half-moves | up to 7 | 87.1% | **+332** [298, 372] |
+| 4 candidates, 2 replies, 3 half-moves | up to 21 | 91.6% | **+416** [370, 470] |
+
+All training since the baseline together added about 80 Elo.
+
+**Limits.** Games between relatives exaggerate differences, so the gain against Stockfish may be
+smaller; it has not been measured. The deeper setting was picked from the table of positions above, so its
+position score is slightly flattering; its games are independent of that. The look-ahead also costs up
+to 7 or 21 times the compute. And perfect pictures are the ceiling: a learned one will be worse.
+
+**Reading.** The model's judgement is already good enough to profit from seeing a few boards ahead.
+What is missing is the ability to see them, and one reply is most of the gain.

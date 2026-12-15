@@ -90,7 +90,7 @@ openings for all four (`scripts/arena_gains.py`):
 - Training scores of the last eleven rounds (26-30, then 31-36; moves sampled, so a rough guide): twin
   54.8 / 37.9%, then 56.2 / 39.0% at 100 / 300 nodes; loops 51.8 / 35.2%, then 52.7 / 36.5%. The twin
   had not levelled off.
-- Puzzles (mark 3) for the loop model: still running when this was written.
+- Puzzles (mark 3) were not measured for the loop model; mark 2 had already settled the question.
 
 **Reading.** Learning from wins works, and works the same with and without loops. The interval rules
 out the 10 Elo advantage that would have justified a longer run of the loops. It covers the luck of
@@ -132,6 +132,25 @@ Pass marks, against today's twin (`rl_twin`):
 3. **A 25,000-game match against today's twin** must agree with 1 in direction.
 
 Cost: about 80 minutes of one A100, never more than 82.
+
+**Results (same day).** 88 rounds, 180,413 games: rounds were slower than assumed and training was cut to
+44 minutes to keep the cost limit. The A100 cost 5.68 credits an hour, not the 2.71 listed; about 6 credits.
+
+| | Before (`rl_twin`) | After (`rl_long`) |
+|---|---|---|
+| Stockfish 19, 100 nodes | +85.7 Elo | +103.7 |
+| Stockfish 19, 300 nodes | -35.3 | -12.6 |
+| Both, paired by opening | | **+20.3** [16.7, 24.0] |
+| Our puzzles | 56.5% | 57.6% |
+| DeepMind's puzzles | 74.6% | 75.6% |
+
+1. **Stronger: fails.** +20, the mark was +30. The gain is real but shrinking: 2.4 times the pilot's games
+   brought two thirds of its Elo.
+2. **Puzzles: passes.** Both sets rose by about a point. Tactical starts, new opponents and more games came
+   together, so which one did it is not known.
+3. **Not played:** the machine was stopped, on request, before the match against the old version.
+
+More of the same training is not the best use of the remaining budget. What comes next: docs/IMAGINATION.md.
 
 ## Why
 

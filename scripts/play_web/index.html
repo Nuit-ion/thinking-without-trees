@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Play our chess model</title>
+<meta name="claude:search" content="A chess board for playing against a small searchless transformer chess model that runs entirely in the browser, on a phone or a computer. Tap a piece, tap its square; the model answers with one look at the board and shows its top candidate moves and its win chance. A menu picks which version of the model to play. Dark wood board, mobile-first.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#15171b;--panel:#1e2127;--line:#2d313a;--ink:#eceef2;--mut:#9399a5;
+  --light:#ead9bb;--dark:#a77f59;--acc:#6fb3ff;--sel:rgba(111,179,255,.55);--last:rgba(255,214,102,.45);--chk:rgba(235,77,75,.8)}
+:root[data-theme=light]{color-scheme:light;--bg:#f2efe9;--panel:#fff;--line:#e0dbd2;--ink:#1c1d21;--mut:#686d78;--acc:#1f6fd1}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;touch-action:manipulation}
+main{max-width:1060px;margin:0 auto;padding:12px 12px 32px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){main{grid-template-columns:auto 340px;padding:28px;align-items:start}}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+h1{font-size:22px;line-height:1.1;margin:0}
+.sub{color:var(--mut);font-size:13.5px}
+.play{--size:min(calc(100vw - 24px),66vh,600px);width:var(--size);margin:0 auto}
+@media(min-width:900px){.play{--size:min(78vh,620px)}}
+.bar{height:10px;border-radius:5px;background:#2b2b2b;overflow:hidden;margin-bottom:8px;position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;background:#f3f3f3;transition:width .35s}
+.bar.flip i{inset:0 0 0 auto}
+#board{position:relative;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));
+  width:var(--size);height:var(--size);border-radius:6px;overflow:hidden;box-shadow:0 10px 36px rgba(0,0,0,.4);user-select:none;-webkit-user-select:none}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.sq.l{background:var(--light)}.sq.d{background:var(--dark)}
+.sq.last::before,.sq.sel::before,.sq.chk::before{content:"";position:absolute;inset:0}
+.sq.last::before{background:var(--last)}.sq.sel::before{background:var(--sel)}
+.sq.chk::before{background:radial-gradient(circle,var(--chk) 0%,transparent 72%)}
+.sq.tg::after{content:"";position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(20,30,50,.3)}
+.sq.tg.occ::after{width:94%;height:94%;background:none;border:5px solid rgba(20,30,50,.32)}
+.sq svg{position:relative;z-index:1;width:92%;height:92%;pointer-events:none}
+.co{position:absolute;font-size:10px;font-weight:700;opacity:.75;z-index:1;pointer-events:none}
+.co.f{right:3px;bottom:1px}.co.r{left:3px;top:1px}
+.sq.l .co{color:var(--dark)}.sq.d .co{color:var(--light)}
+#promo{position:absolute;inset:0;z-index:5;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55)}
+#promo.on{display:flex}
+#promo div{display:flex;gap:6px;background:var(--panel);padding:8px;border-radius:12px}
+#promo button{width:calc(var(--size)/6);height:calc(var(--size)/6);padding:4px;background:var(--light)}
+#promo svg{width:100%;height:100%}
+#status{margin-top:10px;font-weight:600;min-height:24px;text-align:center}
+#status.think{color:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ctl{margin-top:10px;justify-content:center}
+button{background:#2a2e36;color:var(--ink);border:1px solid #3a3f4a;border-radius:9px;min-height:44px;padding:0 16px;font:inherit;font-size:15px;cursor:pointer}
+:root[data-theme=light] button{background:#fff;border-color:#d3cdc2}
+select{background:#2a2e36;color:var(--ink);border:1px solid #3a3f4a;border-radius:9px;min-height:44px;padding:0 12px;font:inherit;font-size:15px;width:100%;cursor:pointer}
+:root[data-theme=light] select{background:#fff;border-color:#d3cdc2}
+select:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.pri{background:#2f5d8f;border-color:#3d73ad;color:#fff}
+button.on{border-color:var(--acc);color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+aside{display:grid;gap:12px;align-content:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600}
+.wp{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+.wp b{font-size:28px;font-variant-numeric:tabular-nums}
+.cand{display:grid;grid-template-columns:64px minmax(0,1fr) 52px;gap:8px;align-items:center;font-variant-numeric:tabular-nums;padding:3px 0}
+.cand .b{height:8px;background:#2a2f38;border-radius:4px;overflow:hidden}
+:root[data-theme=light] .cand .b{background:#e7e2d9}
+.cand .b i{display:block;height:100%;background:var(--acc)}
+.cand.pl span:first-child{color:var(--acc);font-weight:700}
+.cand span:last-child{text-align:right;color:var(--mut)}
+#moves{max-height:200px;overflow-y:auto;font-variant-numeric:tabular-nums;display:grid;grid-template-columns:36px 1fr 1fr;row-gap:2px}
+#moves .n{color:var(--mut)}#moves .cur{color:var(--acc);font-weight:700}
+.empty{color:var(--mut);font-style:italic}
+#load{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--bg);padding:24px;text-align:center}
+#load .p{width:min(320px,80vw);height:8px;border-radius:4px;background:#2b2f37;overflow:hidden}
+#load .p i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#test{white-space:pre-wrap;font:13px/1.4 ui-monospace,Consolas,monospace;display:none}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="load"><b style="font-size:20px">Loading the model…</b><div class="p"><i id="lp"></i></div><div class="sub" id="lt">Starting</div></div>
+<main>
+  <section class="play">
+    <header><h1>Play our chess model</h1><span class="sub" id="who"></span></header>
+    <div class="bar" id="bar" title="The model's win chance, from White's side"><i id="barw" style="width:50%"></i></div>
+    <div id="board"><div id="promo"><div id="promoBtns"></div></div></div>
+    <div id="status">…</div>
+    <div class="row ctl">
+      <button class="pri" id="new">New game</button>
+      <button id="undo">Undo</button>
+      <button id="flip">Flip</button>
+    </div>
+  </section>
+  <aside>
+    <div class="card">
+      <h2>Opponent</h2>
+      <div class="row"><select id="model" aria-label="Opponent"></select></div>
+      <div class="sub" id="mload" style="margin-top:6px"></div>
+    </div>
+    <div class="card">
+      <h2>Next game, you play</h2>
+      <div class="row"><button id="asW">White</button><button id="asB">Black</button><button id="asR">Random</button></div>
+    </div>
+    <div class="card">
+      <h2>What it was thinking</h2>
+      <div class="wp"><b id="wpv">–</b><span class="sub">its chance to win, before its last move</span></div>
+      <div id="cands"><div class="empty">Make a move.</div></div>
+    </div>
+    <div class="card">
+      <h2>Moves</h2>
+      <div id="moves"></div>
+      <div class="row" style="margin-top:10px"><button id="copy">Copy PGN</button></div>
+    </div>
+    <div class="card" id="testc" style="display:none"><h2>Self-test</h2><div id="test"></div></div>
+    <p class="sub">Searchless: the model looks at the board once and plays its most likely move. It runs on your device; nothing is sent anywhere.</p>
+  </aside>
+</main>
+<script>
+{
+// =============================================================== chess rules
+const FILES = "abcdefgh";
+const sqName = s => FILES[s & 7] + ((s >> 3) + 1);
+const isW = p => p && p === p.toUpperCase();
+const colorOf = p => p ? (isW(p) ? "w" : "b") : null;
+const KN = [[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]];
+const KG = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+const RD = [[1,0],[-1,0],[0,1],[0,-1]], BD = [[1,1],[1,-1],[-1,1],[-1,-1]];
+const at = (f, r) => f >= 0 && f < 8 && r >= 0 && r < 8 ? r * 8 + f : -1;
+const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+function fromFEN(fen) {
+  const [pl, t, c, ep, h, fm] = fen.split(" ");
+  const b = Array(64).fill("");
+  let r = 7, f = 0;
+  for (const ch of pl) {
+    if (ch === "/") { r--; f = 0; } else if (/\d/.test(ch)) f += +ch; else b[r * 8 + f++] = ch;
+  }
+  return {b, turn: t, castle: c === "-" ? "" : c, ep: ep === "-" ? -1 : FILES.indexOf(ep[0]) + 8 * (+ep[1] - 1),
+          half: +h || 0, full: +fm || 1};
+}
+
+function attacked(P, sq, by) {
+  const b = P.b, f = sq & 7, r = sq >> 3, u = s => by === "w" ? s.toUpperCase() : s;
+  const pr = by === "w" ? r - 1 : r + 1;
+  for (const df of [-1, 1]) { const s = at(f + df, pr); if (s >= 0 && b[s] === u("p")) return true; }
+  for (const [df, dr] of KN) { const s = at(f + df, r + dr); if (s >= 0 && b[s] === u("n")) return true; }
+  for (const [df, dr] of KG) { const s = at(f + df, r + dr); if (s >= 0 && b[s] === u("k")) return true; }
+  for (const [dirs, a, c] of [[RD, u("r"), u("q")], [BD, u("b"), u("q")]])
+    for (const [df, dr] of dirs) {
+      let ff = f + df, rr = r + dr;
+      while (ff >= 0 && ff < 8 && rr >= 0 && rr < 8) {
+        const p = b[rr * 8 + ff];
+        if (p) { if (p === a || p === c) return true; break; }
+        ff += df; rr += dr;
+      }
+    }
+  return false;
+}
+
+function pseudo(P) {
+  const b = P.b, us = P.turn, them = us === "w" ? "b" : "w", out = [];
+  const add = (from, to, x = {}) => out.push({from, to, ...x});
+  for (let s = 0; s < 64; s++) {
+    const p = b[s];
+    if (!p || colorOf(p) !== us) continue;
+    const t = p.toLowerCase(), f = s & 7, r = s >> 3;
+    if (t === "p") {
+      const d = us === "w" ? 1 : -1, last = us === "w" ? 7 : 0, home = us === "w" ? 1 : 6;
+      const push = (to, x) => { if ((to >> 3) === last) for (const pr of "qrbn") add(s, to, {...x, promo: pr}); else add(s, to, x); };
+      const one = at(f, r + d);
+      if (one >= 0 && !b[one]) {
+        push(one, {});
+        const two = at(f, r + 2 * d);
+        if (r === home && !b[two]) add(s, two, {dbl: true});
+      }
+      for (const df of [-1, 1]) {
+        const to = at(f + df, r + d);
+        if (to < 0) continue;
+        if (b[to] && colorOf(b[to]) === them) push(to, {});
+        else if (to === P.ep) add(s, to, {ep: true});
+      }
+    } else if (t === "n" || t === "k") {
+      for (const [df, dr] of t === "n" ? KN : KG) {
+        const to = at(f + df, r + dr);
+        if (to >= 0 && colorOf(b[to]) !== us) add(s, to);
+      }
+      if (t === "k") {
+        const home = us === "w" ? 4 : 60, R = us === "w" ? "R" : "r";
+        if (s === home && !attacked(P, s, them)) {
+          if (P.castle.includes(us === "w" ? "K" : "k") && !b[s + 1] && !b[s + 2] && b[s + 3] === R &&
+              !attacked(P, s + 1, them) && !attacked(P, s + 2, them)) add(s, s + 2, {castle: true});
+          if (P.castle.includes(us === "w" ? "Q" : "q") && !b[s - 1] && !b[s - 2] && !b[s - 3] && b[s - 4] === R &&
+              !attacked(P, s - 1, them) && !attacked(P, s - 2, them)) add(s, s - 2, {castle: true});
+        }
+      }
+    } else {
+      const dirs = t === "r" ? RD : t === "b" ? BD : RD.concat(BD);
+      for (const [df, dr] of dirs) {
+        let ff = f + df, rr = r + dr;
+        while (ff >= 0 && ff < 8 && rr >= 0 && rr < 8) {
+          const to = rr * 8 + ff;
+          if (b[to]) { if (colorOf(b[to]) === them) add(s, to); break; }
+          add(s, to); ff += df; rr += dr;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function make(P, m) {
+  const b = P.b.slice(), us = P.turn, p = b[m.from], cap = b[m.to];
+  b[m.to] = m.promo ? (us === "w" ? m.promo.toUpperCase() : m.promo) : p;
+  b[m.from] = "";
+  if (m.ep) b[m.to + (us === "w" ? -8 : 8)] = "";
+  if (m.castle) {
+    if (m.to === m.from + 2) { b[m.from + 1] = b[m.from + 3]; b[m.from + 3] = ""; }
+    else { b[m.from - 1] = b[m.from - 4]; b[m.from - 4] = ""; }
+  }
+  let c = P.castle;
+  if (p === "K") c = c.replace(/[KQ]/g, ""); if (p === "k") c = c.replace(/[kq]/g, "");
+  for (const [sq, ch] of [[0, "Q"], [7, "K"], [56, "q"], [63, "k"]]) if (m.from === sq || m.to === sq) c = c.replace(ch, "");
+  const pawn = p.toLowerCase() === "p";
+  return {b, turn: us === "w" ? "b" : "w", castle: c, ep: m.dbl ? (m.from + m.to) / 2 : -1,
+          half: pawn || cap || m.ep ? 0 : P.half + 1, full: P.full + (us === "b" ? 1 : 0)};
+}
+
+const kingSq = (P, c) => P.b.indexOf(c === "w" ? "K" : "k");
+const inCheck = P => attacked(P, kingSq(P, P.turn), P.turn === "w" ? "b" : "w");
+function legal(P) {
+  if (P._legal) return P._legal;
+  return P._legal = pseudo(P).filter(m => { const Q = make(P, m); return !attacked(Q, kingSq(Q, P.turn), Q.turn); });
+}
+const epLegal = P => P.ep >= 0 && legal(P).some(m => m.ep) ? P.ep : -1;
+const posKey = P => P.b.map(p => p || ".").join("") + P.turn + P.castle + epLegal(P);
+
+function san(P, m) {
+  let s;
+  const p = P.b[m.from], t = p.toLowerCase(), cap = P.b[m.to] || m.ep;
+  if (m.castle) s = m.to > m.from ? "O-O" : "O-O-O";
+  else if (t === "p") s = (cap ? FILES[m.from & 7] + "x" : "") + sqName(m.to) + (m.promo ? "=" + m.promo.toUpperCase() : "");
+  else {
+    const others = legal(P).filter(o => o.to === m.to && o.from !== m.from && P.b[o.from] === p);
+    let dis = "";
+    if (others.length) {
+      if (!others.some(o => (o.from & 7) === (m.from & 7))) dis = FILES[m.from & 7];
+      else if (!others.some(o => (o.from >> 3) === (m.from >> 3))) dis = String((m.from >> 3) + 1);
+      else dis = sqName(m.from);
+    }
+    s = t.toUpperCase() + dis + (cap ? "x" : "") + sqName(m.to);
+  }
+  const Q = make(P, m);
+  if (inCheck(Q)) s += legal(Q).length ? "+" : "#";
+  return s;
+}
+const uci = m => sqName(m.from) + sqName(m.to) + (m.promo || "");
+
+function insufficient(P) {
+  const pcs = [];
+  for (let s = 0; s < 64; s++) { const p = P.b[s]; if (p && p.toLowerCase() !== "k") pcs.push([p.toLowerCase(), s]); }
+  if (!pcs.length) return true;
+  if (pcs.length === 1 && "nb".includes(pcs[0][0])) return true;
+  if (pcs.every(([t]) => t === "b")) {
+    const col = s => ((s & 7) + (s >> 3)) % 2;
+    return pcs.every(([, s]) => col(s) === col(pcs[0][1]));
+  }
+  return false;
+}
+
+function perft(P, d) {
+  const ms = legal(P);
+  if (d === 1) return ms.length;
+  let n = 0;
+  for (const m of ms) n += perft(make(P, m), d - 1);
+  return n;
+}
+
+// =============================================================== model input / output
+const SLOT_OFF = i => i < 64 ? i * 13 : [832, 848, 857, 958][i - 64];
+let sawRepeats = false;                 // does the loaded model notice a position it has seen before?
+function tokens(P, seen) {
+  const us = P.turn, them = us === "w" ? "b" : "w", t = new Int32Array(68);
+  for (let s = 0; s < 64; s++) {
+    const p = P.b[s];
+    if (!p) continue;
+    const rel = us === "w" ? s : s ^ 56;
+    t[rel] = " pnbrqk".indexOf(p.toLowerCase()) + (colorOf(p) === us ? 0 : 6);
+  }
+  const has = (c, side) => P.castle.includes(side === "w" ? c.toUpperCase() : c);
+  t[64] = has("k", us) | has("q", us) << 1 | has("k", them) << 2 | has("q", them) << 3;
+  const ep = epLegal(P);
+  t[65] = ep >= 0 ? (ep & 7) + 1 : 0;
+  t[66] = Math.min(P.half, 100);
+  t[67] = (us === "w" ? 0 : 1) + (sawRepeats && seen ? 2 : 0);
+  for (let i = 0; i < 68; i++) t[i] += SLOT_OFF(i);
+  return t;
+}
+const modelMoves = P => legal(P).map(m => {
+  const fl = P.turn === "w" ? 0 : 56;
+  return [m.from ^ fl, m.to ^ fl, m.promo ? "qrbn".indexOf(m.promo) : -1];
+});
+
+// =============================================================== the network, in a worker
+function workerMain() {
+  let M = null;
+  const erf = x => { const s = x < 0 ? -1 : 1; x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x);
+    return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
+  const gelu = a => { for (let i = 0; i < a.length; i++) a[i] = 0.5 * a[i] * (1 + erf(a[i] * Math.SQRT1_2)); return a; };
+  function mm(A, n, k, W, m, bias) {
+    const o = new Float32Array(n * m);
+    for (let i = 0; i < n; i++) {
+      const r = i * m;
+      if (bias) o.set(bias, r);
+      for (let kk = 0; kk < k; kk++) {
+        const a = A[i * k + kk];
+        if (a === 0) continue;
+        const w = kk * m;
+        for (let j = 0; j < m; j++) o[r + j] += a * W[w + j];
+      }
+    }
+    return o;
+  }
+  function ln(x, n, d, g, b) {
+    const o = new Float32Array(n * d);
+    for (let i = 0; i < n; i++) {
+      let mu = 0, v = 0;
+      for (let j = 0; j < d; j++) mu += x[i * d + j];
+      mu /= d;
+      for (let j = 0; j < d; j++) { const e = x[i * d + j] - mu; v += e * e; }
+      const s = 1 / Math.sqrt(v / d + 1e-5);
+      for (let j = 0; j < d; j++) o[i * d + j] = (x[i * d + j] - mu) * s * g[j] + b[j];
+    }
+    return o;
+  }
+  function load(bin, meta) {
+    const lut = new Float32Array(65536);
+    for (let h = 0; h < 65536; h++) {
+      const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, f = h & 1023;
+      lut[h] = e === 0 ? s * f * 2 ** -24 : e === 31 ? (f ? NaN : s * Infinity) : s * (1 + f / 1024) * 2 ** (e - 15);
+    }
+    const u16 = new Uint16Array(bin), W = {};
+    for (const [name, {shape, offset}] of Object.entries(meta.weights)) {
+      const n = shape.reduce((a, b) => a * b, 1), a = new Float32Array(n);
+      for (let i = 0; i < n; i++) a[i] = lut[u16[offset + i]];
+      W[name] = {a, shape};
+    }
+    const c = meta.config, group = p => Object.keys(W).filter(k => k.startsWith(p)).map(k => W[k].a);
+    const blocks = [];
+    for (let i = 0; i < c.n_layers; i++) {
+      const g = group(`block_${i}/`);
+      if (g.length !== 16) throw new Error("unexpected block layout");
+      blocks.push(g);
+    }
+    M = {c, tok: W["embed/tok/embeddings"].a, pos: W["embed/pos/embeddings"].a, blocks,
+         fin: group("final_ln/"), pol: group("policy_head/"), val: group("value_head/")};
+  }
+  function forward(tok, moves) {
+    const {c} = M, D = c.d_model, H = c.n_heads, hd = D / H, N = 68, FF = D * c.ffn_mult, DP = c.d_policy;
+    let x = new Float32Array(N * D);
+    for (let i = 0; i < N; i++) for (let j = 0; j < D; j++) x[i * D + j] = M.tok[tok[i] * D + j] + M.pos[i * D + j];
+    const sc = new Float32Array(N), scale = 1 / Math.sqrt(hd);
+    for (const [g1, b1, qk, qb, kk, kb, vk, vb, ok, ob, g2, b2, f1k, f1b, f2k, f2b] of M.blocks) {
+      let h = ln(x, N, D, g1, b1);
+      const q = mm(h, N, D, qk, D, qb), k = mm(h, N, D, kk, D, kb), v = mm(h, N, D, vk, D, vb);
+      const att = new Float32Array(N * D);
+      for (let hh = 0; hh < H; hh++) {
+        const o = hh * hd;
+        for (let i = 0; i < N; i++) {
+          let mx = -Infinity;
+          for (let j = 0; j < N; j++) {
+            let s = 0;
+            for (let d = 0; d < hd; d++) s += q[i * D + o + d] * k[j * D + o + d];
+            sc[j] = s * scale; if (sc[j] > mx) mx = sc[j];
+          }
+          let z = 0;
+          for (let j = 0; j < N; j++) { sc[j] = Math.exp(sc[j] - mx); z += sc[j]; }
+          for (let j = 0; j < N; j++) {
+            const p = sc[j] / z;
+            for (let d = 0; d < hd; d++) att[i * D + o + d] += p * v[j * D + o + d];
+          }
+        }
+      }
+      const a = mm(att, N, D, ok, D, ob);
+      for (let i = 0; i < x.length; i++) x[i] += a[i];
+      h = ln(x, N, D, g2, b2);
+      const f = mm(gelu(mm(h, N, D, f1k, FF, f1b)), N, FF, f2k, D, f2b);
+      for (let i = 0; i < x.length; i++) x[i] += f[i];
+    }
+    const z = ln(x, N, D, M.fin[0], M.fin[1]), sq = z.subarray(0, 64 * D);
+    const [pqk, pqb, pkk, pkb, prk, prb] = M.pol;
+    const pq = mm(sq, 64, D, pqk, DP, pqb), pk = mm(sq, 64, D, pkk, DP, pkb), pr = mm(sq, 64, D, prk, 4, prb);
+    const ps = 1 / Math.sqrt(DP);
+    const logits = moves.map(([f, t, pi]) => {
+      let s = 0;
+      for (let d = 0; d < DP; d++) s += pq[f * DP + d] * pk[t * DP + d];
+      return s * ps + (pi >= 0 ? pr[t * 4 + pi] : 0);
+    });
+    const mean = new Float32Array(D);
+    for (let i = 0; i < N; i++) for (let j = 0; j < D; j++) mean[j] += z[i * D + j] / N;
+    const [vhk, vhb, vok, vob] = M.val;
+    const vl = mm(gelu(mm(mean, 1, D, vhk, D, vhb)), 1, D, vok, vob.length, vob);
+    let mx = -Infinity, zs = 0, wp = 0;
+    for (const l of vl) mx = Math.max(mx, l);
+    for (let i = 0; i < vl.length; i++) { const e = Math.exp(vl[i] - mx); zs += e; wp += e * (i + 0.5) / vl.length; }
+    return {logits, wp: wp / zs};
+  }
+  onmessage = e => {
+    const d = e.data;
+    try {
+      if (d.type === "load") { load(d.bin, d.meta); postMessage({type: "ready"}); }
+      else { const t0 = performance.now(); postMessage({type: "out", id: d.id, ...forward(d.tokens, d.moves), ms: performance.now() - t0}); }
+    } catch (err) { postMessage({type: "error", id: d.id, msg: String(err && err.message || err)}); }
+  };
+}
+
+const worker = new Worker(URL.createObjectURL(new Blob([`(${workerMain})()`], {type: "text/javascript"})));
+let reqId = 0;
+const pending = new Map();
+let onReady, onFail;
+worker.onmessage = e => {
+  const d = e.data;
+  if (d.type === "ready") return onReady();
+  if (d.type === "error" && d.id === undefined) return onFail(new Error(d.msg));
+  const p = pending.get(d.id);
+  if (!p) return;
+  pending.delete(d.id);
+  d.type === "error" ? p.reject(new Error(d.msg)) : p.resolve(d);
+};
+function think(P, seen) {
+  const id = ++reqId;
+  return new Promise((resolve, reject) => {
+    pending.set(id, {resolve, reject});
+    worker.postMessage({type: "eval", id, tokens: tokens(P, seen), moves: modelMoves(P)});
+  });
+}
+
+// =============================================================== loading
+const $ = id => document.getElementById(id);
+let PIECES = {};
+// weights.json = {"fp16_base64": "..."}: the float16 weights as base64 text
+async function fetchBin(url, onp) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  const total = +r.headers.get("Content-Length") || 26372990;
+  let bytes;
+  if (!r.body || !r.body.getReader) bytes = new Uint8Array(await r.arrayBuffer());
+  else bytes = await readAll(r.body.getReader(), total, onp);
+  const b64 = JSON.parse(new TextDecoder().decode(bytes)).fp16_base64;
+  bytes = null;
+  const out = new Uint8Array(Math.floor(b64.length / 4) * 3 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0));
+  const CH = 1 << 22;                       // decode 4 MB of text at a time
+  let o = 0;
+  for (let i = 0; i < b64.length; i += CH) {
+    const s = atob(b64.slice(i, i + CH));
+    for (let j = 0; j < s.length; j++) out[o++] = s.charCodeAt(j);
+  }
+  return out.buffer;
+}
+async function readAll(rd, total, onp) {
+  const parts = [];
+  let got = 0;
+  for (;;) {
+    const {done, value} = await rd.read();
+    if (done) break;
+    parts.push(value); got += value.length; onp(got, total);
+  }
+  const out = new Uint8Array(got);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+let MODELS = [], model = null;
+const dir = () => `models/${model.name}/`;
+async function loadModel(name, say) {
+  const next = MODELS.find(m => m.name === name) || MODELS[0], at = `models/${next.name}/`;
+  const meta = await fetch(at + "model.json").then(r => { if (!r.ok) throw new Error(`${at}model.json: HTTP ${r.status}`); return r.json(); });
+  const bin = await fetchBin(at + "weights.json", say);
+  say(1, 1);
+  await new Promise((res, rej) => { onReady = res; onFail = rej; worker.postMessage({type: "load", bin, meta}, [bin]); });
+  model = next; sawRepeats = !!meta.config.rep;
+  $("model").value = model.name;
+  $("who").textContent = `${model.label} · ${(model.params / 1e6).toFixed(1)}M params · no search`;
+}
+async function boot() {
+  const [models, pieces] = await Promise.all([fetch("models.json").then(r => r.json()), fetch("pieces.json").then(r => r.json())]);
+  PIECES = pieces; MODELS = models;
+  $("model").innerHTML = MODELS.map(m => `<option value="${m.name}">${m.label}</option>`).join("");
+  await loadModel(G.model || MODELS[0].name, (g, t) => {
+    $("lp").style.width = Math.min(100, g / t * 100).toFixed(1) + "%";
+    $("lt").textContent = g >= t ? "Unpacking weights…" : `${(g / 2 ** 20).toFixed(1)} of ${(t / 2 ** 20).toFixed(1)} MB`;
+  });
+  $("load").remove();
+}
+async function switchModel(name) {
+  busy = true; render();
+  try { await loadModel(name, (g, t) => $("mload").textContent = `Loading… ${Math.min(100, Math.round(g / t * 100))}%`); $("mload").textContent = ""; }
+  catch (e) { $("mload").textContent = "Could not load it: " + e.message; $("model").value = model.name; busy = false; render(); return; }
+  busy = false; newGame();
+}
+
+// =============================================================== game
+const SAVE = "chessr-play-v2";
+let G = {human: "w", moves: []};       // moves: uci strings from the start
+let hist = [], flipped = false, sel = null, busy = false, thought = null, nextSide = "w", pendingPromo = null;
+
+function rebuild() {
+  hist = [{P: fromFEN(START)}];
+  for (const u of G.moves) {
+    const P = hist[hist.length - 1].P, m = legal(P).find(x => uci(x) === u);
+    if (!m) break;
+    hist.push({P: make(P, m), m, san: san(P, m)});
+  }
+  G.moves = hist.slice(1).map(h => uci(h.m));
+}
+const cur = () => hist[hist.length - 1].P;
+function status() {
+  const P = cur();
+  if (!legal(P).length) return inCheck(P) ? "checkmate" : "stalemate";
+  if (insufficient(P)) return "draw: insufficient material";
+  const k = posKey(P);
+  if (hist.filter(h => posKey(h.P) === k).length >= 3) return "draw: threefold repetition";
+  if (P.half >= 100) return "draw: 50-move rule";
+  return "";
+}
+function save() { try { localStorage.setItem(SAVE, JSON.stringify({...G, model: model && model.name, flipped, thought})); } catch (e) {} }
+
+function play(m) {
+  const P = cur();
+  hist.push({P: make(P, m), m, san: san(P, m)});
+  G.moves.push(uci(m));
+  sel = null;
+}
+
+async function modelTurn() {
+  if (status() || cur().turn === G.human) return;
+  busy = true; render();
+  const P = cur(), n = hist.length;
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const key = posKey(P), out = await think(P, hist.filter(h => posKey(h.P) === key).length >= 2);
+    if (hist.length !== n) return;          // undone or restarted meanwhile
+    const ms = legal(P), lg = out.logits, mx = Math.max(...lg);
+    const ex = lg.map(l => Math.exp(l - mx)), z = ex.reduce((a, b) => a + b, 0);
+    const order = ms.map((m, i) => i).sort((a, b) => lg[b] - lg[a]);
+    thought = {wp: out.wp, mover: P.turn, top: order.slice(0, 6).map(i => ({san: san(P, ms[i]), p: ex[i] / z})), ms: Math.round(out.ms)};
+    play(ms[order[0]]);
+  } catch (e) { $("status").textContent = "Error: " + e.message; }
+  busy = false; save(); render();
+}
+
+function render() {
+  const P = cur(), bd = $("board");
+  bd.querySelectorAll(".sq").forEach(e => e.remove());
+  const lastM = hist.length > 1 ? hist[hist.length - 1].m : null;
+  const targets = sel !== null ? legal(P).filter(m => m.from === sel).map(m => m.to) : [];
+  const chk = inCheck(P) ? kingSq(P, P.turn) : -1;
+  const order = [];
+  for (let r = 7; r >= 0; r--) for (let f = 0; f < 8; f++) order.push(r * 8 + f);
+  if (flipped) order.reverse();
+  order.forEach((s, i) => {
+    const d = document.createElement("div"), p = P.b[s];
+    d.className = "sq " + (((s & 7) + (s >> 3)) % 2 ? "l" : "d");
+    if (lastM && (s === lastM.from || s === lastM.to)) d.classList.add("last");
+    if (s === sel) d.classList.add("sel");
+    if (s === chk) d.classList.add("chk");
+    if (targets.includes(s)) d.classList.add("tg", ...(p ? ["occ"] : []));
+    if (p) d.innerHTML = PIECES[p] || "";
+    if (i >= 56) d.insertAdjacentHTML("beforeend", `<span class="co f">${FILES[s & 7]}</span>`);
+    if (i % 8 === 0) d.insertAdjacentHTML("beforeend", `<span class="co r">${(s >> 3) + 1}</span>`);
+    d.onclick = () => tap(s);
+    bd.insertBefore(d, $("promo"));
+  });
+  $("bar").classList.toggle("flip", flipped);
+  if (thought) {
+    $("wpv").textContent = Math.round(thought.wp * 100) + "%";
+    $("barw").style.width = ((thought.mover === "w" ? thought.wp : 1 - thought.wp) * 100).toFixed(1) + "%";
+    $("cands").innerHTML = thought.top.map((c, i) => `<div class="cand ${i ? "" : "pl"}"><span>${c.san}</span>
+      <div class="b"><i style="width:${(c.p * 100).toFixed(1)}%"></i></div><span>${(c.p * 100).toFixed(1)}%</span></div>`).join("") +
+      `<div class="sub" style="margin-top:6px">Looked for ${thought.ms} ms.</div>`;
+  } else {
+    $("wpv").textContent = "–"; $("barw").style.width = "50%";
+    $("cands").innerHTML = '<div class="empty">Make a move.</div>';
+  }
+  const st = $("status"), s = status();
+  st.className = "";
+  $("model").disabled = busy;
+  if (busy) { st.textContent = "The model is looking at the board…"; st.className = "think"; }
+  else if (s === "checkmate") st.textContent = (P.turn === G.human ? "The model wins" : "You win") + " by checkmate.";
+  else if (s) st.textContent = s[0].toUpperCase() + s.slice(1) + ".";
+  else st.textContent = P.turn === G.human ? (inCheck(P) ? "Check! Your move." : "Your move.") : "Model to move.";
+  const sans = hist.slice(1).map(h => h.san), mv = $("moves");
+  if (!sans.length) mv.innerHTML = '<div class="empty" style="grid-column:1/-1">No moves yet.</div>';
+  else {
+    let h = "";
+    for (let i = 0; i < sans.length; i += 2) {
+      const c = j => j === sans.length - 1 ? ' class="cur"' : "";
+      h += `<span class="n">${i / 2 + 1}.</span><span${c(i)}>${sans[i]}</span><span${c(i + 1)}>${sans[i + 1] || ""}</span>`;
+    }
+    mv.innerHTML = h; mv.scrollTop = mv.scrollHeight;
+  }
+  $("undo").disabled = busy || !G.moves.some((_, i) => (i % 2 === 0) === (G.human === "w"));
+  for (const [id, v] of [["asW", "w"], ["asB", "b"], ["asR", "r"]]) $(id).classList.toggle("on", nextSide === v);
+}
+
+function tap(s) {
+  const P = cur();
+  if (busy || status() || P.turn !== G.human || pendingPromo) return;
+  if (sel !== null) {
+    const ms = legal(P).filter(m => m.from === sel && m.to === s);
+    if (ms.length === 1) { play(ms[0]); save(); render(); return modelTurn(); }
+    if (ms.length > 1) return askPromo(ms);
+  }
+  sel = P.b[s] && colorOf(P.b[s]) === P.turn && sel !== s ? s : null;
+  render();
+}
+function askPromo(ms) {
+  pendingPromo = ms;
+  const c = G.human;
+  $("promoBtns").innerHTML = "qrbn".split("").map(p => `<button data-p="${p}" aria-label="${p}">${PIECES[c === "w" ? p.toUpperCase() : p]}</button>`).join("");
+  $("promoBtns").querySelectorAll("button").forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const m = pendingPromo.find(x => x.promo === b.dataset.p);
+    pendingPromo = null; $("promo").classList.remove("on");
+    play(m); save(); render(); modelTurn();
+  });
+  $("promo").classList.add("on");
+}
+$("promo").onclick = () => { pendingPromo = null; $("promo").classList.remove("on"); sel = null; render(); };
+
+function newGame() {
+  G = {human: nextSide === "r" ? (Math.random() < .5 ? "w" : "b") : nextSide, moves: []};
+  flipped = G.human === "b"; thought = null; sel = null;
+  rebuild(); save(); render(); modelTurn();
+}
+$("model").onchange = e => switchModel(e.target.value);
+$("new").onclick = () => { if (!busy) newGame(); };
+$("flip").onclick = () => { flipped = !flipped; save(); render(); };
+$("undo").onclick = () => {
+  if (busy) return;
+  do G.moves.pop(); while (G.moves.length && (G.moves.length % 2 === 0) !== (G.human === "w"));
+  thought = null; sel = null; rebuild(); save(); render();
+};
+for (const [id, v] of [["asW", "w"], ["asB", "b"], ["asR", "r"]]) $(id).onclick = () => { nextSide = v; render(); };
+$("copy").onclick = async () => {
+  const sans = hist.slice(1).map(h => h.san);
+  let pgn = `[White "${G.human === "w" ? "Human" : model.name}"]\n[Black "${G.human === "b" ? "Human" : model.name}"]\n\n`;
+  sans.forEach((s, i) => pgn += (i % 2 ? "" : i / 2 + 1 + ". ") + s + " ");
+  try { await navigator.clipboard.writeText(pgn.trim()); $("copy").textContent = "Copied"; }
+  catch (e) { $("copy").textContent = "Copy blocked"; }
+  setTimeout(() => $("copy").textContent = "Copy PGN", 1400);
+};
+
+// =============================================================== self-test (#selftest)
+async function selftest() {
+  $("testc").style.display = ""; $("test").style.display = "block";
+  const log = s => $("test").textContent += s + "\n";
+  const PERFT = [[START, [20, 400, 8902]], ["r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", [48, 2039, 97862]],
+    ["8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", [14, 191, 2812, 43238]],
+    ["r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", [6, 264, 9467]],
+    ["rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", [44, 1486, 62379]]];
+  let ok = true;
+  for (const [fen, want] of PERFT) {
+    const got = want.map((_, i) => perft(fromFEN(fen), i + 1));
+    const good = got.every((g, i) => g === want[i]); ok = ok && good;
+    log(`perft ${good ? "ok " : "BAD"} ${got.join(",")}  ${fen.split(" ")[0].slice(0, 24)}`);
+  }
+  const tests = await fetch(dir() + "test.json").then(r => r.json());
+  for (const t of tests) {
+    const P = fromFEN(t.fen), out = await think(P, t.seen), ms = legal(P);
+    let dmax = 0, same = Object.keys(t.logits).length === ms.length;
+    ms.forEach((m, i) => { const w = t.logits[uci(m)]; if (w === undefined) same = false; else dmax = Math.max(dmax, Math.abs(w - out.logits[i])); });
+    const best = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0][0];
+    const jsBest = uci(ms[out.logits.indexOf(Math.max(...out.logits))]);
+    const good = same && jsBest === best(t.logits) && Math.abs(out.wp - t.wp) < 0.01 && dmax < 0.015; ok = ok && good;
+    log(`model ${good ? "ok " : "BAD"} best ${jsBest}/${best(t.logits)} max|dlogit| ${dmax.toFixed(3)} wp ${out.wp.toFixed(3)}/${t.wp.toFixed(3)} ${Math.round(out.ms)}ms`);
+  }
+  log(ok ? "ALL OK" : "FAILURES");
+}
+
+// =============================================================== start
+try {
+  let s = JSON.parse(localStorage.getItem(SAVE) || "null");
+  if (!s && (s = JSON.parse(localStorage.getItem("chessr-play-v1") || "null"))) s.model = "baseline_v0";   // saved before there was a choice
+  if (s && Array.isArray(s.moves)) { G = {human: s.human === "b" ? "b" : "w", moves: s.moves.map(String), model: s.model}; flipped = !!s.flipped; thought = s.thought || null; nextSide = G.human; }
+} catch (e) {}
+rebuild();
+$("status").textContent = "Loading…";
+boot().then(() => {
+  render();
+  if (location.hash === "#selftest") selftest(); else modelTurn();
+}).catch(e => { $("lt").textContent = "Could not load the model: " + e.message; });
+}
+</script>
+</body>
+</html>
