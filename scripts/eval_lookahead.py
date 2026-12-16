@@ -7,6 +7,8 @@ positions: agreement with the deepest known move on held-out positions, for ever
 lines and replies up to the maximum, from one run. `trust` is chosen on the first half and every
 number shown is from the second half.
 games: the model with look-ahead against itself with one look, each opening with both colours.
+--run data/runs/imagine_gpu/winner: look ahead in the model's own pictures (chessr/dreamer.py) instead of
+with the rules; the opponent in games stays the same.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import json
 import os
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 os.environ.setdefault("KERAS_BACKEND", "jax")
@@ -38,7 +41,7 @@ def positions(a, player):
     hard = np.array([r["hard"] == "1" for r in rows])
     parts, t = [], time.time()
     for i in range(0, len(boards), 512):
-        parts.append(imagine(player.evaluate, boards[i:i + 512], a.lines, a.replies, a.plies))
+        parts.append(a.ahead(boards[i:i + 512], a.lines, a.replies, a.plies))
         print(f"  {min(i + 512, len(boards)):,} positions, {time.time() - t:.0f}s", flush=True)
     d = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
     if a.out:
@@ -73,7 +76,7 @@ def games(a, player):
         look = [g for g in live if (g["b"].turn == chess.WHITE) != g["white"]]
         mv = []
         if ahead:
-            d = imagine(player.evaluate, [g["b"] for g in ahead], a.lines, a.replies, a.plies)
+            d = a.ahead([g["b"] for g in ahead], a.lines, a.replies, a.plies)
             mv += list(zip(ahead, choose(d, a.lines, a.replies, a.plies, a.trust)))
         for i in range(0, len(look), 512):
             logits, _ = player.evaluate([g["b"] for g in look[i:i + 512]])
@@ -101,11 +104,11 @@ def games(a, player):
         return 400 * np.log10(x / (1 - x))
     bs = elo(s[rng.integers(0, len(s), (4000, len(s)))].mean(1))
     allg = np.concatenate([np.array(v) for v in pair.values()])
-    print(f"look-ahead ({a.lines} lines, {a.replies} replies, {a.plies} half-moves, trust {a.trust}) against one look: "
+    print(f"look-ahead {'in its own pictures' if a.run else 'with the rules'} ({a.lines} lines, {a.replies} replies, {a.plies} half-moves, trust {a.trust}) against one look: "
           f"{len(allg)} games, win {100*(allg == 1).mean():.1f}% draw {100*(allg == .5).mean():.1f}% score {100*s.mean():.2f}%  "
           f"Elo {elo(s.mean()):+.1f} [{np.percentile(bs, 2.5):+.1f}, {np.percentile(bs, 97.5):+.1f}]")
     if a.out:
-        Path(a.out).write_text(json.dumps({"args": vars(a), "pairs": {int(k): v for k, v in pair.items()}}))
+        Path(a.out).write_text(json.dumps({"args": {k: v for k, v in vars(a).items() if k != "ahead"}, "pairs": {int(k): v for k, v in pair.items()}}))
 
 
 if __name__ == "__main__":
@@ -120,6 +123,12 @@ if __name__ == "__main__":
     ap.add_argument("--n", type=int, default=4096)
     ap.add_argument("--openings", type=int, default=200)
     ap.add_argument("--out")
+    ap.add_argument("--run", help="trained imagination; without it the rules show the boards")
     a = ap.parse_args()
     from chessr.inference import ModelPlayer
-    {"positions": positions, "games": games}[a.what](a, ModelPlayer(a.model, k=a.k))
+    player = ModelPlayer(a.model, k=a.k)
+    a.ahead = partial(imagine, player.evaluate)
+    if a.run:
+        from chessr.dreamer import Dreamer, dream
+        a.ahead = partial(dream, Dreamer(a.model, a.run))
+    {"positions": positions, "games": games}[a.what](a, player)

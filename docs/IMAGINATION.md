@@ -117,3 +117,22 @@ Trials after 12 minutes, whole board right after 3 half-moves (worse set): cut a
 99.5%, 0 blocks 50.4%.
 
 Copy of the module: `data/runs/imagine_gpu/winner` (not in git).
+
+## Step 2: do the learned pictures win games? (plan, 2026-12-16, written before any game)
+
+The games above again, with everything after the first candidate moves coming from the model itself
+(`chessr/dreamer.py`): the module pictures each next board, its readout lists the possible replies, the frozen
+judge evaluates the picture. Still from outside: the real board on the table and its legal moves (the one-look
+opponent has those too), and a memory of the boards already seen in this game, compared with the picture to
+notice a third repetition.
+
+**One addition.** The judge never met a finished game and scores stalemate like checkmate (median 3% for the side
+that cannot move). A small readout "is the side to move in check?" was trained on pictured boards (40,000
+examples, this computer; 99.98% right on left-out ones). When the picture allows no reply: in check means lost,
+otherwise a draw. On 200 checkmates it says lost 186 times and misses 14 (it pictures a reply that is not there);
+on 200 stalemates it says draw 200 times.
+
+**Games.** Same 200 openings, both colours, same opponent (itself with one look), same settings and trust as
+before; nothing is tuned on games. Pass mark: 3 candidates, 1 reply, 2 half-moves must score at least +200 Elo
+(with the rules: +332). The deeper setting, 4 candidates, 2 replies, 3 half-moves (with the rules: +416), is
+played too, for information.
