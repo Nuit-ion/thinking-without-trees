@@ -222,3 +222,28 @@ is the next step (3b).
 
 **The run** (set before it started): one L4 on Lightning AI, 10 hours, about 8 credits; measured there: 400 dreamt moves
 and 2,500 lessons per second. Rounds of 1,024 games, lessons of the last 4 rounds, each used about 1.5 times per round played.
+
+### Step 3a: result (2026-12-17) — did not work, stopped after 24 of about 140 rounds
+
+Check at round 20 (19,481 games, about 1.4 million lessons): 600 games with one look each, new against old: 47.3%,
+**-19 Elo** [-40, +2]. Stopped there, about 1.7 of the planned 8 credits spent. The deciding match of dreamers was not
+played, so the pass mark was not reached.
+
+**Why**, on 1,536 held-out positions with a deep known best move:
+
+| | Best move first | Probability on the best move | Uncertainty (entropy) |
+|---|---|---|---|
+| Old model, first look | 52.4% | 50.2% | 0.62 |
+| The lesson (old model's dream) | **57.7%** | 55.7% | 0.42 |
+| New model, first look | 53.0% | 46.8% | 0.87 |
+| New model's dream | 57.3% | 55.2% | 0.49 |
+
+The lessons were good, but they were not learned: on new positions the model is no closer to the dream's choice (76% the same,
+79% before) and mostly became less sure of itself. A likely reason, not proven: this first look was already trained on
+41 million positions with much better labels (about 100% right by the same measure, against the dream's 58%), so what
+it still gets wrong it cannot see at a glance, and a dream finds it only by looking. More rounds or faster learning
+might still change this; nothing here suggests it.
+
+**A first try at a learned planner** (a small network choosing among the dream's outcomes instead of the fixed rule,
+3,300 training positions, 5-fold): 57.4% against the rule's 58.0% (-0.6 +- 0.5). No gain from so little data and only
+win chances as input. The best move is among the 4 candidates 88% of the time, so there is room.
