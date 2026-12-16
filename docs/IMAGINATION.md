@@ -219,3 +219,6 @@ beat the old one by at least +50 Elo, with the whole 95% interval above 0.
 **What could go wrong.** The first look may absorb the dream and the dream then adds less; the dream's own mistakes
 are taught along with its finds; and the pattern of what to dream about is still fixed. Letting the model choose that
 is the next step (3b).
+
+**The run** (set before it started): one L4 on Lightning AI, 10 hours, about 8 credits; measured there: 400 dreamt moves
+and 2,500 lessons per second. Rounds of 1,024 games, lessons of the last 4 rounds, each used about 1.5 times per round played.

@@ -1,1 +1,1 @@
-{"init": "rl_long/last.keras", "imagination": "imagine_gpu/winner"}
+{"init": "rl_long/last.keras", "imagination": "imagine_gpu/winner", "games": 1024, "keep": 4, "keep_every": 10}
