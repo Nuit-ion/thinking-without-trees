@@ -183,6 +183,50 @@ class DreamLearner:
             move = jnp.take_along_axis(legal, pick[:, None], 1)[:, 0].astype(jnp.int16)
             return move, jnp.exp(pi).astype(jnp.float16), value.astype(jnp.float32), v0.astype(jnp.float32), h, q, slot
 
+        def tree(tv, fz, tokens, legal, twice):
+            """The same dream, every board of it: what chessr/planner.py reads. Boards in the order root, after each
+            candidate (L), after each reply (L R), after the best move from there (L R)."""
+            n, L, R = tokens.shape[0], lines, replies
+            assert plies == 3
+
+            def seen(z, mask):
+                o = judge.stateless_call(tv, [], [z, mask])[0]
+                return o["feat"], o["policy"], o["value"]
+
+            def rep(x, k):
+                return jnp.repeat(x, k, 0)
+
+            def see(z, mv, tw):
+                z, lg, v, over, k, h = picture(tv, fz, z, mv, tw)
+                return z, lg, v, over, k, h, look_again(z)
+
+            def look_again(z):                       # the judge's last state; the compiler merges it with picture's call
+                legal = net(fz, "read", z)["legal"] > 0
+                return seen(z, legal.astype(jnp.float32))[0]
+            z = net(fz, "encode", tokens.astype(jnp.int32))
+            f0, logits, v0 = seen(z, mask_of(legal))
+            lp = jnp.where(legal >= 0, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
+            lp = jax.nn.log_softmax(lp, -1)
+            top, slot = jax.lax.top_k(lp, L)
+            ok, mv = jnp.isfinite(top), jnp.take_along_axis(legal, slot, 1).astype(jnp.int32)
+            z, lg, v1, over1, n_legal, h, f1 = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
+            _, rr = jax.lax.top_k(lg, R)
+            real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(R) < n_legal[:, None])
+            tw = rep(rep(twice, L), R)
+            z, lg, v2, over2, _, _, f2 = see(rep(z, R), rr.reshape(-1), tw)
+            z, _, v3, over3, _, _, f3 = see(z, lg.argmax(-1), tw)
+            there2, there3 = real.reshape(-1), real.reshape(-1) & ~over2
+            a, b, c = 1 - v1, v2, jnp.where(over2, v2, 1 - v3)                    # for the player
+            end = jnp.where(there2, c, jnp.inf).reshape(n * L, R).min(-1)
+            q = jnp.where(over1, a, end).reshape(n, L)
+
+            def row(*x):
+                return jnp.concatenate([y.reshape(n, -1) for y in x], 1)
+            feat = jnp.concatenate([f.reshape(n, -1, *f.shape[1:]) for f in (f0, f1, f2, f3)], 1)
+            return {"feat": feat, "value": row(wp(v0), a, b, 1 - v3), "there": row(jnp.ones(n, bool), ok, there2, there3),
+                    "over": row(jnp.zeros(n, bool), over1, over2, over3), "logp": jnp.where(ok, top, 0.0), "q": jnp.where(ok, q, 0.0),
+                    "ok": ok, "move": jnp.where(ok, mv, -1), "after": h.reshape(n, L, 2)}
+
         def loss_fn(tv, fz, b):
             z = net(fz, "encode", b["tokens"].astype(jnp.int32))                              # up to BACK half-moves earlier
             for i in range(BACK):
@@ -229,7 +273,7 @@ class DreamLearner:
             if half:
                 scale = jnp.where(ok, jnp.where(good >= 500, jnp.minimum(scale * 2, 2.0 ** 24), scale), jnp.maximum(scale / 2, 1.0))
             return tv, (mu, nu, jnp.where(ok, t1, t), scale, jnp.where(good >= 500, 0, good)), {**m, "grad": norm}
-        self._act, self._train, self.imagined = act, train, imagined
+        self._act, self._train, self.imagined, self.tree = act, train, imagined, tree
 
     # ------------------------------------------------------------------ playing
     def act(self, tokens, legal, twice=None, greedy: bool = False):

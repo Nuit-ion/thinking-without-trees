@@ -128,3 +128,26 @@ def test_learning_moves_the_judge_and_only_the_judge(tmp_path):
     changed = {v.path.split("/")[0] + "/" + v.path.split("/")[1] for v, w in zip(old.model.variables, new.model.variables)
                if not np.array_equal(v.numpy(), w.numpy())}
     assert changed and not any(x.startswith(("embed", "prelude_0", "prelude_1")) for x in changed), changed
+
+
+@needs_model
+def test_the_planner_starts_out_as_the_rule():
+    import jax
+    import jax.numpy as jnp
+    from chessr.planner import Plan
+    bs = boards()
+    t, l = (np.stack(x) for x in zip(*(row(b) for b in bs)))
+    m, twice = DreamLearner(BASE, RUN), np.zeros((len(bs), 8, 2), np.uint32)
+    move, _, _, _, after, q, _ = m.act(t, l, twice, greedy=True)
+    x = jax.jit(m.tree)(m.tv, m.fz, jnp.asarray(t), jnp.asarray(l), jnp.asarray(twice))
+    ok = np.asarray(x["ok"])
+    np.testing.assert_allclose(np.asarray(x["q"])[ok], q[ok], atol=2e-3)
+    for notes in (0, 8):
+        p = Plan(notes)
+        p.build()
+        score, n1 = p(x)
+        pick = np.asarray(score).argmax(1)
+        np.testing.assert_array_equal(np.asarray(x["move"])[np.arange(len(bs)), pick], move)
+        if notes:
+            assert n1.shape == (len(bs), 8, 256)
+            assert not np.allclose(p(x, n1)[1], n1)                  # what is handed back is read and rewritten
