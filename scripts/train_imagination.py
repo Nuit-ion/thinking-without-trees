@@ -40,7 +40,8 @@ def main():
     ap.add_argument("--eval-every", type=int, default=2000)
     ap.add_argument("--n-eval", type=int, default=8192)
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 4))
-    ap.add_argument("--precision", default="float32", help="mixed_bfloat16 on a TPU")
+    ap.add_argument("--precision", default="float32", help="mixed_bfloat16 on a TPU, mixed_float16 on a T4 (with loss scaling)")
+    ap.add_argument("--judge-every-ply", type=int, default=1, help="0: compare judgements at one half-move per step, taking turns (faster)")
     ap.add_argument("--bench", type=int, default=0, help="time this many steps and stop")
     a = ap.parse_args()
 
@@ -99,7 +100,7 @@ def main():
     def optax_bce(x, y):
         return jnp.maximum(x, 0) - x * y + jnp.log1p(jnp.exp(-jnp.abs(x)))
 
-    def loss_fn(p, fz, b):
+    def loss_fn(p, fz, b, turn):
         n, plies = b["moves"].shape
         z = run_encode(fz, b["boards"][:, 0])
         ce, bce = read_loss(p, z, b["boards"][:, 0], b["legal"][:, 0])
@@ -108,35 +109,57 @@ def main():
         # recomputed on the way back instead of kept: one half-move's memory, not all of them
         advance = jax.checkpoint(lambda ps, z, mv: step.stateless_call(ps, fixed[0], [z, mv.astype(jnp.int32)])[0])
         think = jax.checkpoint(lambda fz, z: {k: run_judge(fz, z)[k] for k in ("feat", "value")})
+        def compare(z, true):
+            mine, real = think(fz, z), jax.lax.stop_gradient(run_judge(fz, true))
+            return nmse(mine["feat"], real["feat"]) - (jax.nn.softmax(real["value"]) * (
+                jax.nn.log_softmax(mine["value"]) - jax.nn.log_softmax(real["value"]))).sum(-1).mean()
+        pairs = []
         for i in range(plies):
             z = advance(p["step"], z, b["moves"][:, i])
             true = run_encode(fz, b["boards"][:, i + 1])
             ce, bce = read_loss(p, z, b["boards"][:, i + 1], b["legal"][:, i + 1])
             st = nmse(z, true)
-            mine, real = think(fz, z), jax.lax.stop_gradient(run_judge(fz, true))
-            jd = nmse(mine["feat"], real["feat"]) - (jax.nn.softmax(real["value"]) * (
-                jax.nn.log_softmax(mine["value"]) - jax.nn.log_softmax(real["value"]))).sum(-1).mean()
+            pairs.append((z, true))
+            jd = compare(z, true) if a.judge_every_ply else 0.0
             total = total + (ce + bce + st + jd) / plies
             for k, v in (("state", st), ("read", ce), ("legal", bce), ("judge", jd)):
                 m[k] += v / plies
+        if not a.judge_every_ply:      # the same loss on average, for a quarter of the work
+            m["judge"] = compare(*(jnp.stack(x)[turn % plies] for x in zip(*pairs)))
+            total = total + m["judge"]
         return total, m
 
-    # AdamW with gradient clipping
+    # AdamW with gradient clipping. In float16 small gradients vanish, so the loss is scaled up first;
+    # a step that overflows is skipped and the scale halved, and after 500 good steps it doubles.
+    half = a.precision == "mixed_float16"
     zeros = jax.tree.map(jnp.zeros_like, params)
-    opt = (zeros, zeros, jnp.zeros((), jnp.int32))
+    opt = (zeros, zeros, jnp.zeros((), jnp.int32), jnp.float32(2.0 ** 15 if half else 1.0), jnp.zeros((), jnp.int32))
 
     @jax.jit
     def train(p, o, fz, b, lr):
-        (total, m), g = jax.value_and_grad(loss_fn, has_aux=True)(p, fz, b)
+        mu, nu, t, scale, good = o
+
+        def scaled(p):
+            total, m = loss_fn(p, fz, b, t)
+            return total * scale, (total, m)
+        (_, (total, m)), g = jax.value_and_grad(scaled, has_aux=True)(p)
+        g = jax.tree.map(lambda x: x.astype(jnp.float32) / scale, g)
         norm = jnp.sqrt(sum(jnp.vdot(x, x) for x in jax.tree.leaves(g)))
         g = jax.tree.map(lambda x: x * jnp.minimum(1.0, 1.0 / (norm + 1e-9)), g)
-        mu, nu, t = o
-        t = t + 1
+        old, t = (p, mu, nu), t + 1
         mu = jax.tree.map(lambda u, x: 0.9 * u + 0.1 * x, mu, g)
         nu = jax.tree.map(lambda u, x: 0.98 * u + 0.02 * x * x, nu, g)
         c1, c2 = 1 - 0.9 ** t, 1 - 0.98 ** t
         p = jax.tree.map(lambda w, u, v: w - lr * (u / c1 / (jnp.sqrt(v / c2) + 1e-8) + (1e-2 * w if w.ndim > 1 else 0)), p, mu, nu)
-        return p, (mu, nu, t), {**m, "loss": total, "grad": norm}
+        if half:
+            ok = jnp.isfinite(norm)
+            p, mu, nu = jax.tree.map(lambda new, was: jnp.where(ok, new, was), (p, mu, nu), old)
+            t = jnp.where(ok, t, t - 1)
+            good = jnp.where(ok, good + 1, 0)
+            scale = jnp.where(ok, jnp.where(good >= 500, jnp.minimum(scale * 2, 2.0 ** 24), scale), jnp.maximum(scale / 2, 1.0))
+            good = jnp.where(good >= 500, 0, good)
+            m = {**m, "scale": scale}
+        return p, (mu, nu, t, scale, good), {**m, "loss": total, "grad": norm}
 
     @jax.jit
     def grade(p, fz, b):
@@ -202,7 +225,7 @@ def main():
             raise b
         waited += time.time() - tw
         frac = min(1.0, max(i / a.steps, (time.time() - t0) / (60 * a.minutes)))
-        lr = a.lr * min(1.0, i / 1000) * (0.5 + 0.5 * np.cos(np.pi * frac))
+        lr = a.lr * min(1.0, i / 300) * (0.5 + 0.5 * np.cos(np.pi * frac))
         params, opt, m = train(params, opt, frozen, b, lr)
         done = frac >= 1.0 or i == a.steps or (a.bench and i == a.bench)
         if i == 5:                                  # compiled: start the clock

@@ -26,7 +26,7 @@ else:
     root = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/chessr/imagine.py", recursive=True)[0]))
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess"], check=True)
 probe = "import jax, keras; print('jax', jax.__version__, 'keras', keras.__version__, jax.devices())"
-env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3"}
+env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3", "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.92"}
 r = subprocess.run([sys.executable, "-c", probe], env=env, capture_output=True, text=True)
 print(r.stdout[-600:], r.stderr[-1500:], flush=True)
 if r.returncode:
@@ -49,10 +49,10 @@ def train(name, minutes, extra):
 
 
 def score(name):
-    """Board right after 3 half-moves, the worse of the two test sets."""
+    """Board right after 3 half-moves, the worse of the two test sets; single squares right only break ties."""
     try:
         last = json.loads(open(f"/kaggle/working/{name}/log.jsonl").read().splitlines()[-1])["eval"]
-        return min(r["board"][3] for r in last.values())
+        return min(r["board"][3] + 1e-3 * r["squares"][3] for r in last.values())
     except Exception as e:
         print(name, "has no result:", e)
         return -1.0
