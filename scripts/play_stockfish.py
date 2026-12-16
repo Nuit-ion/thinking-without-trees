@@ -35,8 +35,12 @@ def play(choose_moves, specs, sf, label):
         g.push(mv)
         b.push(mv)
     while live:
-        for g, b in live:
-            if g.over is None and not g.models_turn():
+        his = [x for x in live if x[0].over is None and not x[0].models_turn()]
+        if hasattr(sf, "moves"):                 # several engines at once (scripts/rate_player.py)
+            for (g, b), mv in zip(his, sf.moves([g for g, _ in his])):
+                push(g, b, mv)
+        else:
+            for g, b in his:
                 push(g, b, sf.move(g.start, g.moves, g.spec["nodes"]))
         mine = [x for x in live if x[0].over is None]
         for i in range(0, len(mine), 512):
