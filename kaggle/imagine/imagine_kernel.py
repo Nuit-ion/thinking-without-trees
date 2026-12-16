@@ -40,7 +40,10 @@ def train(name, minutes, extra):
     cmd = [sys.executable, "-u", f"{root}/scripts/train_imagination.py", "--base", base, "--data", src, "--out", out,
            "--precision", "mixed_bfloat16", "--minutes", str(minutes), *extra]
     print("==", name, " ".join(cmd[2:]), flush=True)
-    rc = subprocess.run(cmd, env=env, cwd=root, timeout=60 * (minutes + 12)).returncode
+    try:
+        rc = subprocess.run(cmd, env=env, cwd=root, timeout=60 * (minutes + 12)).returncode
+    except subprocess.TimeoutExpired:   # what it saved so far still counts
+        rc = "stopped: out of time"
     print("exit", rc, flush=True)
     return rc
 
@@ -55,13 +58,21 @@ def score(name):
         return -1.0
 
 
-trials = {}
+trials, batch = {}, []
 for name, minutes, extra in STAGES:
+    if name == "check":   # does everything work here, and at what batch size? If not, stop and keep the free hours.
+        for b in ("2048", "1024", "512"):
+            batch = ["--batch", b]
+            if train(name, minutes, extra + batch) == 0 and score(name) >= 0:
+                break
+        else:
+            sys.exit("the check failed at every batch size")
+        continue
     if name == "winner":
         best = max(trials, key=score)
         print("winner:", best, {k: score(k) for k in trials}, flush=True)
         extra = trials[best] + extra
     else:
         trials[name] = extra
-    train(name, minutes, extra)
+    train(name, minutes, extra + batch)
 subprocess.run(["rm", "-rf", "/kaggle/working/code"], check=False)
