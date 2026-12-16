@@ -154,6 +154,16 @@ best known move is found 53.5% of the time with one look, 56.7% with the rules a
 yet. The look-ahead judges up to 7 boards per move against 1, so part of the gain is paid for in compute. And
 the pattern of what to imagine is still fixed by hand: 3 moves, 1 reply each. That is step 3.
 
+**The deeper setting**, played for information: 4 candidates, 2 replies, 3 half-moves, same 200 openings.
+
+| Who shows the next boards | Won | Drawn | Lost | Score | Elo, 95% interval |
+|---|---|---|---|---|---|
+| The rules (perfect) | | | | 91.6% | +416 [372, 470] |
+| **The model itself** | 343 | 50 | 7 | 92.0% | **+424** [379, 478] |
+
+No loss from imagining is visible here (difference +9 [-59, +74]), and the deeper look is worth 133 Elo [77, 193]
+more than the small one, for up to 21 judged boards per move instead of 7.
+
 ## The dreamer against Stockfish 19 (plan, 2026-12-16, written before the games)
 
 Twins exaggerate gains, so the same dreamer (3 candidates, 1 reply, 2 half-moves, trust 0.03, nothing changed)
@@ -161,3 +171,6 @@ plays Stockfish 19 at 300, 100 and 1,000 nodes per move: 200 openings with both 
 `rl_long` with one look plays the same games in the same program, and its 50,000 earlier games check that this
 program agrees with the fast arena (`scripts/play_stockfish.py`). No pass mark: the question is how much of
 +291 is left against an unrelated opponent.
+
+Added before any of these results were seen: the deeper dreamer (4 candidates, 2 replies, 3 half-moves, trust 0.02)
+plays the 300-node level too.
