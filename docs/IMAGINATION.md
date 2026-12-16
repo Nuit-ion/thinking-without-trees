@@ -84,3 +84,36 @@ had 19.7% and 0.5%.
 Step 2 (free, on the local computer) then repeats the games above with the learned pictures instead of the
 rules: at least 200 of the 332 Elo must remain. Step 3, training the whole thing on winning so that it learns
 what to imagine, comes only after both, with its own plan and price.
+
+## Step 1: result (2026-12-16) — passed
+
+Trained on two free Kaggle T4s: three 12-minute trials of where to cut the frozen model, then the best (after
+2 of the 12 blocks) for 158 minutes: 13,356 steps of 512 lines, 6.8 million practice lines. The new module has
+3.3M parameters.
+
+All 64 squares right, imagining from its own previous picture (8,192 held-out lines per set):
+
+| Half-moves ahead | 1 | 2 | 3 | 4 | 5 | 6 | Mark |
+|---|---|---|---|---|---|---|---|
+| Random lines | 100.00% | 100.00% | 100.00% | 100.00% | 99.99% | 100.00% | 99% at 1, 95% at 3 |
+| The model's own likely moves | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% | 99% at 1, 95% at 3 |
+
+Probe 5, before: 19.7% after 1, 0.5% after 3.
+
+**Second opinion** (`scripts/check_imagination.py`, its own grading code, python-chess's boards): 512 lines of 30
+random half-moves from real positions that were not practised on, and 512 from positions reached by random games:
+every board right at every distance printed (1, 3, 4, 8, 12, 20, 30), though training only went 4 deep. The old
+board or another line's board would score 0%. One move of each kind: all 300 of 300 right for castling, captures,
+quiet moves and each promotion; en passant 212 of 216.
+
+**Where it is not perfect yet.** The picture's squares are right, but the frozen judge does not read it exactly
+like the real board: after 3 imagined half-moves it picks the same best move 91% (random lines) / 88% (own likely
+moves) of the time, and its win chance is off by 1.3 / 1.5 points on average. The list of legal moves is entirely
+right in about 99% of the test positions, 93 to 99% in the second opinion. Whether this costs playing strength
+is step 2's question. Not shown here: that the model gets stronger, or that it chooses for itself what to
+imagine. One training run.
+
+Trials after 12 minutes, whole board right after 3 half-moves (worse set): cut after 4 blocks 99.4%, 2 blocks
+99.5%, 0 blocks 50.4%.
+
+Copy of the module: `data/runs/imagine_gpu/winner` (not in git).
