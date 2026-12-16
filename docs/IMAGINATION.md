@@ -192,3 +192,30 @@ deeper dreamer, the rated levels (`scripts/rate_player.py`, ready).
 away goes in small slips of under 20 points, 21% in bigger blunders; 43% goes with 13 to 24 pieces on the board.
 Draws by the 50-move rule are not thrown-away wins: 57 of 57 ended level, usually with 3 pieces left. Repetitions
 partly are: 20 of 32 had been worth three pawns or more at some point.
+
+## Step 3a: learning from its own dreams (plan, 2026-12-16, written before any training)
+
+Dreaming picks better moves than the first look does (+201 to +424 Elo). So the dream can teach the first look, and a
+better first look makes better dreams: repeat. Nothing comes from Stockfish's judgement; it is only an opponent.
+
+**Each round** (`chessr/dreamlearn.py`, `scripts/train_dreams.py`)
+
+1. *Play.* Games from the varied starts used before, half against itself, half against Stockfish 19 at levels near an
+   even score. Every move of the model is dreamt: 4 candidates, 2 replies, 3 half-moves.
+2. *What the dream found.* The choice rule so far, best of (worst outcome + trust x log policy), is the peak of the
+   softened policy softmax(log policy + outcome / trust). That whole distribution is the lesson for the first look;
+   moves not dreamt about count as average. Moves are drawn from it, so games vary.
+3. *Who won.* The judge's win probability learns a mix of what the dreams along the game found and the game's result
+   (the lambda-return used before, with the dream's value in place of the first look's).
+4. *Imagined boards too.* Half of the lessons are given on the real board, half on the same board as pictured from up
+   to 3 half-moves earlier, so that the judge reads pictures as well as it reads boards.
+
+**What changes.** Only the judge: the last 10 blocks and the two heads. The eye (2 blocks), the imagination and its
+readers stay frozen, so the pictures stay as accurate as they are.
+
+**Pass mark.** One match, 400 games on the usual 200 openings, small dream on both sides: the new dreamer must
+beat the old one by at least +50 Elo, with the whole 95% interval above 0.
+
+**What could go wrong.** The first look may absorb the dream and the dream then adds less; the dream's own mistakes
+are taught along with its finds; and the pattern of what to dream about is still fixed. Letting the model choose that
+is the next step (3b).
