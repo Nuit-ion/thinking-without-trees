@@ -136,3 +136,20 @@ on 200 stalemates it says draw 200 times.
 before; nothing is tuned on games. Pass mark: 3 candidates, 1 reply, 2 half-moves must score at least +200 Elo
 (with the rules: +332). The deeper setting, 4 candidates, 2 replies, 3 half-moves (with the rules: +416), is
 played too, for information.
+
+## Step 2: result (2026-12-16) — passed
+
+3 candidates, 1 reply, 2 half-moves, 400 games (200 openings, both colours) against itself with one look:
+
+| Who shows the next boards | Won | Drawn | Lost | Score | Elo, 95% interval |
+|---|---|---|---|---|---|
+| The rules (perfect) | | | | 87.1% | +332 [298, 370] |
+| **The model itself** | 301 | 72 | 27 | 84.3% | **+291** [256, 330] |
+
+Pass mark +200: even the low end is above it. On the same openings, the learned pictures come out 41 Elo behind the
+rules, interval [-89, +7], so a small loss is likely but not certain. Positions agree: on 2,048 held-out ones the
+best known move is found 53.5% of the time with one look, 56.7% with the rules and 56.2% with its own pictures.
+
+**Limits.** The opponent is the same model, which exaggerates gains; nothing has been measured against Stockfish
+yet. The look-ahead judges up to 7 boards per move against 1, so part of the gain is paid for in compute. And
+the pattern of what to imagine is still fixed by hand: 3 moves, 1 reply each. That is step 3.
