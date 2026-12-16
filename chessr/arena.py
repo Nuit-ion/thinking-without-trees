@@ -379,8 +379,10 @@ class Arena:
                 size *= 2
             idx = gids + [gids[0]] * (size - len(gids))
             tokens, legal = self.tokens[idx].reshape(-1, enc.N_TOKENS), self.legal[idx].reshape(-1, MAX_LEGAL)
-            res = [np.asarray(a) for a in pick(tokens, legal)]
             n = len(gids) * self.group
+            by_game = getattr(pick, "by_game", False)       # also wants the games' numbers, -1 in the padding
+            ids = (np.where(np.arange(len(tokens)) < n, self.uid[idx].reshape(-1), -1),) if by_game else ()
+            res = [np.asarray(a) for a in pick(tokens, legal, *ids)]
             live = np.flatnonzero(legal[:n, 0] >= 0)
             on_batch(self.uid[gids].reshape(-1)[live], tokens[live], legal[live], *[a[live] for a in res])
             positions += len(live)

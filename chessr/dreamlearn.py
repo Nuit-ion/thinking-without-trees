@@ -1,0 +1,311 @@
+"""Learning from its own dreams (docs/IMAGINATION.md, step 3a).
+
+DreamLearner holds the frozen eye, imagination and readers, and the judge that learns. `act` dreams about a whole
+batch of positions in one compiled call (the same look-ahead as chessr/dreamer.py, with no chess rules after the
+root) and returns the softened policy the dream arrives at; `update` teaches the judge that policy and the
+lambda-return of the games, half of the time from boards it pictured itself.
+
+Memory keeps, per game, how often each board was on the table, so that a pictured third repetition is a draw.
+"""
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+from . import encoding as enc
+from .arena import MAX_LEGAL
+
+N_TWICE = 8                                   # boards seen twice so far that a game can pass along
+BACK = 3                                      # a lesson may start up to this many half-moves earlier
+_TABLE = np.random.default_rng(68).integers(0, 2 ** 32, (2, 67, 16), dtype=np.uint32)
+
+
+def board_hash(seen: np.ndarray) -> np.ndarray:
+    """(n, 67) squares, castling, en passant, side -> (n, 2) uint32."""
+    with np.errstate(over="ignore"):
+        return np.stack([t[np.arange(67), seen].sum(-1, dtype=np.uint32) for t in _TABLE], -1)
+
+
+class Memory:
+    """Boards seen per game. In games against Stockfish the model is not asked about the boards after its own
+    moves; those are taken from its own picture of them."""
+
+    def __init__(self):
+        self.count, self.last = defaultdict(lambda: defaultdict(int)), {}
+
+    def look(self, uid, tokens) -> np.ndarray:
+        """Adds the boards on the table; returns the hashes of boards seen twice, (n, N_TWICE, 2), zero-padded."""
+        seen = np.concatenate([tokens[:, :66], tokens[:, 67:] & 1], 1)
+        h, out = board_hash(seen), np.zeros((len(uid), N_TWICE, 2), np.uint32)
+        for i, u in enumerate(uid.tolist()):
+            c, side = self.count[u], int(seen[i, 66])
+            if u in self.last and self.last[u][0] == side:
+                c[self.last[u][1]] += 1
+            c[(int(h[i, 0]), int(h[i, 1]))] += 1
+            self.last[u] = (side, None)
+            twice = [k for k, v in c.items() if v >= 2][-N_TWICE:]
+            if twice:
+                out[i, :len(twice)] = twice
+        return out
+
+    def moved(self, uid, after):
+        """The pictured boards after the model's moves (n, 2)."""
+        for i, u in enumerate(uid.tolist()):
+            self.last[u] = (self.last[u][0], (int(after[i, 0]), int(after[i, 1])))
+
+    def forget(self, uid):
+        self.count.pop(uid, None)
+        self.last.pop(uid, None)
+
+
+class DreamLearner:
+    def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
+                 imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
+                 decay: float = 0.01):
+        import jax
+        import jax.numpy as jnp
+        from jax.scipy.special import erf
+        from jax.sharding import Mesh, NamedSharding, PartitionSpec
+
+        from .dreamer import build_check
+        from .imagine import build_read, build_step, split
+        from .rl import load_for_rl
+        run = Path(run)
+        cfg = json.loads((run / "config.json").read_text())
+        self.model = load_for_rl(base, precision)
+        encode, judge = split(self.model, cfg["cut"])
+        d = encode.output.shape[-1]
+        step, read, check = build_step(d, 8, cfg["blocks"]), build_read(d), build_check(d)
+        for n, net in (("step", step), ("read", read), ("check", check)):
+            net.load_weights(run / f"{n}.weights.h5")
+        self._jax, self.judge_net, self.lines = jax, judge, lines
+        mesh = Mesh(np.array(jax.devices()), ("b",))
+        self.spread, same = NamedSharding(mesh, PartitionSpec("b")), NamedSharding(mesh, PartitionSpec())
+        self.same, self.n_dev = same, len(jax.devices())
+
+        def put(vs):
+            return jax.device_put([np.asarray(v.value) for v in vs], same)
+        self.fz = {n: put(net.variables) for n, net in (("encode", encode), ("step", step), ("read", read), ("check", check))}
+        judge.trainable = True
+        assert not judge.non_trainable_variables
+        self.tv = put(judge.trainable_variables)
+        nets = {"encode": encode, "step": step, "read": read, "check": check}
+        zeros = jax.device_put([np.zeros(v.shape, np.float32) for v in judge.trainable_variables], same)
+        half = precision == "mixed_float16"
+        self.ov = (zeros, zeros, jnp.zeros((), jnp.int32), jnp.float32(2.0 ** 15 if half else 1.0), jnp.zeros((), jnp.int32))
+        self.key = jax.random.PRNGKey(seed)
+        bins = judge.output["value"].shape[-1]
+        centers = (jnp.arange(bins) + 0.5) / bins
+        edges, sigma = jnp.linspace(0, 1, bins + 1), 0.75 / bins
+        table = jnp.asarray(_TABLE)
+
+        def net(fz, name, x):
+            n = nets[name]
+            k = len(n.trainable_variables)
+            assert len(n.variables) == k + len(n.non_trainable_variables)
+            own = {id(v): a for v, a in zip(n.variables, fz[name])}
+            return n.stateless_call([own[id(v)] for v in n.trainable_variables], [own[id(v)] for v in n.non_trainable_variables], x)[0]
+
+        def mask_of(ids):
+            n = ids.shape[0]
+            ids = ids.astype(jnp.int32)
+            m = jnp.zeros((n, enc.N_MOVES + 1), jnp.float32)
+            return m.at[jnp.arange(n)[:, None], jnp.where(ids >= 0, ids, enc.N_MOVES)].set(1.0)[:, :-1]
+
+        def judged(tv, z, mask):
+            r = judge.stateless_call(tv, [], [z, mask])[0]
+            return r["policy"], r["value"]
+
+        def wp(v):
+            return (jax.nn.softmax(v, -1) * centers).sum(-1)
+
+        def picture(tv, fz, z, mv, twice):
+            """As Dreamer.picture, plus: is the game over in the picture, and the picture's hash."""
+            z = net(fz, "step", [z, mv])
+            s = net(fz, "read", z)
+            legal = s["legal"] > 0
+            logits, v = judged(tv, z, legal.astype(jnp.float32))
+            stuck = ~legal.any(-1)
+            v = jnp.where(stuck, jnp.where(net(fz, "check", z)[:, 0] > 0, 0.0, 0.5), wp(v))
+            seen = jnp.concatenate([s["board"].argmax(-1)] + [s[k].argmax(-1)[:, None] for k in ("castling", "ep", "side")], 1)
+            h = table[:, jnp.arange(67), seen].sum(-1, dtype=jnp.uint32).T                    # (n, 2)
+            third = ((h[:, None] == twice).all(-1) & (twice != 0).any(-1)).any(-1)
+            return z, jnp.where(legal, logits, -jnp.inf), jnp.where(third, 0.5, v), stuck | third, legal.sum(-1), h
+
+        def dream(tv, fz, tokens, legal, twice):
+            """candidates (n, L), log policy of the legal moves (n, 218), outcome per candidate, hash after it."""
+            n, L, R = tokens.shape[0], lines, replies
+            z = net(fz, "encode", tokens.astype(jnp.int32))
+            logits, v0 = judged(tv, z, mask_of(legal))
+            there = legal >= 0
+            lp = jnp.where(there, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
+            lp = jax.nn.log_softmax(lp, -1)
+            top, slot = jax.lax.top_k(lp, L)                                                  # slots in the legal list
+            ok = jnp.isfinite(top)                                                            # fewer legal moves than L
+            mv = jnp.take_along_axis(legal, slot, 1).astype(jnp.int32)
+
+            def rep(x, k):
+                return jnp.repeat(x, k, 0)
+            z, lg, v, over, n_legal, h = picture(tv, fz, rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
+            after = h.reshape(n, L, 2)
+            value = 1 - v                                                                     # (n L,), for the root's side
+            if plies > 1:
+                _, r = jax.lax.top_k(lg, R)                                                   # (n L, R)
+                real = (jnp.arange(R) < n_legal[:, None]) | (over[:, None] & (jnp.arange(R) == 0))
+                value, done, z = rep(value, R), rep(over, R), rep(z, R)
+                nxt, tw = r.reshape(-1), rep(rep(twice, L), R)
+                for p in range(1, plies):
+                    z, lg, v, over, _, _ = picture(tv, fz, z, nxt, tw)
+                    value = jnp.where(done, value, v if p % 2 else 1 - v)
+                    done, nxt = done | over, lg.argmax(-1)
+                value = jnp.where(real.reshape(-1), value, jnp.inf).reshape(n * L, R).min(-1)
+            return slot, ok, lp, value.reshape(n, L), after, wp(v0)
+
+        @jax.jit
+        def act(tv, fz, key, tokens, legal, twice, greedy):
+            slot, ok, lp, q, after, v0 = dream(tv, fz, tokens, legal, twice)
+            top = jnp.take_along_axis(lp, slot, 1)
+            w = jax.nn.softmax(jnp.where(ok, top, -jnp.inf), -1)
+            mean = (w * jnp.where(ok, q, 0.0)).sum(-1, keepdims=True)                         # moves not dreamt about
+            row = jnp.arange(len(slot))[:, None]
+            gain = jnp.zeros_like(lp).at[row, slot].add(jnp.where(ok, q - mean, 0.0))
+            pi = jax.nn.log_softmax(lp + gain / trust, -1)
+            best = jnp.where(ok, q + trust * top, -jnp.inf).argmax(-1)
+            pick = jnp.where(greedy, jnp.take_along_axis(slot, best[:, None], 1)[:, 0], jax.random.categorical(key, pi, axis=-1))
+            at = jnp.take_along_axis(pi, slot, 1)                                             # outcome expected from here
+            share = jax.nn.softmax(jnp.where(ok, at, -jnp.inf), -1)
+            value = (share * jnp.where(ok, q, 0.0)).sum(-1)
+            here = slot == pick[:, None]                                                      # the board after the move
+            h = jnp.where(here.any(-1)[:, None], jnp.take_along_axis(after, here.argmax(-1)[:, None, None], 1)[:, 0], 0)
+            move = jnp.take_along_axis(legal, pick[:, None], 1)[:, 0].astype(jnp.int16)
+            return move, jnp.exp(pi).astype(jnp.float16), value.astype(jnp.float32), v0.astype(jnp.float32), h, q, slot
+
+        def loss_fn(tv, fz, b):
+            z = net(fz, "encode", b["tokens"].astype(jnp.int32))                              # up to BACK half-moves earlier
+            for i in range(BACK):
+                mv = b["before"][:, i].astype(jnp.int32)
+                z = jnp.where((mv >= 0)[:, None, None], net(fz, "step", [z, jnp.maximum(mv, 0)]), z)
+            logits, v = judged(tv, jax.lax.stop_gradient(z), mask_of(b["legal"]))
+            there = b["legal"] >= 0
+            lp = jnp.where(there, jnp.take_along_axis(logits, jnp.maximum(b["legal"], 0).astype(jnp.int32), 1), -1e9)
+            lp = jax.nn.log_softmax(lp, -1)
+            pi = b["pi"].astype(jnp.float32)
+            pi = pi / pi.sum(-1, keepdims=True)
+            kl = jnp.where(pi > 0, pi * (jnp.log(jnp.maximum(pi, 1e-12)) - lp), 0.0).sum(-1)
+            cdf = 0.5 * (1 + erf((edges - b["ret"][:, None]) / (sigma * np.sqrt(2.0))))
+            t = cdf[:, 1:] - cdf[:, :-1]
+            vl = -(t / t.sum(-1, keepdims=True) * jax.nn.log_softmax(v, -1)).sum(-1)
+            im = (b["before"] >= 0).any(-1)
+            same = lp.argmax(-1) == pi.argmax(-1)
+
+            def mean(x, w):
+                return (x * w).sum() / jnp.maximum(w.sum(), 1)
+            return kl.mean() + value_weight * vl.mean(), {
+                "kl_real": mean(kl, ~im), "kl_pictured": mean(kl, im), "value": vl.mean(), "same_move": same.mean(),
+                "forecast_error": jnp.sqrt(((wp(v) - b["ret"]) ** 2).mean())}
+
+        @jax.jit
+        def train(tv, ov, fz, b):
+            mu, nu, t, scale, good = ov
+
+            def scaled(p):
+                x, m = loss_fn(p, fz, b)
+                return x * scale, m
+            (_, m), g = jax.value_and_grad(scaled, has_aux=True)(tv)
+            g = [x.astype(jnp.float32) / scale for x in g]
+            norm = jnp.sqrt(sum(jnp.vdot(x, x) for x in g))
+            ok, t1 = jnp.isfinite(norm), t + 1
+            g = [x * jnp.minimum(1.0, 1.0 / (norm + 1e-9)) for x in g]
+            mu1 = [0.9 * u + 0.1 * x for u, x in zip(mu, g)]
+            nu1 = [0.98 * u + 0.02 * x * x for u, x in zip(nu, g)]
+            c1, c2 = 1 - 0.9 ** t1, 1 - 0.98 ** t1
+            rate = lr * jnp.minimum(1.0, t1 / max(warmup, 1))
+            new = [w - rate * (u / c1 / (jnp.sqrt(v / c2) + 1e-8) + (decay * w if w.ndim > 1 else 0)) for w, u, v in zip(tv, mu1, nu1)]
+            tv, mu, nu = ([jnp.where(ok, a, b) for a, b in zip(x, y)] for x, y in ((new, tv), (mu1, mu), (nu1, nu)))
+            good = jnp.where(ok, good + 1, 0)
+            if half:
+                scale = jnp.where(ok, jnp.where(good >= 500, jnp.minimum(scale * 2, 2.0 ** 24), scale), jnp.maximum(scale / 2, 1.0))
+            return tv, (mu, nu, jnp.where(ok, t1, t), scale, jnp.where(good >= 500, 0, good)), {**m, "grad": norm}
+        self._act, self._train, self.imagined = act, train, imagined
+
+    # ------------------------------------------------------------------ playing
+    def act(self, tokens, legal, twice=None, greedy: bool = False):
+        """Dream about every position: move, softened policy over the legal list, outcome, first look's forecast,
+        hash of the board after the move, outcome and slot of each candidate. Rows must divide by the devices."""
+        self.key, sub = self._jax.random.split(self.key)
+        twice = np.zeros((len(tokens), N_TWICE, 2), np.uint32) if twice is None else twice
+        put = self._jax.device_put
+        return self._jax.device_get(self._act(self.tv, self.fz, sub, put(tokens, self.spread), put(legal, self.spread),
+                                              put(twice, self.spread), greedy))
+
+    # ------------------------------------------------------------------ learning
+    def update(self, s: dict, batch: int, steps: int, rng: np.random.Generator) -> dict:
+        """`steps` batches drawn from the samples of DreamRecorder.samples."""
+        log, put = [], self._jax.device_put
+        for _ in range(steps):
+            i = rng.integers(0, len(s["ret"]), batch)
+            back = np.where(rng.random(batch) < self.imagined, rng.integers(1, BACK + 1, batch), 0)
+            back = np.minimum(back, s["chain"][i])
+            j = i - back                                              # the samples of a chain stand one after another
+            before = np.full((batch, BACK), -1, np.int16)
+            for p in range(BACK):
+                w = p < back
+                before[w, p] = s["action"][j[w] + p]
+            b = {"tokens": s["tokens"][j], "before": before, "legal": s["legal"][i], "pi": s["pi"][i], "ret": s["ret"][i]}
+            self.tv, self.ov, m = self._train(self.tv, self.ov, self.fz, {k: put(v, self.spread) for k, v in b.items()})
+            log.append(m)
+        log = self._jax.device_get(log)
+        out = {k: float(np.mean([x[k] for x in log])) for k in log[0] if k != "grad"}
+        return {**out, "grad": float(np.median([x["grad"] for x in log])), "skipped": int(sum(not np.isfinite(x["grad"]) for x in log)),
+                "updates": len(log)}
+
+    def save(self, path):
+        """An ordinary checkpoint of the whole model, as every other tool expects."""
+        from .rl import save_model
+        for v, x in zip(self.judge_net.trainable_variables, self._jax.device_get(self.tv)):
+            v.assign(x)
+        save_model(self.model, path)
+
+
+class DreamRecorder:
+    """Keeps every dreamt move until its game is over, then hands out lessons."""
+
+    KEYS = ("tokens", "legal", "action", "pi", "value", "first")
+
+    def __init__(self):
+        self.parts, self.results = [], {}
+
+    def on_batch(self, uid, tokens, legal, action, pi, value, first):
+        self.parts.append(dict(uid=uid.copy(), tokens=tokens.copy(), legal=legal.copy(), action=action, pi=pi, value=value, first=first))
+
+    def on_game(self, r):
+        self.results[r["uid"]] = r
+
+    def samples(self, lam: float) -> dict:
+        """Lessons of all finished games, in order of play; `ret` is the lambda-return of the mover, `chain` how
+        many samples directly before this one are the half-moves directly before it (self-play only)."""
+        from .rl import gae
+        d = {k: np.concatenate([p[k] for p in self.parts]) for k in ("uid",) + self.KEYS}
+        done = np.isin(d["uid"], np.fromiter(self.results, np.int64, len(self.results)))
+        self.parts = [{k: v[~done] for k, v in d.items()}]
+        d = {k: v[done] for k, v in d.items()}
+        order = np.argsort(d["uid"], kind="stable")
+        d = {k: v[order] for k, v in d.items()}
+        side, ret, chain = d["tokens"][:, 67] & 1, np.empty(len(order), np.float32), np.zeros(len(order), np.int32)
+        cuts = np.flatnonzero(np.diff(d["uid"])) + 1
+        for a, b in zip(np.r_[0, cuts], np.r_[cuts, len(order)]):
+            if a == b:
+                continue
+            r = self.results[int(d["uid"][a])]
+            white = r["score"] if r["nodes"] == 0 or r["white"] else 1 - r["score"]
+            for s in (0, 1):
+                i = a + np.flatnonzero(side[a:b] == s)
+                if len(i):
+                    ret[i] = d["value"][i] + gae(d["value"][i], white if s == 0 else 1 - white, lam)
+            if r["nodes"] == 0:
+                chain[a:b] = np.arange(b - a)
+        self.results = {}
+        return {**{k: d[k] for k in self.KEYS}, "ret": np.clip(ret, 0.0, 1.0), "chain": np.minimum(chain, BACK)}

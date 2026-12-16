@@ -91,6 +91,17 @@ def load_for_rl(path: str | Path, precision: str = "float32") -> keras.Model:
     return retrofit.add_repetition_input(m)
 
 
+def save_model(model: keras.Model, path: str | Path):
+    """Save, naming the precision the other loaders know (they rebuild in float32 on a CPU)."""
+    tmp = Path(path).with_suffix(".tmp.keras")
+    model.save(tmp)
+    with zipfile.ZipFile(tmp) as z, zipfile.ZipFile(path, "w") as out:
+        for item in z.namelist():
+            data = z.read(item)
+            out.writestr(item, data.replace(b'"mixed_bfloat16"', b'"mixed_float16"') if item == "config.json" else data)
+    tmp.unlink()
+
+
 class Learner:
     def __init__(self, model: keras.Model, lr: float, temperature: float = 0.5, clip: float = 0.2,
                  value_weight: float = 0.5, entropy_weight: float = 0.0, warmup: int = 100, clipnorm: float = 1.0,
@@ -196,11 +207,4 @@ class Learner:
     def save(self, path: str | Path):
         for v, x in zip(self.model.trainable_variables, self.tv):
             v.assign(x)
-        tmp = Path(path).with_suffix(".tmp.keras")
-        self.model.save(tmp)
-        # name the precision the other loaders know (they rebuild in float32 on a CPU)
-        with zipfile.ZipFile(tmp) as z, zipfile.ZipFile(path, "w") as out:
-            for item in z.namelist():
-                data = z.read(item)
-                out.writestr(item, data.replace(b'"mixed_bfloat16"', b'"mixed_float16"') if item == "config.json" else data)
-        tmp.unlink()
+        save_model(self.model, path)
