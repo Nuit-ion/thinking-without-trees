@@ -153,3 +153,11 @@ best known move is found 53.5% of the time with one look, 56.7% with the rules a
 **Limits.** The opponent is the same model, which exaggerates gains; nothing has been measured against Stockfish
 yet. The look-ahead judges up to 7 boards per move against 1, so part of the gain is paid for in compute. And
 the pattern of what to imagine is still fixed by hand: 3 moves, 1 reply each. That is step 3.
+
+## The dreamer against Stockfish 19 (plan, 2026-12-16, written before the games)
+
+Twins exaggerate gains, so the same dreamer (3 candidates, 1 reply, 2 half-moves, trust 0.03, nothing changed)
+plays Stockfish 19 at 300, 100 and 1,000 nodes per move: 200 openings with both colours, 400 games per level.
+`rl_long` with one look plays the same games in the same program, and its 50,000 earlier games check that this
+program agrees with the fast arena (`scripts/play_stockfish.py`). No pass mark: the question is how much of
++291 is left against an unrelated opponent.
