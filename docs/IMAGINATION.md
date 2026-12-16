@@ -174,3 +174,21 @@ program agrees with the fast arena (`scripts/play_stockfish.py`). No pass mark: 
 
 Added before any of these results were seen: the deeper dreamer (4 candidates, 2 replies, 3 half-moves, trust 0.02)
 plays the 300-node level too.
+
+### Result at 300 nodes (2026-12-16); the rest was stopped to work on improving the model
+
+400 games each, same 200 openings (these are harder than average for us: in its 50,000 earlier games one look scored
+48.2%, on these openings 40.8%).
+
+| Player | Won | Drawn | Lost | Score | Elo against Stockfish 19 at 300 nodes |
+|---|---|---|---|---|---|
+| One look | 108 | 132 | 160 | 43.5% | -45 [-72, -19] |
+| Small dreamer | 233 | 102 | 65 | 71.0% | **+156** [125, 187] |
+
+Dreaming is worth **+201 Elo** [162, 242] against an unrelated opponent. Not played: 100 and 1,000 nodes, the
+deeper dreamer, the rated levels (`scripts/rate_player.py`, ready).
+
+**Where the dreamer still loses points** (its own turns, judged by Stockfish at 20,000 nodes): 79% of the win chance it gives
+away goes in small slips of under 20 points, 21% in bigger blunders; 43% goes with 13 to 24 pieces on the board.
+Draws by the 50-move rule are not thrown-away wins: 57 of 57 ended level, usually with 3 pieces left. Repetitions
+partly are: 20 of 32 had been worth three pawns or more at some point.
