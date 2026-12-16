@@ -247,3 +247,33 @@ might still change this; nothing here suggests it.
 **A first try at a learned planner** (a small network choosing among the dream's outcomes instead of the fixed rule,
 3,300 training positions, 5-fold): 57.4% against the rule's 58.0% (-0.6 +- 0.5). No gain from so little data and only
 win chances as input. The best move is among the 4 candidates 88% of the time, so there is room.
+
+## Step 3b: a planner that reads its dreams, with and without a scratchpad (plan, 2026-12-17, before any training)
+
+**The part.** The dream stays as it is (4 candidates, 2 replies, 3 half-moves: 20 imagined boards). Today a fixed rule turns
+it into a move: best of (worst outcome + trust x log policy). The planner, a small transformer, reads the real
+board and the imagined ones as the judge sees them, with their win chances, and adds a correction to the rule's score of each
+candidate. The correction starts at zero, so it starts out playing exactly by the rule. Everything else is frozen.
+
+**Three versions, same size, trained side by side on the same positions in the same order:**
+
+- A: no scratchpad;
+- B: a scratchpad of 8 notes it writes and reads while deciding, wiped after every move;
+- C: the same, but the notes stay for the model's next move, through the whole game. (Asked for by the project's
+  owner: some moves only make sense some time later.)
+
+**Lessons.** Stretches of 8 consecutive own moves from `rl_long`'s 50,000 saved games. Stockfish 19 (40,000 nodes, 5 best
+moves) says what each move is worth. This is the same kind of knowledge the first look was trained on; learning from
+winning comes after, if this works. Games from the first 1,000 openings, which include the match openings, are held out.
+
+**Marks, on held-out games:**
+
+1. *Planner:* the best of the three finds the best move at least 2 points more often than the rule does, with the 95%
+   interval above 0. Otherwise no games are played and this stops.
+2. *Scratchpad:* C beats A and B, interval above 0, overall or on the moves where a quick search (depth 6) and the
+   full one disagree. Those are the moves that only make sense later.
+
+Also reported: the average win chance given away per move. Limit: 2 credits.
+
+**A caution.** The board itself holds everything the rules need, so in theory notes from earlier moves add nothing a
+perfect thinker could not work out again. They can still help a small one, by saving it work. That is what C tests.
