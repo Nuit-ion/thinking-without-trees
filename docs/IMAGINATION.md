@@ -303,3 +303,9 @@ is ahead with the whole 95% interval above 0. Two points of best moves should be
 
 The first attempt ran out of memory on this computer after 177 games and was thrown away unread; the match is played again from
 the start, same 600 games, on the L4 (bfloat16 for both sides, which share every dream).
+
+**The match: passed.** Planner against the fixed rule, same dreams, 600 games: 212 won, 226 drawn, 162 lost, 54.2%,
+**+29 Elo** [+7, +50]. They chose differently in 23% of positions. A third of the games (194) ended by repetition. One match
+between close relatives; not measured against Stockfish.
+
+So the best player is now `rl_long` + imagination + planner A, with the deep dream.
