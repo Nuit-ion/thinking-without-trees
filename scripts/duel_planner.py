@@ -41,6 +41,7 @@ def main():
     ap.add_argument("--n-openings", type=int, default=300)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--group", type=int, default=32)
+    ap.add_argument("--max-groups", type=int, default=1, help="groups dreamt at once; 64 boards in float32 need about 5 GB")
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--check", type=int, default=0, help="windows of data/plan/test.npz")
     a = ap.parse_args()
@@ -100,7 +101,7 @@ def main():
     with gzip.open(out / "planner_vs_rule.part", "wt") as f:
         def keep(r):
             f.write(json.dumps({**r, "score": r["score"] if r["white"] else 1 - r["score"]}) + "\n")
-        play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, 8, sink=keep, rep=True,
+        play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, sink=keep, rep=True,
                    report=lambda s, t: print(f"  {s['games']}/{len(specs)} games, {t:.0f}s, {s['positions'] / t:.1f} moves/s", flush=True))
     (out / "planner_vs_rule.part").replace(out / "planner_vs_rule.jsonl.gz")
     res = summarize(out, 4000)

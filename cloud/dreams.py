@@ -7,7 +7,9 @@
 
     python cloud/dreams.py planner --minutes 110     step 3b: train the three planners on data/plan, pack planner_results.zip
 
-run, bench and planner switch the machine off when finished, after an error, or after their time limit.
+    python cloud/dreams.py match                     step 3b: the planner against the rule, 600 games
+
+run, bench, planner and match switch the machine off when finished, after an error, or after their time limit.
 """
 from __future__ import annotations
 
@@ -112,6 +114,17 @@ def planner(minutes, batch):
     return ok
 
 
+def match(version):
+    name = f"planner_{version}_vs_rule"
+    ok = sh([PY, "scripts/duel_planner.py", "--name", name, "--version", version, "--n-openings", 300, "--workers", WORKERS, "--group", 32,
+             "--max-groups", 8, "--precision", "mixed_bfloat16"], 25)
+    out = ROOT / "match_results.zip"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in (DATA / "matches" / name).glob("*"):
+            z.write(f, f.relative_to(DATA))
+    return ok
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
@@ -128,7 +141,10 @@ if __name__ == "__main__":
     p.add_argument("--minutes", type=float, default=110)
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--max-minutes", type=float, default=138)
-    for q in (b, r, p):
+    t = sub.add_parser("match")
+    t.add_argument("--version", default="none")
+    t.add_argument("--max-minutes", type=float, default=32)
+    for q in (b, r, p, t):
         q.add_argument("--keep-on", action="store_true")
     a = ap.parse_args()
     if a.what == "bundle":
@@ -140,6 +156,8 @@ if __name__ == "__main__":
         setup(a.path)
     elif a.what == "bench":
         on_machine(a.max_minutes, a.keep_on, lambda: bench(a.group))
+    elif a.what == "match":
+        on_machine(a.max_minutes, a.keep_on, lambda: match(a.version))
     elif a.what == "planner":
         on_machine(a.max_minutes, a.keep_on, lambda: planner(a.minutes, a.batch))
     else:

@@ -300,3 +300,6 @@ from held-out openings:
 **The one match** (set before it is played): A against the fixed rule, both choosing from the same dream (4 candidates, 2
 replies, 3 half-moves), 600 games from the first 300 openings with both colours, on this computer. Passed if the planner
 is ahead with the whole 95% interval above 0. Two points of best moves should be worth some tens of Elo at most.
+
+The first attempt ran out of memory on this computer after 177 games and was thrown away unread; the match is played again from
+the start, same 600 games, on the L4 (bfloat16 for both sides, which share every dream).
