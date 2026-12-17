@@ -373,3 +373,18 @@ next step and not a test; `scripts/find_collapses.py`):
 - The punishing reply was among the 2 dreamt replies in 67% of them, as often as after calm moves (69%). It is mostly dreamt and not recognised
   as dangerous: the dream ends after 3 half-moves, before the damage shows.
 - The better move was among the 4 candidates in 61% (calm moves: 89%, where the played move is usually the best one, so not a fair comparison).
+
+## Step 3d check: would longer dreams notice the danger? (plan, 2026-12-17, written before any numbers)
+
+Nothing is trained. The frozen model dreams up to 9 half-moves ahead instead of 3 (`scripts/check_longer_dreams.py`).
+
+1. **The 94 collapses, to understand them.** After the bad move, the model's judge looks at every position (a) along its own longer dream and
+   (b) along Stockfish's best play (500,000 nodes). If it sees the damage in (b) but not in (a), the dream follows the wrong moves; if in neither,
+   the judge is at fault and dreaming longer is the wrong idea. These moves were picked *because* the 3 half-move dream missed them, so they
+   cannot show that longer dreams are better.
+2. **Fresh positions, which decide.** One random own move of A from each of 2,000 games (1,000 against the start, 1,000 against C). Stockfish
+   (60,000 nodes) values each of the 4 candidates. The fixed rule (worst reply, trust 0.02) chooses after 3 and after 7 half-moves, 2 replies.
+   **Mark: after 7 half-moves it loses at least 10% less expected score per move, with the whole 95% interval of the difference above 0.**
+   Other depths, and 4 replies instead of 2 (wider instead of longer), are shown for orientation only.
+
+If the mark fails, longer dreams are not built as planned.
