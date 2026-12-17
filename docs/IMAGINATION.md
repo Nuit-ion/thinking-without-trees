@@ -347,3 +347,29 @@ within 4 credits.
 |---|---|---|---|---|---|
 | A, no scratchpad | 37.0% | 38.2% | 24.8% | 56.1% | **+42** [+22, +63] |
 | C, scratchpad kept | 36.0% | 41.7% | 22.3% | 56.8% | **+48** [+27, +69] |
+
+### Step 3c: result (2026-12-17) — learning from winning passed, the scratchpad did not
+
+51 rounds, 36,090 games, 3.1 million lessons, 3.2 hours of learning. Then 1,000 games per match (500 openings, both colours), best move
+always, same dreams for both sides:
+
+| Match | Won | Drawn | Lost | Score | Elo, 95% interval | Mark |
+|---|---|---|---|---|---|---|
+| A (no scratchpad) against the planner of step 3b | 381 | 379 | 240 | 57.1% | **+49** [+32, +66] | +20: passed |
+| C (scratchpad kept) against the planner of step 3b | 389 | 385 | 226 | 58.2% | **+57** [+40, +75] | +20: passed |
+| C against A | 355 | 285 | 360 | 49.8% | **-2** [-19, +15] | above 0: **failed** |
+
+- **Winning teaches the planner.** Only its 3.2M to 3.5M weights learned; first look, imagination and judge stayed frozen.
+- **Most of it came in the first hour** (+42 and +48 at the check). The gain since then is within the noise.
+- **The scratchpad gives no measurable advantage.** In practice games, with random moves mixed in, C scored about 52% against A, but with best
+  moves there is nothing. In games of 160 half-moves and more C scored 48.6% (182 games), so no sign of a long-game advantage either.
+- A and C are equal; A is the simpler one and becomes the player to improve on.
+
+**How they still lose** (Stockfish 19, 30,000 nodes a position, 100 lost games each of A and C; looked at after the matches, so a lead for the
+next step and not a test; `scripts/find_collapses.py`):
+
+- In 47% of the lost games a single move cost 0.3 or more of the expected score; in 79%, 0.2 or more.
+- After these 94 collapses the model's own judge still sees an even game (median 0.48); Stockfish gives 0.07.
+- The punishing reply was among the 2 dreamt replies in 67% of them, as often as after calm moves (69%). It is mostly dreamt and not recognised
+  as dangerous: the dream ends after 3 half-moves, before the damage shows.
+- The better move was among the 4 candidates in 61% (calm moves: 89%, where the played move is usually the best one, so not a fair comparison).
