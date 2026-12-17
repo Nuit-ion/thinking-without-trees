@@ -64,7 +64,9 @@ class Memory:
 class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
-                 decay: float = 0.01):
+                 decay: float = 0.01, valuer=None):
+        """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
+        path of its weights (JudgeLearner.save). The moves the dream follows and the judge's state stay the old judge's."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -93,6 +95,14 @@ class DreamLearner:
         assert not judge.non_trainable_variables
         self.tv = put(judge.trainable_variables)
         nets = {"encode": encode, "step": step, "read": read, "check": check}
+        if valuer is not None:
+            nets["valuer"] = self.valuer_net = split(load_for_rl(base, precision), cfg["cut"])[1]
+            if valuer != "copy":
+                z = np.load(valuer)
+                assert len(z.files) == len(self.valuer_net.variables)
+                for i, v in enumerate(self.valuer_net.variables):
+                    v.assign(z[f"a{i}"])
+            self.fz["valuer"] = put(self.valuer_net.variables)
         zeros = jax.device_put([np.zeros(v.shape, np.float32) for v in judge.trainable_variables], same)
         half = precision == "mixed_float16"
         self.ov = (zeros, zeros, jnp.zeros((), jnp.int32), jnp.float32(2.0 ** 15 if half else 1.0), jnp.zeros((), jnp.int32))
@@ -115,9 +125,9 @@ class DreamLearner:
             m = jnp.zeros((n, enc.N_MOVES + 1), jnp.float32)
             return m.at[jnp.arange(n)[:, None], jnp.where(ids >= 0, ids, enc.N_MOVES)].set(1.0)[:, :-1]
 
-        def judged(tv, z, mask):
+        def judged(tv, z, mask, fz=None):
             r = judge.stateless_call(tv, [], [z, mask])[0]
-            return r["policy"], r["value"]
+            return r["policy"], (net(fz, "valuer", [z, mask])["value"] if fz is not None and "valuer" in fz else r["value"])
 
         def wp(v):
             return (jax.nn.softmax(v, -1) * centers).sum(-1)
@@ -127,7 +137,7 @@ class DreamLearner:
             z = net(fz, "step", [z, mv])
             s = net(fz, "read", z)
             legal = s["legal"] > 0
-            logits, v = judged(tv, z, legal.astype(jnp.float32))
+            logits, v = judged(tv, z, legal.astype(jnp.float32), fz)
             stuck = ~legal.any(-1)
             v = jnp.where(stuck, jnp.where(net(fz, "check", z)[:, 0] > 0, 0.0, 0.5), wp(v))
             seen = jnp.concatenate([s["board"].argmax(-1)] + [s[k].argmax(-1)[:, None] for k in ("castling", "ep", "side")], 1)
@@ -139,7 +149,7 @@ class DreamLearner:
             """candidates (n, L), log policy of the legal moves (n, 218), outcome per candidate, hash after it."""
             n, L, R = tokens.shape[0], lines, replies
             z = net(fz, "encode", tokens.astype(jnp.int32))
-            logits, v0 = judged(tv, z, mask_of(legal))
+            logits, v0 = judged(tv, z, mask_of(legal), fz)
             there = legal >= 0
             lp = jnp.where(there, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
             lp = jax.nn.log_softmax(lp, -1)
@@ -191,7 +201,7 @@ class DreamLearner:
 
             def seen(z, mask):
                 o = judge.stateless_call(tv, [], [z, mask])[0]
-                return o["feat"], o["policy"], o["value"]
+                return o["feat"], o["policy"], (net(fz, "valuer", [z, mask])["value"] if "valuer" in fz else o["value"])
 
             def rep(x, k):
                 return jnp.repeat(x, k, 0)
@@ -214,7 +224,8 @@ class DreamLearner:
             real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(R) < n_legal[:, None])
             tw = rep(rep(twice, L), R)
             z, lg, v2, over2, _, _, f2 = see(rep(z, R), rr.reshape(-1), tw)
-            z, _, v3, over3, _, _, f3 = see(z, lg.argmax(-1), tw)
+            best = lg.argmax(-1)
+            z, _, v3, over3, _, _, f3 = see(z, best, tw)
             there2, there3 = real.reshape(-1), real.reshape(-1) & ~over2
             a, b, c = 1 - v1, v2, jnp.where(over2, v2, 1 - v3)                    # for the player
             end = jnp.where(there2, c, jnp.inf).reshape(n * L, R).min(-1)
@@ -225,7 +236,8 @@ class DreamLearner:
             feat = jnp.concatenate([f.reshape(n, -1, *f.shape[1:]) for f in (f0, f1, f2, f3)], 1)
             return {"feat": feat, "value": row(wp(v0), a, b, 1 - v3), "there": row(jnp.ones(n, bool), ok, there2, there3),
                     "over": row(jnp.zeros(n, bool), over1, over2, over3), "logp": jnp.where(ok, top, 0.0), "q": jnp.where(ok, q, 0.0),
-                    "ok": ok, "move": jnp.where(ok, mv, -1), "after": h.reshape(n, L, 2)}
+                    "ok": ok, "move": jnp.where(ok, mv, -1), "after": h.reshape(n, L, 2),
+                    "replies": rr.reshape(n, L, R).astype(jnp.int32), "best": best.reshape(n, L, R).astype(jnp.int32)}
 
         def loss_fn(tv, fz, b):
             z = net(fz, "encode", b["tokens"].astype(jnp.int32))                              # up to BACK half-moves earlier
@@ -274,6 +286,7 @@ class DreamLearner:
                 scale = jnp.where(ok, jnp.where(good >= 500, jnp.minimum(scale * 2, 2.0 ** 24), scale), jnp.maximum(scale / 2, 1.0))
             return tv, (mu, nu, jnp.where(ok, t1, t), scale, jnp.where(good >= 500, 0, good)), {**m, "grad": norm}
         self._act, self._train, self.imagined, self.tree = act, train, imagined, tree
+        self.net, self.mask_of, self.wp = net, mask_of, wp
 
     # ------------------------------------------------------------------ playing
     def act(self, tokens, legal, twice=None, greedy: bool = False):

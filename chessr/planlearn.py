@@ -19,12 +19,12 @@ KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")         # what a pl
 
 class PlanLearner:
     def __init__(self, base, imagination, arms: dict, precision: str = "float32", temperature: float = 0.25, lr: float = 1e-4,
-                 clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0):
+                 clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, valuer=None):
         """arms: name -> (number of notes, kept?, path of its weights)."""
         import jax
         import jax.numpy as jnp
         self._jax, self.arms, self.names = jax, arms, list(arms)
-        self.m = m = DreamLearner(base, imagination, precision, seed=seed)
+        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer)
         self.key = jax.random.PRNGKey(seed + 1)
         self.nets, self.params, self.opt, self.learns = {}, {}, {}, {}
         for n, (notes, kept, path) in arms.items():
@@ -64,6 +64,7 @@ class PlanLearner:
         def act(ps, tv, fz, key, tokens, legal, twice, notes, arm, greedy):
             x = m.tree(tv, fz, tokens, legal, twice)
             feat, res = x.pop("feat"), []
+            x.pop("replies"), x.pop("best")
             for n in self.names:
                 y = {**{k: x[k] for k in KEYS if k != "seen"}, "seen": self._read(n, ps[n], feat)}
                 lp, new, c = think(n, ps[n], y, notes)
@@ -131,10 +132,11 @@ class PlanLearner:
             return np.zeros_like(self.blank)
         return np.asarray(self.params[n][[v.name for v in net.trainable_variables].index("blank")], np.float32)
 
-    def act(self, tokens, legal, twice, notes, arm, greedy=False):
-        """move, slot, log policy, forecast, next notes, entropy, hash of the board after the move, what it read. arm: whose move it is, per row."""
+    def act(self, tokens, legal, twice, notes, arm, greedy=False, fz=None):
+        """move, slot, log policy, forecast, next notes, entropy, hash of the board after the move, what it read. arm: whose move it is, per row.
+        fz: other frozen parts than its own (for example without or with another second judge)."""
         self.key, sub = self._jax.random.split(self.key)
-        return self._jax.device_get(self._act(self.params, self.m.tv, self.m.fz, sub, tokens, legal, twice, notes, arm, greedy))
+        return self._jax.device_get(self._act(self.params, self.m.tv, self.m.fz if fz is None else fz, sub, tokens, legal, twice, notes, arm, greedy))
 
     def update(self, n: str, s: dict, batch: int, epochs: int, rng, max_kl: float = 0.02) -> dict:
         """s: Recorder.windows of this arm. batch counts windows."""

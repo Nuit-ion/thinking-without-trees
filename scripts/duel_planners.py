@@ -39,6 +39,7 @@ def main():
     ap.add_argument("--openings", default=str(paths.EVAL / "book_10ply.epd"))
     ap.add_argument("--n-openings", type=int, default=500)
     ap.add_argument("--mark", type=float, default=0.0)
+    ap.add_argument("--valuer", help="weights of a second judge for the new side's dreams (step 4); the old side keeps the old one")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--group", type=int, default=32)
     ap.add_argument("--max-groups", type=int, default=1, help="groups dreamt at once; 64 boards in float32 need about 5 GB")
@@ -46,7 +47,8 @@ def main():
     a = ap.parse_args()
     kind = {"none": (0, False), "kept": (8, True)}
     arms = {n: (*kind[x.split("=", 1)[0]], x.split("=", 1)[1]) for n, x in (("new", a.new), ("old", a.old))}
-    L, memory, notes, start = PlanLearner(a.base, a.imagination, arms, a.precision), Memory(), {}, None
+    L, memory, notes, start = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer), Memory(), {}, None
+    fz_old = {k: v for k, v in L.m.fz.items() if k != "valuer"}
     start = [L.start["new"], L.start["old"]]
     fens = [" ".join(x.split()[:4]) for x in Path(a.openings).read_text().splitlines() if x.strip()][:a.n_openings]
     specs = [{"opening": i, "fen": f, "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i, f in enumerate(fens) for w in (True, False)]
@@ -59,6 +61,9 @@ def main():
         arm = ((tokens[:, 67] & 1) != (uid & 1)).astype(np.int32)     # even number: the new one (0) is White
         mine = np.stack([notes.get((int(u), int(k)), start[k]) for u, k in zip(uid, arm)])
         move, _, _, _, new, _, _, _ = L.act(tokens, legal, twice, mine, arm, greedy=True)
+        if a.valuer:                                                  # the old side dreams with the old judge
+            o_move, _, _, _, o_new, _, _, _ = L.act(tokens, legal, twice, mine, arm, greedy=True, fz=fz_old)
+            move, new = np.where(arm == 1, o_move, move), np.where((arm == 1)[:, None, None], o_new, new)
         for i in first:
             notes[int(uid[i]), int(arm[i])] = new[i]
         return move

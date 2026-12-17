@@ -89,7 +89,7 @@ def main():
         flat = {k: v.reshape(-1, *v.shape[2:]) for k, v in b.items()}
         x = jax.lax.stop_gradient(m.tree(tv, fz, flat["tokens"], flat["legal"], flat["twice"]))
         w = worth(x.pop("move"), flat["best"].astype(jnp.int32), flat["worth"])
-        x.pop("after")
+        x.pop("after"), x.pop("replies"), x.pop("best")
         return x, w, flat
 
     def loss(p, n, x, w, T):

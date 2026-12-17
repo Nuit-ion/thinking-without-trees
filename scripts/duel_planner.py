@@ -58,6 +58,7 @@ def main():
     @jax.jit
     def decide(p, tv, fz, tokens, legal, twice, n):
         x = m.tree(tv, fz, tokens, legal, twice)
+        x.pop("replies"), x.pop("best")
         s, n = plan.stateless_call(p, [], x, n)[0] if notes else (plan.stateless_call(p, [], x)[0][0], n)
         rule = jnp.where(x["ok"], x["logp"] + x["q"] / 0.02, -jnp.inf)
         return x["move"][jnp.arange(len(s)), s.argmax(-1)], x["move"][jnp.arange(len(s)), rule.argmax(-1)], n
