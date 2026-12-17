@@ -309,3 +309,28 @@ the start, same 600 games, on the L4 (bfloat16 for both sides, which share every
 between close relatives; not measured against Stockfish.
 
 So the best player is now `rl_long` + imagination + planner A, with the deep dream.
+
+## Step 3c: the planners learn from winning (plan, 2026-12-17, before any training)
+
+Two planners continue from step 3b, side by side: A without a scratchpad and C with one that is kept through the game. The eye,
+the imagination, the judge and the planners' way of reading a board stay frozen.
+
+**Games.** Half of them A against C, half against Stockfish 19 at levels near an even score (A and C equally often). Every
+move is dreamt (4 candidates, 2 replies, 3 half-moves); the planner draws one of its 4 candidates, mostly its favourite.
+
+**Lessons.** The result of the game, nothing else from outside (PPO, as in the earlier learning from wins). A small critic in each
+planner predicts the result, so that a move is credited with what changed after it, over some 30 own moves (lambda 0.97). C learns
+on stretches of 8 own moves, starting from the notes it really had there, so notes can be rewarded for what they lead to; A gets
+the same stretches.
+
+**Marks** (best move always played, both sides choosing from the same dream, 1,000 games each):
+
+1. *Learning from wins:* trained A or trained C beats the planner of step 3b (A before this training) by at least +20 Elo, with the
+   95% interval above 0.
+2. *Scratchpad:* trained C beats trained A, interval above 0.
+
+**Limit:** 4 credits in all (about 5 hours of an L4). After the first hour or so both play 600 games against the planner they
+started from. If neither is ahead there, the run ends.
+
+**Expectation.** Learning from wins gave +20 to +31 Elo before, from 74,000 to 180,000 games. Here there are some 50,000 for two planners, so a
+small gain or none is quite possible.
