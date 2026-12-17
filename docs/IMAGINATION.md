@@ -334,3 +334,7 @@ started from. If neither is ahead there, the run ends.
 
 **Expectation.** Learning from wins gave +20 to +31 Elo before, from 74,000 to 180,000 games. Here there are some 50,000 for two planners, so a
 small gain or none is quite possible.
+
+**Restarted once** (17 minutes in, before any match): at learning rate 2e-4 the policy moved past its limit (KL 0.02) after a dozen of some 200
+updates per round, so most lessons went unused. Both planners start again from step 3b at 3e-5; the second part is shortened to stay
+within 4 credits.
