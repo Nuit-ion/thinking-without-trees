@@ -338,3 +338,12 @@ small gain or none is quite possible.
 **Restarted once** (17 minutes in, before any match): at learning rate 2e-4 the policy moved past its limit (KL 0.02) after a dozen of some 200
 updates per round, so most lessons went unused. Both planners start again from step 3b at 3e-5; the second part is shortened to stay
 within 4 credits.
+
+### Step 3c: the check after the first hour — both ahead, the run goes on
+
+14 rounds, 10,424 games. 600 games each against the planner of step 3b, best move always, same dreams:
+
+| | Won | Drawn | Lost | Score | Elo, 95% interval |
+|---|---|---|---|---|---|
+| A, no scratchpad | 37.0% | 38.2% | 24.8% | 56.1% | **+42** [+22, +63] |
+| C, scratchpad kept | 36.0% | 41.7% | 22.3% | 56.8% | **+48** [+27, +69] |
