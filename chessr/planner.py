@@ -62,14 +62,22 @@ class Plan(layers.Layer):
             for l in (self.write, self.gate):
                 l.build((None, None, 2 * d))
 
-    def call(self, x, notes=None):
-        """x: feat (n, B, 68, d), value (n, B) win chance for the player, there (n, B) 0 where the dream has no such
-        board, over (n, B), logp, q, ok (n, L). notes (n, N, d), or None for blank ones. -> scores (n, L), notes"""
+    READING = ("ln_board", "look", "tell", "e_slot", "e_read")                                           # used by read only
+
+    def read(self, feat):
+        """Boards as the judge sees them (n, B, 68, d) -> a few tokens each (n, B, n_read, d)."""
+        t = self.compute_dtype
+        f = self.ln_board(ops.cast(feat, t))
+        w = ops.softmax(ops.cast(self.look(f), "float32") + ops.cast(self.e_slot, "float32"), axis=2)
+        return self.tell(ops.einsum("nbsr,nbsd->nbrd", ops.cast(w, t), f)) + ops.cast(self.e_read, t)
+
+    def call(self, x, notes=None, whole=False):
+        """x: feat (n, B, 68, d) or, already read, seen (n, B, n_read, d); value (n, B) win chance for the player, there
+        (n, B) 0 where the dream has no such board, over (n, B), logp, q, ok (n, L). notes (n, N, d), or None for blank
+        ones. -> scores (n, L), notes; whole=True adds the mean of its last state (n, d), for a critic."""
         t = self.compute_dtype
         n, B, d = ops.shape(x["value"])[0], self.where.shape[1], self.d_model
-        f = self.ln_board(ops.cast(x["feat"], t))
-        w = ops.softmax(ops.cast(self.look(f), "float32") + ops.cast(self.e_slot, "float32"), axis=2)
-        s = self.tell(ops.einsum("nbsr,nbsd->nbrd", ops.cast(w, t), f)) + ops.cast(self.e_read, t)
+        s = ops.cast(x["seen"], t) if "seen" in x else self.read(x["feat"])
         there = ops.cast(x["there"], "float32")
         facts = ops.stack([x["value"] * there, (x["value"] - x["value"][:, :1]) * there, ops.cast(x["over"], "float32") * there, 1 - there], -1)
         e = sum(ops.take(ops.cast(w, t), ops.convert_to_tensor(i, "int32"), axis=0) for w, i in zip(self.e_where, self.where))
@@ -93,7 +101,7 @@ class Plan(layers.Layer):
             both = ops.concatenate([h[:, -self.notes:], ops.cast(notes, t)], -1)
             g = ops.cast(ops.sigmoid(self.gate(both)), "float32")
             notes = g * ops.cast(notes, "float32") + (1 - g) * ops.cast(ops.tanh(self.write(both)), "float32")
-        return score, notes
+        return (score, notes, ops.cast(ops.mean(h, axis=1), "float32")) if whole else (score, notes)
 
     def get_config(self):
         return {**super().get_config(), "notes": self.notes, "lines": self.lines, "replies": self.replies, "d_model": self.d_model,

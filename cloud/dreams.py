@@ -9,7 +9,9 @@
 
     python cloud/dreams.py match                     step 3b: the planner against the rule, 600 games
 
-run, bench, planner and match switch the machine off when finished, after an error, or after their time limit.
+    python cloud/dreams.py wins                      step 3c: both planners learn from winning; check, go on or stop, final matches
+
+run, bench, planner, match and wins switch the machine off when finished, after an error, or after their time limit.
 """
 from __future__ import annotations
 
@@ -125,6 +127,58 @@ def match(version):
     return ok
 
 
+def wins(first, second, check_openings, final_openings):
+    """Step 3c: learn for `first` hours, check both planners against the one they started from, go on only if one is ahead."""
+    runs, start = DATA / "runs", f"none={DATA / 'runs/planner/none.npz'}"
+
+    def learn(hours):
+        end = time.time() + 3600 * hours
+        for _ in range(3):                     # goes on from the last saved round if it breaks
+            left = (end - time.time()) / 3600
+            if left < 0.08:
+                return False
+            if sh([PY, "scripts/train_plan_wins.py", "--config", "configs/plan_wins.json", "--run", "plan_wins", "--resume", "--precision",
+                   "mixed_bfloat16", "--workers", WORKERS, "--max-hours", round(left, 3)], 60 * left + 8):
+                return True
+        return False
+
+    def meet(name, new, old, n, mark=0):
+        ok = sh([PY, "scripts/duel_planners.py", "--name", name, "--new", new, "--old", old, "--n-openings", n, "--mark", mark, "--workers",
+                 WORKERS, "--max-groups", 8, "--precision", "mixed_bfloat16"], 30)
+        f = DATA / "matches" / name / "verdict.json"
+        return json.loads(f.read_text()) if ok and f.exists() else None
+    arm = {n: f"{v}={runs / 'plan_wins' / (n + '.npz')}" for n, v in (("A", "none"), ("C", "kept"))}
+    results, ok = {}, False
+    try:
+        if not learn(first):
+            return False
+        for n in arm:
+            shutil.copy(runs / "plan_wins" / f"{n}.npz", runs / "plan_wins" / f"{n}_check.npz")
+            results[f"check_{n}"] = meet(f"wins_check_{n}", arm[n], start, check_openings)
+        say("CHECK", json.dumps(results))
+        if not any(v and v["elo"] > 0 for v in results.values()):
+            say("neither planner is ahead: stopping here")
+            return True
+        if not learn(second):
+            say("the second part broke; the last saved round is graded")
+        results["A_vs_start"] = meet("wins_A_vs_start", arm["A"], start, final_openings, 20)
+        results["C_vs_start"] = meet("wins_C_vs_start", arm["C"], start, final_openings, 20)
+        results["C_vs_A"] = meet("wins_C_vs_A", arm["C"], arm["A"], final_openings)
+        say("FINAL", json.dumps(results))
+        ok = all(results.values())
+        return ok
+    finally:
+        (runs / "plan_wins").mkdir(exist_ok=True)
+        (runs / "plan_wins" / "results.json").write_text(json.dumps(results, indent=1))
+        out = ROOT / "wins_results.zip"
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for d in [runs / "plan_wins", *(DATA / "matches").glob("wins_*")]:
+                for f in d.glob("*"):
+                    if f.name != "optimizer.npz":
+                        z.write(f, f.relative_to(DATA))
+        say(f"saved {out} ({out.stat().st_size / 1e6:.0f} MB)")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
@@ -144,7 +198,13 @@ if __name__ == "__main__":
     t = sub.add_parser("match")
     t.add_argument("--version", default="none")
     t.add_argument("--max-minutes", type=float, default=32)
-    for q in (b, r, p, t):
+    v = sub.add_parser("wins")
+    v.add_argument("--first", type=float, default=1.0)
+    v.add_argument("--second", type=float, default=2.6)
+    v.add_argument("--check-openings", type=int, default=300)
+    v.add_argument("--final-openings", type=int, default=500)
+    v.add_argument("--max-minutes", type=float, default=296)
+    for q in (b, r, p, t, v):
         q.add_argument("--keep-on", action="store_true")
     a = ap.parse_args()
     if a.what == "bundle":
@@ -156,6 +216,8 @@ if __name__ == "__main__":
         setup(a.path)
     elif a.what == "bench":
         on_machine(a.max_minutes, a.keep_on, lambda: bench(a.group))
+    elif a.what == "wins":
+        on_machine(a.max_minutes, a.keep_on, lambda: wins(a.first, a.second, a.check_openings, a.final_openings))
     elif a.what == "match":
         on_machine(a.max_minutes, a.keep_on, lambda: match(a.version))
     elif a.what == "planner":
