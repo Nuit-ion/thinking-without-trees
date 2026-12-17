@@ -388,3 +388,36 @@ Nothing is trained. The frozen model dreams up to 9 half-moves ahead instead of 
    Other depths, and 4 replies instead of 2 (wider instead of longer), are shown for orientation only.
 
 If the mark fails, longer dreams are not built as planned.
+
+### Step 3d check: result (2026-12-18) — failed, longer dreams are not built as planned
+
+**Fresh positions (2,000, one a game):** expected score given away per 100 moves, against the best of the 4 candidates.
+
+| Choice | Given away | Better than now, 95% interval |
+|---|---|---|
+| First choice, no dream | 2.92 | -1.07 [-1.40, -0.75] |
+| Fixed rule, 3 half-moves (now) | 1.86 | |
+| Fixed rule, 5 half-moves | 1.94 | -0.09 [-0.31, +0.13] |
+| **Fixed rule, 7 half-moves (the mark)** | 2.09 | **-0.24 [-0.50, +0.02]: failed** |
+| Fixed rule, 9 half-moves | 2.33 | -0.48 [-0.78, -0.19] |
+| Planner A, 3 half-moves | 1.53 | +0.33 [+0.19, +0.49] |
+
+4 replies instead of 2 did not help either (3 half-moves: 1.92; 7: 2.16). Planner A gives away 18% less than the rule from the same dreams.
+
+**The 94 collapses:** share of the bad moves the judge sees as bad (expected score 0.3 or less).
+
+| Half-moves | Along its own dream | Along Stockfish's best play |
+|---|---|---|
+| 1 | 9% | 10% |
+| 3 | 13% | 41% |
+| 5 | 34% | 53% |
+| 9 | 56% | 57% |
+| 13 | | 65% |
+
+- Longer dreams do show more danger, but also more false alarms: after 9 half-moves 32% of the bad candidates look clearly worse than at first,
+  and 9% of the good ones, and there are almost five times as many good ones.
+- The judge is a weak point: shown Stockfish's own punishing play, it still misses a third of the collapses 13 half-moves in.
+- Looked at afterwards, a lead only: a small learned reader of the scores along the dream (cross-validated) gives away 1.58 with 3 half-moves
+  and 1.51 with 7; the difference is within the noise (+0.07 [-0.11, +0.23]). It read scores, not the pictured boards.
+
+So the dreams are not mainly too short; what is seen in them is judged too poorly. Next: a better judge.

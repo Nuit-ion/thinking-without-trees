@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import multiprocessing
 import os
 import pickle
 import random
@@ -128,8 +129,10 @@ def main():
                 if i % 200 == 199:
                     print(i + 1, "labelled", flush=True)
             (out / "labels.json").write_text(json.dumps(v))
-        print("labels done", flush=True)
-        os._exit(0)
+            print("labels done", flush=True)
+            for c in multiprocessing.active_children():           # the engine's thread would keep them alive for ever
+                c.terminate()
+            os._exit(0)
     from chessr.dreamer import Dreamer, dream
     from chessr.lookahead import _log_policy
     m = Dreamer(paths.RUNS / "rl_long/last.keras", paths.RUNS / "imagine_gpu/winner")
@@ -221,8 +224,7 @@ def report(out):
     got = [P["fresh"][i]["candidates"].index(P["fresh"][i]["played"]) if P["fresh"][i]["played"] in P["fresh"][i]["candidates"] else -1 for i in at]
     got = np.array(got)
     print(f"  (A's move is a candidate in {(got >= 0).mean():.1%})")
-    if (got >= 0).all():
-        show("planner A as played (3 half-moves)", loss[at, got])
+    show("planner A as played (3 half-moves)", np.where(got >= 0, loss[at, np.maximum(got, 0)], base))
     q, lo = show("MARK: rule, 2 replies, 7 half-moves", loss[at, pick(2, 7)])
     print("MARK", "PASSED" if q >= .10 and lo > 0 else "FAILED")
 
