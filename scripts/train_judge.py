@@ -287,19 +287,25 @@ def test(a, out):
         """Stockfish's value of move id m in position i (nan if it is not one of the 4 it valued)."""
         j = col[i].get(enc.index_to_move(int(m), bs[i].turn).uci())
         return np.nan if j is None else sf[i, j]
+    qs = {}
     for name, fz in (("old", old_fz), ("new", new_fz)):
-        got = {"planner": [], "rule": []}
+        got, qs[name] = {"planner": [], "rule": []}, []
         for i in range(0, len(tk), 64):
             r = L.act(tk[i:i + 64], lg[i:i + 64], np.zeros((64, 8, 2), np.uint32), np.zeros((64, 0, 256), np.float32),
                       np.zeros(64, np.int32), greedy=True, fz=fz)
             x = jax.device_get(tree(fz, tk[i:i + 64], lg[i:i + 64]))
             got["planner"] += list(r[0])
+            qs[name].append(np.where(x["ok"], x["q"], np.nan))
             got["rule"] += list(x["move"][np.arange(64), np.where(x["ok"], x["q"] + 0.02 * x["logp"], -np.inf).argmax(-1)])
+        if name == "old":
+            planner_old = got["planner"]
         for who, mv in got.items():
             v = np.array([worth(i, m) for i, m in enumerate(mv[:n])])
             ok &= np.isfinite(v)
             res[f"{who}_{name}"] = np.nanmax(sf, 1) - v
-    print(f"{ok.sum()} of {n} positions: every choice among the 4 moves Stockfish valued", flush=True)
+    dq = np.abs(np.concatenate(qs["new"]) - np.concatenate(qs["old"]))[:n]
+    print(f"{ok.sum()} of {n} positions: every choice among the 4 moves Stockfish valued; the judges' outcomes differ by "
+          f"{np.nanmean(dq):.4f} on average, the planner's move by {np.mean(np.array(got['planner'][:n]) != np.array(planner_old[:n])):.1%}", flush=True)
     res = {k: v[ok] for k, v in res.items()}
     n = int(ok.sum())
     rng = np.random.default_rng(0)
