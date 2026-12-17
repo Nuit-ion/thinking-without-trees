@@ -421,3 +421,31 @@ If the mark fails, longer dreams are not built as planned.
   and 1.51 with 7; the difference is within the noise (+0.07 [-0.11, +0.23]). It read scores, not the pictured boards.
 
 So the dreams are not mainly too short; what is seen in them is judged too poorly. Next: a better judge.
+
+## Step 4: a better judge for the dreams (plan, 2026-12-18, written before any training)
+
+Step 3d showed that the dreams often reach the dangerous position but the judge does not see the danger there. Step 4
+trains a **second judge that only scores dreamt boards**. Everything else stays as it is: the first look, the moves the dream
+follows (the old judge's policy), what planner A reads (the old judge's last state). Only the win chances the planner gets
+change.
+
+- **Network:** a copy of the old judge (its 10 blocks and the value head), so at the start it judges exactly like the old one.
+  It sees the board as the dream pictures it: the imagination's picture after 1 to 3 half-moves, or the real board at the root.
+- **What it learns from:** positions from our own games (dreamers and planners, about 3,600 games) and from one-look games
+  (`rl_long_50k`). From each, the dream is grown as in play (4 candidates, 2 replies, the best move after each reply: 21 boards),
+  and Stockfish 19 values every board (30,000 nodes). The board the dream reaches is set up with the real rules, so the label
+  is for the real board.
+- **Kept apart:** every game behind the step 3d test (`wins_A_vs_start`, `wins_C_vs_A`), and any position that also appears in that
+  test or among its 94 collapses. 3% of the remaining games are held out to stop training before it learns them by heart: the
+  weights kept are those with the smallest error on them.
+- **Where:** Kaggle's TPU (free hours); the same job also runs the test and the match.
+
+**Marks:**
+1. **Gate, on the 2,000 fresh positions of step 3d:** planner A choosing with the new judge gives away at least 10% less expected
+   score per move than with the old one (1.52 per 100 moves), with the whole 95% interval of the difference above 0. If it fails,
+   there is no match.
+2. **Decides:** planner A with the new judge against planner A with the old one, same dreams otherwise, 1,000 games (500 openings,
+   both colours, best move always): at least +20 Elo, with the whole 95% interval above 0.
+
+Planner A learned with the old judge's win chances; if the new ones help in principle but confuse it, that shows as a gain for the
+fixed rule but not for the planner. Then a short new round of learning from winning would be the next step, not part of this one.
