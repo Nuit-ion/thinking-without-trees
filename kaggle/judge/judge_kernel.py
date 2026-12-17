@@ -22,10 +22,16 @@ def say(*a):
 
 
 say("cores", os.cpu_count(), PLAN)
-src = os.path.dirname(glob.glob("/kaggle/input/**/chessr_code.tar.gz", recursive=True)[0])
-with tarfile.open(f"{src}/chessr_code.tar.gz") as t:
-    t.extractall("/kaggle/working/code")
+src = os.path.dirname(glob.glob("/kaggle/input/**/A.npz", recursive=True)[0])
+packed = glob.glob("/kaggle/input/**/chessr_code.tar.gz", recursive=True)
+if packed:
+    with tarfile.open(packed[0]) as t:
+        t.extractall("/kaggle/working/code")
+else:                                       # Kaggle unpacks archives itself: copy, so the code can be run from a writable place
+    shutil.copytree(os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/chessr/judgelearn.py", recursive=True)[0])),
+                    "/kaggle/working/code")
 root, work = "/kaggle/working/code", "/kaggle/working/data"
+say("code", sorted(os.listdir(root)), "inputs", sorted(os.listdir(src))[:20])
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess", "keras==3.16.0"], check=True)
 sf = "/kaggle/working/sf"
 subprocess.run(f"mkdir -p {sf} && cd {sf} && wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"

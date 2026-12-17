@@ -216,8 +216,11 @@ def train(a, out):
     d, lab, tr, va = data(out)
     tr, va = np.flatnonzero(tr), np.flatnonzero(va)
     rng = np.random.default_rng(2)
+    if len(va) < 64:                                  # a tiny trial: too few games to hold some out
+        va = tr[:256]
     va = np.sort(rng.choice(va, min(len(va), a.n_valid), replace=False))
-    va = va[:len(va) // 512 * 512]
+    chunk = 512 if len(va) >= 512 else 64
+    va = va[:len(va) // chunk * chunk]
     print(f"{len(tr)} boards to learn from, {len(va)} held out", flush=True)
     J = JudgeLearner(a.base, a.imagination, a.precision, lr=a.lr)
 
@@ -225,7 +228,7 @@ def train(a, out):
         return {"tokens": d["tokens"][d["root"][i]], "path": d["path"][i], "target": lab[i].astype(np.float32)}
 
     def check():
-        got = [J.judge(**{k: v for k, v in batch(va[i:i + 512]).items() if k != "target"}) for i in range(0, len(va), 512)]
+        got = [J.judge(**{k: v for k, v in batch(va[i:i + chunk]).items() if k != "target"}) for i in range(0, len(va), chunk)]
         old, new = (np.concatenate(x) for x in zip(*got))
         t, dep = lab[va], d["depth"][va]
         r = {"old": float(np.mean((old - t) ** 2)), "new": float(np.mean((new - t) ** 2))}
