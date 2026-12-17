@@ -277,3 +277,26 @@ Also reported: the average win chance given away per move. Limit: 2 credits.
 
 **A caution.** The board itself holds everything the rules need, so in theory notes from earlier moves add nothing a
 perfect thinker could not work out again. They can still help a small one, by saving it work. That is what C tests.
+
+### Step 3b: result on held-out games (2026-12-17) — planner passed, scratchpad did not
+
+800,000 positions, 8,231 steps, 110 minutes on an L4, about 1.5 credits. Graded on 1,984 stretches (15,872 positions)
+from held-out openings:
+
+| | Best move | Best move, "late" positions | Win chance given away per move |
+|---|---|---|---|
+| First look | 51.7% | 37.0% | 1.72 |
+| The fixed rule | 54.9% | 38.1% | 1.34 |
+| **A: no scratchpad** | **57.1%** | **39.8%** | 1.21 |
+| B: scratchpad, wiped | 56.2% | 38.6% | 1.24 |
+| C: scratchpad, kept | 56.9% | 39.5% | **1.20** |
+
+- *Planner mark, passed:* A against the rule +2.18 points [+1.64, +2.74]. Barely over the 2 points asked for. (C: +1.99 [+1.43, +2.55].)
+- *Scratchpad mark, failed:* C against A -0.19 [-0.61, +0.23]; late positions -0.35 [-1.07, +0.41]. Keeping notes is better
+  than wiping them (+0.68 [+0.21, +1.12]), but no better than having none. The gap does not grow along the 8 moves either.
+- Not tested: notes kept for longer than 8 moves, notes trained on winning instead of on single moves, other sizes; one
+  training run each. The lessons here reward each move on its own, which gives a long plan little to be rewarded for.
+
+**The one match** (set before it is played): A against the fixed rule, both choosing from the same dream (4 candidates, 2
+replies, 3 half-moves), 600 games from the first 300 openings with both colours, on this computer. Passed if the planner
+is ahead with the whole 95% interval above 0. Two points of best moves should be worth some tens of Elo at most.
