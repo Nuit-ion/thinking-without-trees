@@ -486,3 +486,19 @@ reading the new judge's win chances in every dream; nothing else changes.
   colours, best move always): at least +20 Elo, with the whole 95% interval above 0.
 
 If it passes, the gain belongs to the pair (new judge and relearning together); this step does not split the two.
+
+### Step 4b: result (2026-12-18) — failed, relearning did not make the planner use the better judge
+
+One L4, 85 minutes in all (about 1.2 credits): 14 rounds of learning from winning (80 minutes, about 11,000 games), then the test.
+The practice rating against Stockfish drifted from about 490 to about 525, within its usual noise.
+
+| on the 2,000 fresh positions | gives away (per 100 moves) | gain over planner A with the old judge (95% interval) |
+|---|---|---|
+| planner A, old judge | 1.56 | |
+| planner A, new judge (step 4) | 1.62 | −0.07 [−0.19, +0.05] |
+| relearned planner, new judge | 1.69 | −0.12 [−0.29, +0.02] (−8%) |
+| fixed rule: old judge → new judge | 1.91 → 1.76 | +0.15 [−0.04, +0.33] for the rule (+8%) |
+
+**Mark 1 failed**; no match was played. The more accurate judge does not help the planner, not even after it relearns with it;
+it leans the other way. A more accurate win chance on average is not the same as seeing the collapses: the next question is
+whether the new judge sees the danger in step 3d's 94 collapses, which costs no training.
