@@ -449,3 +449,23 @@ change.
 
 Planner A learned with the old judge's win chances; if the new ones help in principle but confuse it, that shows as a gain for the
 fixed rule but not for the planner. Then a short new round of learning from winning would be the next step, not part of this one.
+
+### Step 4: result (2026-12-18) — the judge is far more accurate, but the gate failed
+
+Run on one Lightning L4 instead (Kaggle's TPU queue did not move; about 2.2 credits, 165 minutes). Smaller than planned:
+100,000 starting positions (all from our own dreaming games), dreams grown for all of them (2.0 million boards), and Stockfish
+valued the boards of 20,000 of them in its 95 minutes (407,578 boards; 390,646 to learn from, 14,336 held out by game).
+
+- **Accuracy:** squared error of the win chance on held-out games **0.0183 → 0.0085** (after 3 half-moves 0.0184 → 0.0083).
+  The best weights came after 2.6 passes over the data; after that the held-out error rose while the training error kept
+  falling (it began to learn the games by heart), and training stopped itself. More valued boards would help.
+- **Mark 1, on the 2,000 fresh positions:** the judges disagree by 0.08 on average and planner A's move changes in 9.4% of positions.
+
+| | gives away, old judge | new judge | gain (95% interval) |
+|---|---|---|---|
+| planner A | 1.56 per 100 moves | 1.62 | −0.07 [−0.19, +0.05] (−4%) |
+| fixed rule | 1.91 | 1.76 | +0.15 [−0.04, +0.33] (+8%) |
+
+**Mark 1 failed**, so no match was played. As the plan foresaw: the fixed rule leans the right way (not clearly beyond chance),
+the planner does not. Planner A learned to read the old judge's numbers, quirks included; handed better numbers it reads them
+less well. Next: let planner A learn from winning for a short while with the new judge, then the same gate.
