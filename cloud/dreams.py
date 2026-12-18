@@ -9,11 +9,12 @@
 
     python cloud/dreams.py match                     step 3b: the planner against the rule, 600 games
 
+    python cloud/dreams.py relearn                   step 4b: planner A relearns with the new judge; test, then the match
     python cloud/dreams.py judge                     step 4: a second judge for the dreams; test, then the match
 
     python cloud/dreams.py wins                      step 3c: both planners learn from winning; check, go on or stop, final matches
 
-run, bench, planner, match, wins and judge switch the machine off when finished, after an error, or after their time limit.
+run, bench, planner, match, wins, judge and relearn switch the machine off when finished, after an error, or after their time limit.
 """
 from __future__ import annotations
 
@@ -209,6 +210,42 @@ def judge(roots, nodes, grow, label, train, games):
         say(f"saved {z_out} ({z_out.stat().st_size / 1e6:.0f} MB)")
 
 
+def relearn(hours, games):
+    """Step 4b: planner A learns from winning with the new judge, then mark 1 and, if it passes, the match (mark 2)."""
+    runs, judge = DATA / "runs", DATA / "judge/judge.npz"
+    new, old = runs / "plan_judge/A.npz", runs / "plan_wins/A.npz"
+    ok = False
+    try:
+        end = time.time() + 3600 * hours
+        for _ in range(3):                     # goes on from the last saved round if it breaks
+            left = (end - time.time()) / 3600
+            if left < 0.08:
+                break
+            if sh([PY, "scripts/train_plan_wins.py", "--config", "configs/plan_judge.json", "--run", "plan_judge", "--resume", "--precision",
+                   "mixed_bfloat16", "--workers", WORKERS, "--max-hours", round(left, 3)], 60 * left + 8):
+                break
+        if not new.exists():
+            return False
+        ok = sh([PY, "scripts/train_judge.py", "test", "--out", runs / "plan_judge", "--planner", old, "--planner-new", new, "--judge", judge,
+                 "--precision", "mixed_bfloat16"], 40)
+        t = runs / "plan_judge/test.json"
+        passed = ok and t.exists() and json.loads(t.read_text())["passed"]
+        say("MARK 1", "passed" if passed else "failed or not reached")
+        if passed and games:
+            ok = sh([PY, "scripts/duel_planners.py", "--name", "relearn_match", "--new", f"none={new}", "--old", f"none={old}", "--valuer", judge,
+                     "--n-openings", games // 2, "--mark", 20, "--workers", WORKERS, "--group", 32, "--max-groups", 8,
+                     "--precision", "mixed_bfloat16"], 75)
+        return ok
+    finally:
+        out = ROOT / "relearn_results.zip"
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for d in (runs / "plan_judge", DATA / "matches/relearn_match"):
+                for f in d.glob("*") if d.exists() else []:
+                    if f.name != "optimizer.npz":
+                        z.write(f, f.relative_to(DATA))
+        say(f"saved {out} ({out.stat().st_size / 1e6:.0f} MB)")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
@@ -242,7 +279,11 @@ if __name__ == "__main__":
     j.add_argument("--train", type=float, default=100)
     j.add_argument("--games", type=int, default=1000)
     j.add_argument("--max-minutes", type=float, default=320)
-    for q in (b, r, p, t, v, j):
+    e = sub.add_parser("relearn")
+    e.add_argument("--hours", type=float, default=1.5)
+    e.add_argument("--games", type=int, default=1000)
+    e.add_argument("--max-minutes", type=float, default=200)
+    for q in (b, r, p, t, v, j, e):
         q.add_argument("--keep-on", action="store_true")
     a = ap.parse_args()
     if a.what == "bundle":
@@ -258,6 +299,8 @@ if __name__ == "__main__":
         on_machine(a.max_minutes, a.keep_on, lambda: wins(a.first, a.second, a.check_openings, a.final_openings))
     elif a.what == "judge":
         on_machine(a.max_minutes, a.keep_on, lambda: judge(a.roots, a.nodes, a.grow, a.label, a.train, a.games))
+    elif a.what == "relearn":
+        on_machine(a.max_minutes, a.keep_on, lambda: relearn(a.hours, a.games))
     elif a.what == "match":
         on_machine(a.max_minutes, a.keep_on, lambda: match(a.version))
     elif a.what == "planner":

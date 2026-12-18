@@ -1,0 +1,1 @@
+{"arms": {"A": [0, false, "plan_wins/A.npz"]}, "valuer": "judge/judge.npz", "temperature": 0.15, "lr": 3e-5}

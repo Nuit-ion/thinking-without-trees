@@ -469,3 +469,20 @@ valued the boards of 20,000 of them in its 95 minutes (407,578 boards; 390,646 t
 **Mark 1 failed**, so no match was played. As the plan foresaw: the fixed rule leans the right way (not clearly beyond chance),
 the planner does not. Planner A learned to read the old judge's numbers, quirks included; handed better numbers it reads them
 less well. Next: let planner A learn from winning for a short while with the new judge, then the same gate.
+
+## Step 4b: planner A relearns with the new judge (plan, 2026-12-18, written before any training)
+
+Step 4's judge is twice as accurate, but planner A had learned the old judge's numbers. Here it learns from winning again, now
+reading the new judge's win chances in every dream; nothing else changes.
+
+- **Start:** planner A as step 3c left it (`plan_wins/A.npz`), and the new judge from step 4 (`judge.npz`, kept frozen).
+- **Learning:** as in step 3c (same games against Stockfish at matched strength and against itself, same settings:
+  temperature 0.15, learning rate 3e-5), one planner only, about 1.5 hours on one L4. The first round only re-fits its forecast of
+  the result, since the numbers it reads have changed.
+- **Mark 1 (gate), the same 2,000 fresh positions of step 3d:** the relearned planner with the new judge gives away at least 10%
+  less expected score per move than planner A with the old judge, with the whole 95% interval of the difference above 0. If it
+  fails, there is no match.
+- **Mark 2 (decides):** relearned planner with the new judge against planner A with the old judge, 1,000 games (500 openings, both
+  colours, best move always): at least +20 Elo, with the whole 95% interval above 0.
+
+If it passes, the gain belongs to the pair (new judge and relearning together); this step does not split the two.

@@ -269,7 +269,9 @@ def test(a, out):
     """Mark 1: planner A on the 2,000 fresh positions of step 3d, scoring with the old and the new judge."""
     from chessr.judgelearn import legal_ids, tokens_of
     from chessr.planlearn import PlanLearner
-    L = PlanLearner(a.base, a.imagination, {"A": (0, False, a.planner)}, a.precision, valuer=str(out / "judge.npz"))
+    two = bool(a.planner_new)                  # step 4b: the relearned planner reads the new judge, planner A the old one
+    arms = {"A": (0, False, a.planner), **({"B": (0, False, a.planner_new)} if two else {})}
+    L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.judge or str(out / "judge.npz"))
     new_fz = L.m.fz
     old_fz = {k: v for k, v in new_fz.items() if k != "valuer"}
     T = json.loads((Path(a.check) / "positions.json").read_text())["fresh"][:a.n_test]
@@ -292,10 +294,11 @@ def test(a, out):
         return np.nan if j is None else sf[i, j]
     qs = {}
     for name, fz in (("old", old_fz), ("new", new_fz)):
+        arm = np.full(64, int(two and name == "new"), np.int32)
         got, qs[name] = {"planner": [], "rule": []}, []
         for i in range(0, len(tk), 64):
             r = L.act(tk[i:i + 64], lg[i:i + 64], np.zeros((64, 8, 2), np.uint32), np.zeros((64, 0, 256), np.float32),
-                      np.zeros(64, np.int32), greedy=True, fz=fz)
+                      arm, greedy=True, fz=fz)
             x = jax.device_get(tree(fz, tk[i:i + 64], lg[i:i + 64]))
             got["planner"] += list(r[0])
             qs[name].append(np.where(x["ok"], x["q"], np.nan))
@@ -324,7 +327,7 @@ def test(a, out):
     p = report["planner"]
     report["passed"] = bool(p["share"] >= 0.10 and p["ci95"][0] > 0)
     print("MARK 1 (planner A gives away at least 10% less, interval above 0):", "PASSED" if report["passed"] else "FAILED", flush=True)
-    (out / "test.json").write_text(json.dumps(report, indent=1))
+    (out / (a.report or "test.json")).write_text(json.dumps(report, indent=1))
 
 
 def main():
@@ -335,6 +338,9 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--planner", default=str(paths.RUNS / "plan_wins/A.npz"))
     ap.add_argument("--check", default=str(paths.EVAL / "longer"), help="step 3d's positions.json and labels.json")
+    ap.add_argument("--planner-new", help="test: a planner that reads the new judge (step 4b); planner A keeps the old one")
+    ap.add_argument("--judge", help="test: the new judge's weights (default: <out>/judge.npz)")
+    ap.add_argument("--report", help="test: file name for the result (default test.json)")
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--roots", type=int, default=300000)
     ap.add_argument("--nodes", type=int, default=30000)

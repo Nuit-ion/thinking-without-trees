@@ -29,7 +29,7 @@ LADDER = {100: 0, 300: 151, 1000: 476, 3000: 906, 10000: 1200}
 DEFAULTS = dict(arms={"A": [0, False, "planner/none.npz"], "C": [8, True, "planner/kept.npz"]}, rounds=1000, lessons=60_000, window=8,
                 batch=64, epochs=2, lr=1e-4, temperature=0.25, lam=0.97, clip=0.2, max_kl=0.02, critic_weight=0.25, critic_rounds=1,
                 duels=0.5, starts="rl/starts_tactics.epd", sf_scores={"300": 0.75, "1000": 0.5, "3000": 0.2, "10000": 0.08},
-                base="rl_long/last.keras", imagination="imagine_gpu/winner", seed=0)
+                base="rl_long/last.keras", imagination="imagine_gpu/winner", seed=0, valuer=None)
 
 
 class Table:
@@ -44,9 +44,9 @@ class Table:
         self.n += 1
         fen, flip = kind[self.rng.integers(len(kind))], bool(self.rng.integers(2))
         if self.rng.random() < self.cfg["duels"]:
-            self.who[i] = (int(flip), int(not flip))                  # arm of White, arm of Black
+            self.who[i] = (int(flip), int(not flip)) if len(self.cfg["arms"]) > 1 else (0, 0)   # arm of White, arm of Black; one arm: itself
             return {"fen": fen, "white": True, "nodes": 0}
-        arm, levels = int(self.rng.integers(2)), sorted(self.score)
+        arm, levels = int(self.rng.integers(len(self.cfg["arms"]))), sorted(self.score)
         w = np.exp(-0.5 * ((np.array([self.score[n] for n in levels]) - 0.5) / 0.15) ** 2) + 0.02
         self.who[i] = (arm, arm)
         return {"fen": fen, "white": flip, "nodes": int(self.rng.choice(levels, p=w / w.sum()))}
@@ -100,7 +100,8 @@ def main():
     assert all(starts)
     table = Table(cfg, starts, rng, state["scores"])
     L = PlanLearner(paths.RUNS / cfg["base"], paths.RUNS / cfg["imagination"], {n: (*cfg["arms"][n][:2], weights[n]) for n in names},
-                    a.precision, cfg["temperature"], cfg["lr"], cfg["clip"], cfg["critic_weight"], seed=cfg["seed"] + state["round"])
+                    a.precision, cfg["temperature"], cfg["lr"], cfg["clip"], cfg["critic_weight"], seed=cfg["seed"] + state["round"],
+                    valuer=cfg["valuer"] and str(paths.DATA / cfg["valuer"]))
     tree = L._jax.tree
     if a.resume and (run / "optimizer.npz").exists():
         z, (flat, shape) = np.load(run / "optimizer.npz"), tree.flatten(L.opt)
