@@ -102,6 +102,9 @@ def grow(a, out):
     rows = {k: [] for k in ("root", "depth", "path", "fen")}
     toks, games_of = [], []
     for i in range(0, len(roots), B):
+        if a.grow_minutes and time.time() - t > 60 * a.grow_minutes:
+            print(f"  out of time: keeping the first {i} roots", flush=True)
+            break
         part = roots[i:i + B]
         bs = [board(f, m) for _, f, m in part]
         tk, lg = tokens_of(bs), legal_ids(bs)
@@ -337,6 +340,7 @@ def main():
     ap.add_argument("--nodes", type=int, default=30000)
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--minutes", type=float, default=60)
+    ap.add_argument("--grow-minutes", type=float, default=0, help="grow: stop after this long and keep what is grown")
     ap.add_argument("--batch", type=int, default=1024)
     ap.add_argument("--lr", type=float, default=3e-5)
     ap.add_argument("--every", type=int, default=1000)

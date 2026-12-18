@@ -9,9 +9,11 @@
 
     python cloud/dreams.py match                     step 3b: the planner against the rule, 600 games
 
+    python cloud/dreams.py judge                     step 4: a second judge for the dreams; test, then the match
+
     python cloud/dreams.py wins                      step 3c: both planners learn from winning; check, go on or stop, final matches
 
-run, bench, planner, match and wins switch the machine off when finished, after an error, or after their time limit.
+run, bench, planner, match, wins and judge switch the machine off when finished, after an error, or after their time limit.
 """
 from __future__ import annotations
 
@@ -179,6 +181,34 @@ def wins(first, second, check_openings, final_openings):
         say(f"saved {out} ({out.stat().st_size / 1e6:.0f} MB)")
 
 
+def judge(roots, nodes, grow, label, train, games):
+    """Step 4: grow dreams, Stockfish values their boards, train the second judge, test it (mark 1), and if it passes, the match (mark 2)."""
+    out = DATA / "judge"
+    tj = [PY, "scripts/train_judge.py"]
+    common = ["--out", out, "--precision", "mixed_bfloat16"]
+    try:
+        ok = sh([*tj, "grow", *common, "--roots", roots, "--grow-minutes", grow], grow + 15)
+        ok = ok and sh([*tj, "label", *common, "--minutes", label, "--nodes", nodes, "--workers", WORKERS], label + 15)
+        ok = ok and sh([*tj, "train", *common, "--minutes", train], train + 20)
+        ok = ok and sh([*tj, "test", *common], 40)
+        t = out / "test.json"
+        passed = ok and t.exists() and json.loads(t.read_text())["passed"]
+        say("MARK 1", "passed" if passed else "failed or not reached")
+        if passed and games:
+            a = f"none={DATA / 'runs/plan_wins/A.npz'}"
+            ok = sh([PY, "scripts/duel_planners.py", "--name", "judge_match", "--new", a, "--old", a, "--valuer", out / "judge.npz",
+                     "--n-openings", games // 2, "--mark", 20, "--workers", WORKERS, "--group", 32, "--max-groups", 8,
+                     "--precision", "mixed_bfloat16"], 75)
+        return ok
+    finally:
+        z_out = ROOT / "judge_results.zip"
+        with zipfile.ZipFile(z_out, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in [*(out / n for n in ("judge.npz", "log.jsonl", "test.json", "labels.npy")), *(DATA / "matches/judge_match").glob("*")]:
+                if f.exists():
+                    z.write(f, f.relative_to(DATA))
+        say(f"saved {z_out} ({z_out.stat().st_size / 1e6:.0f} MB)")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
@@ -204,7 +234,15 @@ if __name__ == "__main__":
     v.add_argument("--check-openings", type=int, default=300)
     v.add_argument("--final-openings", type=int, default=500)
     v.add_argument("--max-minutes", type=float, default=296)
-    for q in (b, r, p, t, v):
+    j = sub.add_parser("judge")
+    j.add_argument("--roots", type=int, default=100000)
+    j.add_argument("--nodes", type=int, default=30000)
+    j.add_argument("--grow", type=float, default=30)
+    j.add_argument("--label", type=float, default=95)
+    j.add_argument("--train", type=float, default=100)
+    j.add_argument("--games", type=int, default=1000)
+    j.add_argument("--max-minutes", type=float, default=320)
+    for q in (b, r, p, t, v, j):
         q.add_argument("--keep-on", action="store_true")
     a = ap.parse_args()
     if a.what == "bundle":
@@ -218,6 +256,8 @@ if __name__ == "__main__":
         on_machine(a.max_minutes, a.keep_on, lambda: bench(a.group))
     elif a.what == "wins":
         on_machine(a.max_minutes, a.keep_on, lambda: wins(a.first, a.second, a.check_openings, a.final_openings))
+    elif a.what == "judge":
+        on_machine(a.max_minutes, a.keep_on, lambda: judge(a.roots, a.nodes, a.grow, a.label, a.train, a.games))
     elif a.what == "match":
         on_machine(a.max_minutes, a.keep_on, lambda: match(a.version))
     elif a.what == "planner":
