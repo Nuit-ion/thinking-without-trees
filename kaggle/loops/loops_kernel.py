@@ -39,7 +39,7 @@ for f, to in [("last.keras", "runs/rl_long"), ("A.npz", "runs/plan_wins"), ("sta
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess", "keras==3.16.0"], check=True)
 sf = "/kaggle/working/sf"
 subprocess.run(f"mkdir -p {sf} && cd {sf} && wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
-               "stockfish-linux-x86-64-avx2.tar.gz -O sf.tgz && tar xzf sf.tgz && rm sf.tgz", shell=True, check=True)
+               "stockfish-linux-x86-64-universal.tar.gz -O sf.tgz && tar xzf sf.tgz && rm sf.tgz", shell=True, check=True)
 engine = [p for p in glob.glob(f"{sf}/**/stockfish*", recursive=True) if os.path.isfile(p) and os.path.getsize(p) > 1e6][0]
 os.chmod(engine, 0o755)
 env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3", "STOCKFISH": engine, "CHESSR_DATA": data,
