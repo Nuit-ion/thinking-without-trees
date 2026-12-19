@@ -502,3 +502,34 @@ The practice rating against Stockfish drifted from about 490 to about 525, withi
 **Mark 1 failed**; no match was played. The more accurate judge does not help the planner, not even after it relearns with it;
 it leans the other way. A more accurate win chance on average is not the same as seeing the collapses: the next question is
 whether the new judge sees the danger in step 3d's 94 collapses, which costs no training.
+
+## Step 5: dream loops — the planner chooses where to dream next (plan, 2026-12-19, written before any training)
+
+The user's design. Today the planner sees one dream of a fixed shape (4 candidates, 2 replies each, our best move after each
+reply: 21 boards) and chooses. Now the dream runs in **loops**:
+
+1. **Loop 0:** the dream as today; the judge values its boards, the planner reads them and scores the candidates.
+2. **Each further loop:** the planner chooses one dream ending (a "leaf": a board at the end of a line, not yet continued)
+   to dream further. From there the imagination plays the opponent's 2 most likely replies and our best move after each:
+   4 new boards and 2 new leaves. The judge values them; the line's outcome is updated (the opponent picks the reply that is
+   worst for us), so the candidate it belongs to may look better or worse now; the planner reads everything again.
+3. After the chosen number of loops **k**, the planner picks the move.
+
+What it can learn: where to look (which line is worth a closer look) and how to weigh what it found. The choice of where
+to look starts as a plain habit: continue the line that currently decides the score of the candidate it likes best. A
+small loop module (2 transformer blocks reading every board so far) learns corrections to that habit and to the candidate
+scores; its outputs start at zero, so at the start the planner plays exactly as planner A, with the deeper outcomes.
+It is a small learned look-ahead: k extensions of 4 boards, chosen by the network, all in its own pictures; no search
+over the real rules.
+
+- **Start:** planner A (`plan_wins/A.npz`), the old judge (step 4's did not help), the imagination as is, all frozen except
+  the planner and the loop module.
+- **Learning:** from winning, as in step 3c (games against Stockfish at matched strength and against itself); k drawn
+  from 2, 4 and 8 per batch of moves, so it learns to use few and many loops. Where it looked and which move it played are
+  both its choices and both learn from the result.
+- **Where:** Kaggle's free GPU hours (reset 2026-12-19).
+
+**Marks** (1,000 games each: 500 openings, both colours, best choice always):
+1. **Decides:** the looped planner at k = 4 against planner A: at least +20 Elo, with the whole 95% interval above 0.
+2. **More dreaming, more strength:** the same looped planner at k = 8 against itself at k = 2: at least +20 Elo, with the
+   whole 95% interval above 0. Only this mark says that the loops themselves scale.

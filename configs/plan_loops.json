@@ -1,0 +1,1 @@
+{"start": "plan_wins/A.npz", "ks": [2, 4, 8], "max_loops": 8, "temperature": 0.15, "lr": 3e-5}

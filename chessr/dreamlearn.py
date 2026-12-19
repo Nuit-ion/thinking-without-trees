@@ -193,9 +193,10 @@ class DreamLearner:
             move = jnp.take_along_axis(legal, pick[:, None], 1)[:, 0].astype(jnp.int16)
             return move, jnp.exp(pi).astype(jnp.float16), value.astype(jnp.float32), v0.astype(jnp.float32), h, q, slot
 
-        def tree(tv, fz, tokens, legal, twice):
+        def tree(tv, fz, tokens, legal, twice, leaves=False):
             """The same dream, every board of it: what chessr/planner.py reads. Boards in the order root, after each
-            candidate (L), after each reply (L R), after the best move from there (L R)."""
+            candidate (L), after each reply (L R), after the best move from there (L R). leaves=True adds what `extend`
+            needs to dream on from each of the L R line endings (step 5)."""
             n, L, R = tokens.shape[0], lines, replies
             assert plies == 3
 
@@ -225,7 +226,7 @@ class DreamLearner:
             tw = rep(rep(twice, L), R)
             z, lg, v2, over2, _, _, f2 = see(rep(z, R), rr.reshape(-1), tw)
             best = lg.argmax(-1)
-            z, _, v3, over3, _, _, f3 = see(z, best, tw)
+            z, lg3, v3, over3, _, _, f3 = see(z, best, tw)
             there2, there3 = real.reshape(-1), real.reshape(-1) & ~over2
             a, b, c = 1 - v1, v2, jnp.where(over2, v2, 1 - v3)                    # for the player
             end = jnp.where(there2, c, jnp.inf).reshape(n * L, R).min(-1)
@@ -234,7 +235,10 @@ class DreamLearner:
             def row(*x):
                 return jnp.concatenate([y.reshape(n, -1) for y in x], 1)
             feat = jnp.concatenate([f.reshape(n, -1, *f.shape[1:]) for f in (f0, f1, f2, f3)], 1)
-            return {"feat": feat, "value": row(wp(v0), a, b, 1 - v3), "there": row(jnp.ones(n, bool), ok, there2, there3),
+            more = {} if not leaves else {"leaf_z": z.reshape(n, L * R, *z.shape[1:]), "leaf_lg": lg3.reshape(n, L * R, -1),
+                                          "leaf_tw": tw.reshape(n, L * R, *tw.shape[1:]), "leaf_out": jnp.where(there2, c, jnp.inf).reshape(n, L * R),
+                                          "leaf_alive": (there3 & ~over3).reshape(n, L * R)}
+            return more | {"feat": feat, "value": row(wp(v0), a, b, 1 - v3), "there": row(jnp.ones(n, bool), ok, there2, there3),
                     "over": row(jnp.zeros(n, bool), over1, over2, over3), "logp": jnp.where(ok, top, 0.0), "q": jnp.where(ok, q, 0.0),
                     "ok": ok, "move": jnp.where(ok, mv, -1), "after": h.reshape(n, L, 2),
                     "replies": rr.reshape(n, L, R).astype(jnp.int32), "best": best.reshape(n, L, R).astype(jnp.int32)}
@@ -285,7 +289,30 @@ class DreamLearner:
             if half:
                 scale = jnp.where(ok, jnp.where(good >= 500, jnp.minimum(scale * 2, 2.0 ** 24), scale), jnp.maximum(scale / 2, 1.0))
             return tv, (mu, nu, jnp.where(ok, t1, t), scale, jnp.where(good >= 500, 0, good)), {**m, "grad": norm}
-        self._act, self._train, self.imagined, self.tree = act, train, imagined, tree
+        def see_(tv, fz, z, mv, tw):
+            """As tree's see: the picture after a move, and the judge's last state on it."""
+            z, lg, v, over, k, h = picture(tv, fz, z, mv, tw)
+            legal = (net(fz, "read", z)["legal"] > 0).astype(jnp.float32)
+            return z, lg, v, over, k, h, judge.stateless_call(tv, [], [z, legal])[0]["feat"]
+
+        def extend(tv, fz, z, lg, tw):
+            """Dream on from line endings (step 5): z, lg, tw of one ending per row, the opponent to move. The R most
+            likely replies and our best move after each: boards (m, R) after the reply and after our move, their win
+            chances for the player, the outcome of each reply for the player (inf where there is no such reply), and
+            the new endings."""
+            m, R = z.shape[0], replies
+            _, rr = jax.lax.top_k(lg, R)
+            there = jnp.arange(R)[None] < jnp.isfinite(lg).sum(-1)[:, None]
+            tw = jnp.repeat(tw, R, 0)
+            z4, lg4, v4, over4, _, _, f4 = see_(tv, fz, jnp.repeat(z, R, 0), rr.reshape(-1), tw)
+            z5, lg5, v5, over5, _, _, f5 = see_(tv, fz, z4, lg4.argmax(-1), tw)
+            r = lambda x: x.reshape(m, R, *x.shape[1:])
+            over4, over5, v4, v5 = r(over4), r(over5), r(v4), r(v5)
+            return {"feat": jnp.concatenate([r(f4), r(f5)], 1), "value": jnp.concatenate([v4, 1 - v5], 1),
+                    "there": jnp.concatenate([there, there & ~over4], 1), "over": jnp.concatenate([over4, over5], 1),
+                    "out": jnp.where(there, jnp.where(over4, v4, 1 - v5), jnp.inf), "alive": there & ~over4 & ~over5,
+                    "z": r(z5), "lg": r(lg5), "tw": r(tw)}
+        self._act, self._train, self.imagined, self.tree, self.extend = act, train, imagined, tree, extend
         self.net, self.mask_of, self.wp = net, mask_of, wp
 
     # ------------------------------------------------------------------ playing
