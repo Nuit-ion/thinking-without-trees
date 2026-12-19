@@ -53,7 +53,7 @@ def run(plan):
         tmp = Path(tmp)
         code = (ROOT / "kaggle/loops/loops_kernel.py").read_text()
         assert code.count("PLAN = {}") == 1
-        (tmp / "loops_kernel.py").write_text(code.replace("PLAN = {}", f"PLAN = {json.dumps(p)}"))
+        (tmp / "loops_kernel.py").write_text(code.replace("PLAN = {}", f"PLAN = {p!r}"))
         (tmp / "kernel-metadata.json").write_text(json.dumps({
             "id": "yousifion/" + title.replace(" ", "-"), "title": title, "code_file": "loops_kernel.py", "language": "python",
             "kernel_type": "script", "is_private": "true", "enable_gpu": str(gpu).lower(), "enable_tpu": "false",
