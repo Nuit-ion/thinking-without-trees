@@ -72,7 +72,7 @@ end = T0 + 3600 * PLAN["hours"]
 for _ in range(3):                        # goes on from the last saved round if it breaks
     left = (end - time.time()) / 3600
     if left < 0.1 or run("train_plan_loops.py", ["--config", f"{root}/configs/plan_loops.json", "--run", "plan_loops", "--resume",
-                                                 "--precision", PLAN["precision"], "--workers", W, "--max-hours", round(left, 3)],
+                                                 "--precision", PLAN["precision"], "--workers", W, "--group", PLAN.get("group", 32), "--max-hours", round(left, 3)],
                          60 * left + 15) == 0:
         break
 new, a = f"{data}/runs/plan_loops/L.npz", f"{data}/runs/plan_wins/A.npz"
