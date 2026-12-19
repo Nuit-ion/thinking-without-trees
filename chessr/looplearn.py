@@ -18,16 +18,18 @@ from .planner import Plan
 from .rl import gae
 
 KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")                      # the dream (loop 0), as planner A reads it
+LOGS = ("pg", "critic", "kl", "clipped", "critic_error")
 LOOPED = ("n_value", "n_there", "n_over", "n_cand", "n_pooled", "e_out", "e_alive", "e_cand", "parent", "done", "k")
 
 
 class LoopLearner:
     def __init__(self, base, imagination, arms: dict, precision: str = "float32", temperature: float = 0.25, look_temperature: float = 1.0,
-                 lr: float = 1e-4, clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, K: int = 8):
-        """arms: name -> path of its npz."""
+                 lr: float = 1e-4, clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, K: int = 8,
+                 micro: int = 4):
+        """arms: name -> path of its npz. micro: windows learned from at once (memory: about 0.06 GB per move on a GPU)."""
         import jax
         import jax.numpy as jnp
-        self._jax, self.names, self.K = jax, list(arms), K
+        self._jax, self.names, self.K, self.micro = jax, list(arms), K, micro
         self.m = m = DreamLearner(base, imagination, precision, seed=seed)
         self.key = jax.random.PRNGKey(seed + 1)
         S, backup, q_of, state, claims = make(jnp, K)
@@ -174,9 +176,21 @@ class LoopLearner:
                                               "clipped": mean((jnp.abs(ratio - 1) > clip).astype(jnp.float32)),
                                               "critic_error": jnp.sqrt(mean((jax.nn.sigmoid(c) - flat["ret"]) ** 2))}
 
-        def train(p, opt, n, b):
-            (_, log), g = jax.value_and_grad(loss_fn, has_aux=True)(p, n, b)
-            g = [x.astype(jnp.float32) if own else jnp.zeros_like(x, jnp.float32) for x, own in zip(g, self.learns[n])]
+        def train(p, opt, n, b, micro):
+            # Each lesson is read K + 1 times, so a whole batch at once does not fit on a GPU: learn from pieces of at most
+            # `micro` windows and add up what each piece says, weighted by its moves (the same step as the whole batch).
+            W = b["real"].shape[0]
+            size = max(d for d in range(1, min(micro, W) + 1) if W % d == 0)
+            pieces = {k_: v.reshape(W // size, size, *v.shape[1:]) for k_, v in b.items()}
+            total = jnp.maximum(b["real"].sum(), 1).astype(jnp.float32)
+
+            def piece(acc, bc):
+                (_, log), g = jax.value_and_grad(loss_fn, has_aux=True)(p, n, bc)
+                w = bc["real"].sum().astype(jnp.float32) / total
+                return jax.tree.map(lambda a, x: a + w * x.astype(jnp.float32), acc, (g, log)), None
+            zero = ([jnp.zeros_like(x, jnp.float32) for x in p], {k_: jnp.zeros((), jnp.float32) for k_ in LOGS})
+            (g, log), _ = jax.lax.scan(piece, zero, pieces)
+            g = [x if own else jnp.zeros_like(x) for x, own in zip(g, self.learns[n])]
             norm = jnp.sqrt(sum(jnp.vdot(x, x) for x in g))
             g = [x * jnp.minimum(1.0, 1.0 / (norm + 1e-9)) for x in g]
             mu, nu, t = opt
@@ -185,7 +199,7 @@ class LoopLearner:
             c1, c2, rate = 1 - 0.9 ** t, 1 - 0.99 ** t, lr * jnp.minimum(1.0, t / max(warmup, 1))
             p = [x - rate * u / c1 / (jnp.sqrt(v / c2) + 1e-8) if own else x for x, u, v, own in zip(p, mu, nu, self.learns[n])]
             return p, (mu, nu, t), {**log, "grad": norm}
-        self._train = jax.jit(train, static_argnums=2)
+        self._train = jax.jit(train, static_argnums=(2, 4))
 
     def act(self, n: str, k: int, tokens, legal, twice, greedy=False):
         """Arm n with k loops on every row: move, slot, log probability of all its choices, forecast, entropy, hash after
@@ -202,7 +216,7 @@ class LoopLearner:
             order = rng.permutation(len(w))
             for i in range(0, len(order) - batch + 1, batch):
                 b = {k: v[order[i:i + batch]] for k, v in data.items()}
-                self.params[n], self.opt[n], m = self._train(self.params[n], self.opt[n], n, b)
+                self.params[n], self.opt[n], m = self._train(self.params[n], self.opt[n], n, b, self.micro)
                 log.append({k: float(v) for k, v in m.items()})
                 if len(log) >= 10 and np.mean([x["kl"] for x in log[-10:]]) > max_kl:
                     stop = True

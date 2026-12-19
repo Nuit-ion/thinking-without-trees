@@ -27,7 +27,7 @@ import numpy as np  # noqa: E402
 from chessr import paths  # noqa: E402
 from train_plan_wins import practice_elo  # noqa: E402
 
-DEFAULTS = dict(start="plan_wins/A.npz", ks=[2, 4, 8], max_loops=8, rounds=1000, lessons=40_000, window=8, batch=64, epochs=2,
+DEFAULTS = dict(start="plan_wins/A.npz", ks=[2, 4, 8], max_loops=8, rounds=1000, lessons=40_000, window=8, batch=64, micro=4, epochs=2,
                 lr=3e-5, temperature=0.15, look_temperature=1.0, lam=0.97, clip=0.2, max_kl=0.02, critic_weight=0.25, critic_rounds=1,
                 duels=0.5, starts="rl/starts_tactics.epd", sf_scores={"300": 0.75, "1000": 0.5, "3000": 0.2, "10000": 0.08},
                 base="rl_long/last.keras", imagination="imagine_gpu/winner", seed=0)
@@ -86,7 +86,7 @@ def main():
     assert all(starts)
     table = Table(cfg, starts, rng, state["scores"])
     Lr = LoopLearner(paths.RUNS / cfg["base"], paths.RUNS / cfg["imagination"], {"L": weights}, a.precision, cfg["temperature"],
-                     cfg["look_temperature"], cfg["lr"], cfg["clip"], cfg["critic_weight"], seed=cfg["seed"] + state["round"], K=cfg["max_loops"])
+                     cfg["look_temperature"], cfg["lr"], cfg["clip"], cfg["critic_weight"], seed=cfg["seed"] + state["round"], K=cfg["max_loops"], micro=cfg["micro"])
     tree = Lr._jax.tree
     if a.resume and (run / "optimizer.npz").exists():
         z, (flat, shape) = np.load(run / "optimizer.npz"), tree.flatten(Lr.opt["L"])
@@ -119,9 +119,11 @@ def main():
                 table.seen(g)
                 memory.forget(g["uid"])
                 games.append(g)
-            want = 1000 if a.bench else cfg["lessons"]
+            want, warm = (3000 if a.bench else cfg["lessons"]), None
             while sum(len(g) for _, g, _ in rec.done) < want:
                 positions += arena.run(pick, 8, on_game=on_game)["positions"]
+                if warm is None and sum(len(g) for _, g, _ in rec.done) >= 1000:
+                    warm = (time.time(), positions)                         # every number of loops compiled by now
             t2 = time.time()
             s = rec.windows(0, cfg["lam"])
             w = s["real"]
@@ -133,8 +135,11 @@ def main():
             del s
             t3 = time.time()
             if a.bench:
-                print(f"BENCH playing {positions / (t2 - t1):.0f} moves/s with compiling; learning {up['lessons'] * cfg['epochs'] / (t3 - t2):.0f} "
-                      f"lessons/s with compiling", flush=True)
+                after = (positions - warm[1]) / max(t2 - warm[0], 1e-9) if warm else float("nan")
+                mem = (Lr._jax.devices()[0].memory_stats() or {}).get("peak_bytes_in_use", 0) / 2**30
+                print(f"BENCH playing {positions / (t2 - t1):.0f} moves/s with compiling, {after:.1f} moves/s after; learning "
+                      f"{up['lessons'] * cfg['epochs'] / (t3 - t2):.0f} lessons/s with compiling ({up['updates']} updates); "
+                      f"peak memory {mem:.1f} GiB", flush=True)
                 break
             sf = [(g["nodes"], g["score"]) for g in games if g["nodes"]]
             why = Counter(g["reason"] for g in games)

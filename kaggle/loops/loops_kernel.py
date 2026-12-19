@@ -61,8 +61,15 @@ def run(script, args, minutes):
     return rc
 
 
+if PLAN.get("bench"):                       # speed and one full-size learning step on this machine, then stop
+    run("train_plan_loops.py", ["--config", f"{root}/configs/plan_loops.json", "--run", "plan_loops_bench", "--bench",
+                                "--precision", PLAN["precision"], "--workers", W], 50)
+    for d in ("code", "sf", "data"):
+        shutil.rmtree(f"/kaggle/working/{d}", ignore_errors=True)
+    say("done")
+    sys.exit(0)
 end = T0 + 3600 * PLAN["hours"]
-for _ in range(3):                          # goes on from the last saved round if it breaks
+for _ in range(3):                        # goes on from the last saved round if it breaks
     left = (end - time.time()) / 3600
     if left < 0.1 or run("train_plan_loops.py", ["--config", f"{root}/configs/plan_loops.json", "--run", "plan_loops", "--resume",
                                                  "--precision", PLAN["precision"], "--workers", W, "--max-hours", round(left, 3)],

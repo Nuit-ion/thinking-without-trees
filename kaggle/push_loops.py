@@ -17,6 +17,7 @@ SET = "yousifion/chessr-loops"
 D = ROOT / "data"
 PLANS = {   # what the job does, and its hard limit in minutes
     "gpu": (dict(precision="float32", hours=6.0, games=1000, groups=4, workers=3, match_minutes=150), 720),
+    "bench": (dict(precision="float32", hours=0, games=0, groups=4, workers=3, match_minutes=0, bench=True), 60),
     "rehearse": (dict(precision="float32", hours=0.05, games=0, groups=1, workers=2, match_minutes=20), 60),
 }
 
@@ -46,7 +47,7 @@ def data():
 
 def run(plan):
     p, limit = PLANS[plan]
-    gpu = plan == "gpu"
+    gpu = plan in ("gpu", "bench")
     title = f"chessr loops {plan}"
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
