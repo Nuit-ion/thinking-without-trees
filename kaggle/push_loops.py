@@ -18,6 +18,8 @@ D = ROOT / "data"
 PLANS = {   # what the job does, and its hard limit in minutes
     "gpu": (dict(precision="float32", hours=6.0, games=1000, groups=4, workers=3, match_minutes=150, group=64), 720),
     "bench": (dict(precision="float32", hours=0, games=0, groups=4, workers=3, match_minutes=0, bench=True), 60),
+    "match": (dict(precision="float32", hours=0, games=1000, groups=4, workers=3, match_minutes=330, trained=True,
+                   matches=["loops_8_vs_2"]), 360),
     "rehearse": (dict(precision="float32", hours=0.05, games=0, groups=1, workers=2, match_minutes=20), 60),
 }
 
@@ -38,6 +40,8 @@ def data():
         for f in ("config.json", "step.weights.h5", "read.weights.h5", "check.weights.h5"):     # the imagination; every file at the top
             shutil.copy(D / "runs/imagine_gpu/winner" / f, tmp)
         shutil.copy(D / "runs/plan_wins/A.npz", tmp)
+        if (D / "runs/plan_loops/L.npz").exists():                   # the trained looped planner, for matches only
+            shutil.copy(D / "runs/plan_loops/L.npz", tmp)
         shutil.copy(D / "rl/starts_tactics.epd", tmp)
         shutil.copy(D / "eval/book_10ply.epd", tmp)
         (tmp / "dataset-metadata.json").write_text(json.dumps({"title": "chessr loops", "id": SET, "licenses": [{"name": "CC0-1.0"}]}))
@@ -47,7 +51,7 @@ def data():
 
 def run(plan):
     p, limit = PLANS[plan]
-    gpu = plan in ("gpu", "bench")
+    gpu = plan in ("gpu", "bench", "match")
     title = f"chessr loops {plan}"
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)

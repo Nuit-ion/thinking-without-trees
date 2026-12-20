@@ -36,6 +36,9 @@ for f, to in [("last.keras", "runs/rl_long"), ("A.npz", "runs/plan_wins"), ("sta
               *[(f, "runs/imagine_gpu/winner") for f in ("config.json", "step.weights.h5", "read.weights.h5", "check.weights.h5")]]:
     os.makedirs(f"{data}/{to}", exist_ok=True)
     shutil.copy(f"{src}/{f}", f"{data}/{to}/{f}")
+if PLAN.get("trained"):                     # a planner already trained (L.npz in the dataset): matches only
+    os.makedirs(f"{data}/runs/plan_loops", exist_ok=True)
+    shutil.copy(f"{src}/L.npz", f"{data}/runs/plan_loops/L.npz")
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess", "keras==3.16.0"], check=True)
 sf = "/kaggle/working/sf"
 subprocess.run(f"mkdir -p {sf} && cd {sf} && wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
@@ -79,8 +82,9 @@ new, a = f"{data}/runs/plan_loops/L.npz", f"{data}/runs/plan_wins/A.npz"
 common = ["--openings", f"{data}/eval/book_10ply.epd", "--n-openings", PLAN["games"] // 2, "--mark", 20, "--workers", W,
           "--group", 32, "--max-groups", PLAN["groups"], "--precision", PLAN["precision"]]
 if os.path.exists(new) and PLAN["games"]:
-    run("duel_loops.py", ["--name", "loops_vs_A", "--new", f"{new}:4", "--old", f"{a}:0", *common], PLAN["match_minutes"])
-    run("duel_loops.py", ["--name", "loops_8_vs_2", "--new", f"{new}:8", "--old", f"{new}:2", *common], PLAN["match_minutes"])
+    matches = {"loops_vs_A": (f"{new}:4", f"{a}:0"), "loops_8_vs_2": (f"{new}:8", f"{new}:2")}
+    for name in PLAN.get("matches", list(matches)):
+        run("duel_loops.py", ["--name", name, "--new", matches[name][0], "--old", matches[name][1], *common], PLAN["match_minutes"])
 for d in ("code", "sf"):
     shutil.rmtree(f"/kaggle/working/{d}", ignore_errors=True)
 os.remove(f"{data}/runs/plan_loops/optimizer.npz") if os.path.exists(f"{data}/runs/plan_loops/optimizer.npz") else None
