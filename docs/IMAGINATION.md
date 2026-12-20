@@ -550,3 +550,14 @@ Reading: with what it could learn in 7 rounds, dreaming further where the planne
 than planner A, which reads the fixed dream once. Seven rounds is little (planner A's gain came in its first 14 rounds,
 step 3c), and at 19 moves/s much more learning is not affordable on the free GPU.
 Output: data/kaggle/loops_gpu_v3/ (not committed).
+
+### Step 5, mark 2 (2026-12-21, Kaggle T4, match only)
+
+The same trained looped planner at k = 8 against itself at k = 2, 1,000 games (500 openings, both colours):
+**-73 Elo [-90, -55]**: mark 2 FAILED, and clearly the wrong way. Wins 20%, draws 40%.
+
+Reading: more dreaming makes it weaker, not stronger. This agrees with step 3d (longer fixed dreams gave away more):
+every extra loop adds dreamt boards that the judge values imperfectly, and the outcome backs up by the worst reply, so
+the more lines it dreams the more likely one false alarm pushes it off a good move. The planner did not learn to
+discount them in 7 rounds. Dreaming further only pays once the values of deep dreamt boards are trustworthy (or the
+backup stops taking the single worst one at face value). Output: data/kaggle/loops_match/ (not committed).
