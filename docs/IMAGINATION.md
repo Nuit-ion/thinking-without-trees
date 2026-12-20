@@ -533,3 +533,20 @@ over the real rules.
 1. **Decides:** the looped planner at k = 4 against planner A: at least +20 Elo, with the whole 95% interval above 0.
 2. **More dreaming, more strength:** the same looped planner at k = 8 against itself at k = 2: at least +20 Elo, with the
    whole 95% interval above 0. Only this mark says that the loops themselves scale.
+
+### Step 5 result (2026-12-20, Kaggle T4, free hours)
+
+The first run stopped three times: one learning step over a batch of 512 moves needed about 30 GB (each move is reread
+once per loop and once for the move). Learning now goes through the batch in pieces of 4 windows and adds them up (the
+same step, checked: same gradient; peak 3.3 GB). The play speed is about 19 moves/s on one T4 (32 or 64 games per
+group made no difference), so 4.8 hours of learning gave 7 rounds, 3,202 games, 282,410 moves learned from.
+
+- **Practice:** practice Elo 494, 466, 510, 472, 504, 515, 514 per round: flat, about where planner A was in its own
+  practice. The forecast error fell from 0.194 to 0.173; the policy entropy stayed at about 0.47.
+- **Mark 1 FAILED:** looped planner at k = 4 against planner A, 1,000 games: **+3 Elo [-14, +20]**. Wins 32%, draws 37%.
+- **Mark 2 not decided:** k = 8 against k = 2 ran out of the job's time after 593 of 1,000 games. No Elo is quoted.
+
+Reading: with what it could learn in 7 rounds, dreaming further where the planner chooses does not make it stronger
+than planner A, which reads the fixed dream once. Seven rounds is little (planner A's gain came in its first 14 rounds,
+step 3c), and at 19 moves/s much more learning is not affordable on the free GPU.
+Output: data/kaggle/loops_gpu_v3/ (not committed).
