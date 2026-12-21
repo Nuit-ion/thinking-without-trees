@@ -162,6 +162,7 @@ def test_a_fair_dream_takes_the_worst_reply_after_our_best_answer():
     for R, A in ((2, 1), (3, 3)):
         m = DreamLearner(BASE, RUN, replies=R, answers=A)
         res[R] = jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice))
+        assert not res[R]["line"][..., 2].any()                       # one judge: nobody to disagree with
 
     def levels(x, R, A, *k):                                          # after our move, after the reply, after our answer
         return [[v[:, 1:5], v[:, 5:5 + 4 * R].reshape(n, 4, R), v[:, 5 + 4 * R:].reshape(n, 4, R, A)] for v in (x[i] for i in k)]
@@ -200,5 +201,5 @@ def test_a_planner_keeps_what_it_knows_when_its_dream_gets_wider():
     assert B == 1 + 4 + 12 + 36
     x = {"seen": rng.normal(size=(2, B, 4, 256)).astype(np.float32), "value": rng.random((2, B)).astype(np.float32), "there": np.ones((2, B), bool),
          "over": np.zeros((2, B), bool), "logp": -np.ones((2, 4), np.float32), "q": rng.random((2, 4)).astype(np.float32), "ok": np.ones((2, 4), bool),
-         "line": rng.normal(size=(2, B, 2)).astype(np.float32)}
+         "line": rng.normal(size=(2, B, 3)).astype(np.float32)}
     np.testing.assert_allclose(new(x)[0], new({**x, "line": 0 * x["line"]})[0])                             # new facts count for nothing yet

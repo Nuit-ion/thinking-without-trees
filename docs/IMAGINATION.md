@@ -608,7 +608,8 @@ that of a slip of ours. With the simple rule and nothing trained, 3 replies and 
    makes of it, a candidate what its worst reply leaves us (`DreamLearner(replies=3, answers=3)`).
 2. **The judge:** step 4's (`data/judge_l4/judge/judge.npz`) values the dreamt boards. Which moves the dream follows stays the old judge's say.
 3. **The planner** starts as planner A (`Plan(answers=3)`, `widen`) and reads all 53 boards. New for it: which answer a board shows,
-   how likely the dream found the move that led there, and how far the board is from deciding its candidate's outcome. All three start
+   how likely the dream found the move that led there, how far the board is from deciding its candidate's outcome, and how much the
+   two judges disagree about it (on real boards their error is three times as large where they disagree most). All of this starts
    without any influence. How it reads a single board stays as planner A learned it.
 4. **It learns twice**, as planner A did: from Stockfish's values of 800,000 positions of our own games (as step 3b,
    `scripts/train_fair.py`), then from winning (as step 3c, `scripts/train_plan_wins.py --config configs/fair_wins.json`).
@@ -625,3 +626,21 @@ that of a slip of ours. With the simple rule and nothing trained, 3 replies and 
    wins, no match (`--mark 2`).
 3. **Decides:** the new player against today's best, 1,000 games: at least +40 Elo, with the whole interval above 0
    (`scripts/duel_planners.py --dream 3,3`).
+
+### Step 6, mark 1 (2026-12-22, Kaggle 2 x T4, 12 minutes): passed
+
+Nothing trained yet. The 2,000 positions of step 3d, in the imagination's own pictures, win chance given away per 100 moves:
+
+| | today's dream (2 replies, 1 answer) | fair dream (3 replies, 3 answers) |
+|---|---|---|
+| simple rule, today's judge | 1.86 | 1.64 |
+| simple rule, step 4's judge | 1.76 | **1.50** |
+| planner A, as it is | 1.52 | 1.35 |
+
+- *Mark 1, passed:* the simple rule on the new dream gives away 0.35 less than on today's [+0.11, +0.59]. Asked for: 0.25.
+- About a quarter of the gain on real boards (0.46) is lost in the pictures. The pictures themselves are good: on 6,374 dreamt boards from
+  held-out games step 4's judge says the same as about the real board to within 0.014 on average and without a lean to either side, and
+  the dream saw all 9 mates and one that was none.
+- Planner A was put on the new dream without any training (its judge changed as well): 0.18 less than at home [-0.03, +0.38], and
+  0.16 less than the rule there [+0.03, +0.29]. So what it learned carries over, and the lesson starts from there.
+- Speed on the two cards: 100 positions a second in half precision (38 in full), against 221 with today's dream.

@@ -199,41 +199,44 @@ class DreamLearner:
             """The same dream, every board of it: what chessr/planner.py reads. Boards in the order root, after each
             candidate (L), after each reply (L R), after each answer of ours (L R A). A candidate is worth what its worst
             reply leaves us, a reply what our best answer makes of it. line: for every board the log probability of the
-            move that led there / 3, and how far it is from deciding: the outcome of a reply above the worst one's, of an
-            answer below the best one's, of the judge's first look above the candidate's. leaves=True adds what `extend`
-            needs to dream on from each of the L R line endings (step 5)."""
+            move that led there / 3; how far it is from deciding: the outcome of a reply above the worst one's, of an
+            answer below the best one's, of the judge's first look above the candidate's; and by how much the old judge
+            likes it better than the second one (where they differ, both are often wrong). leaves=True adds what
+            `extend` needs to dream on from each of the L R line endings (step 5)."""
             n, L, R, A = tokens.shape[0], lines, replies, answers
             assert plies == 3 and (A == 1 or not leaves)
 
             def seen(z, mask):
                 o = judge.stateless_call(tv, [], [z, mask])[0]
-                return o["feat"], o["policy"], (net(fz, "valuer", [z, mask])["value"] if "valuer" in fz else o["value"])
+                v = net(fz, "valuer", [z, mask])["value"] if "valuer" in fz else o["value"]
+                return o["feat"], o["policy"], v, wp(o["value"]) - wp(v)
 
             def rep(x, k):
                 return jnp.repeat(x, k, 0)
 
             def see(z, mv, tw):
                 z, lg, v, over, k, h = picture(tv, fz, z, mv, tw)
-                return z, lg, v, over, k, h, look_again(z)
+                f, _, _, doubt = look_again(z)
+                return z, lg, v, over, k, h, (f, jnp.where(over, 0.0, doubt))
 
             def look_again(z):                       # the judge's last state; the compiler merges it with picture's call
                 legal = net(fz, "read", z)["legal"] > 0
-                return seen(z, legal.astype(jnp.float32))[0]
+                return seen(z, legal.astype(jnp.float32))
             z = net(fz, "encode", tokens.astype(jnp.int32))
-            f0, logits, v0 = seen(z, mask_of(legal))
+            f0, logits, v0, d0 = seen(z, mask_of(legal))
             lp = jnp.where(legal >= 0, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
             lp = jax.nn.log_softmax(lp, -1)
             top, slot = jax.lax.top_k(lp, L)
             ok, mv = jnp.isfinite(top), jnp.take_along_axis(legal, slot, 1).astype(jnp.int32)
-            z, lg, v1, over1, n_legal, h, f1 = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
+            z, lg, v1, over1, n_legal, h, (f1, d1) = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
             _, rr = jax.lax.top_k(lg, R)
             p2 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), rr, 1).reshape(-1)
             real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(R) < n_legal[:, None])
             tw = rep(rep(twice, L), R)
-            z, lg, v2, over2, n_own, _, f2 = see(rep(z, R), rr.reshape(-1), tw)
+            z, lg, v2, over2, n_own, _, (f2, d2) = see(rep(z, R), rr.reshape(-1), tw)
             _, best = jax.lax.top_k(lg, A)                                                     # (n L R, A)
             p3 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), best, 1)
-            z, lg3, v3, over3, _, _, f3 = see(rep(z, A), best.reshape(-1), rep(tw, A))
+            z, lg3, v3, over3, _, _, (f3, d3) = see(rep(z, A), best.reshape(-1), rep(tw, A))
             there2 = real.reshape(-1)
             there3 = (there2 & ~over2)[:, None] & (jnp.arange(A) < n_own[:, None])
             a, b, d = 1 - v1, v2, (1 - v3).reshape(-1, A)                          # for the player
@@ -242,6 +245,7 @@ class DreamLearner:
             q = jnp.where(over1, a, end).reshape(n, L)
             gap = (jnp.where(ok, a.reshape(n, L) - q, 0.0), jnp.where(there2, c - rep(end, R), 0.0), jnp.where(there3, d - c[:, None], 0.0))
             chance = (jnp.where(ok, top, 0.0), jnp.where(there2, p2, 0.0), jnp.where(there3, p3, 0.0))
+            doubt = (d0, jnp.where(ok, -d1.reshape(n, L), 0.0), jnp.where(there2, d2, 0.0), jnp.where(there3, -d3.reshape(-1, A), 0.0))
 
             def row(*x):
                 return jnp.concatenate([y.reshape(n, -1) for y in x], 1)
@@ -252,7 +256,7 @@ class DreamLearner:
             return more | {"feat": feat, "value": row(wp(v0), a, b, d), "there": row(jnp.ones(n, bool), ok, there2, there3),
                     "over": row(jnp.zeros(n, bool), over1, over2, over3), "logp": jnp.where(ok, top, 0.0), "q": jnp.where(ok, q, 0.0),
                     "ok": ok, "move": jnp.where(ok, mv, -1), "after": h.reshape(n, L, 2),
-                    "line": jnp.stack([row(jnp.zeros(n), *chance) / 3, row(jnp.zeros(n), *gap)], -1),
+                    "line": jnp.stack([row(jnp.zeros(n), *chance) / 3, row(jnp.zeros(n), *gap), row(*doubt)], -1),
                     "replies": rr.reshape(n, L, R).astype(jnp.int32),
                     "best": best.reshape(n, L, R, *((A,) if A > 1 else ())).astype(jnp.int32)}
 

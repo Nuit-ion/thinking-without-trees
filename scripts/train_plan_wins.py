@@ -82,12 +82,13 @@ def main():
     ap.add_argument("--max-groups", type=int, default=8)
     ap.add_argument("--fixed", action="store_true", help="always dream about max-groups at once: one batch size to compile")
     ap.add_argument("--precision", default="float32")
+    ap.add_argument("--lessons", type=int, help="per round, instead of the config's")
     ap.add_argument("--max-hours", type=float)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--bench", action="store_true")
     a = ap.parse_args()
     t0 = time.time()
-    cfg = {**DEFAULTS, **json.loads(Path(a.config).read_text())}
+    cfg = {**DEFAULTS, **json.loads(Path(a.config).read_text()), **({"lessons": a.lessons} if a.lessons else {})}
     run = paths.RUNS / a.run
     run.mkdir(parents=True, exist_ok=True)
     state, names = {"round": 0, "games": 0, "scores": {}, "lessons": 0}, list(cfg["arms"])

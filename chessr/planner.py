@@ -10,8 +10,9 @@ With `notes` > 0 it also has a scratchpad: tokens it reads and writes along with
 starts each move with blank ones or hands back those of the previous move.
 
 Step 6: a dream with several answers of ours to every reply (`answers` > 1) has 1 + L + L R + L R A boards. The planner
-then also sees which answer a board shows, how likely the dream found the move that led there and how far the board is
-from deciding its candidate's outcome. `widen` hands a trained planner's weights to one that reads such a dream.
+then also sees which answer a board shows, how likely the dream found the move that led there, how far the board is
+from deciding its candidate's outcome and how much the two judges disagree about it. `widen` hands a trained planner's
+weights to one that reads such a dream.
 """
 from __future__ import annotations
 
@@ -64,7 +65,7 @@ class Plan(layers.Layer):
                         for i, n in enumerate((4, self.lines + 1, self.replies + 1))]
         if self.answers > 1:
             self.e_where.append(self.add_weight(shape=(self.answers + 1, d), initializer="zeros", name="e_where3"))
-            self.more.build((None, None, 2))
+            self.more.build((None, None, 3))
         self.e_cand = self.add_weight(shape=(self.lines, d), initializer=init, name="e_cand")
         self.scale = self.add_weight(shape=(2,), initializer="zeros", name="scale")
         if self.notes:
@@ -84,7 +85,7 @@ class Plan(layers.Layer):
     def call(self, x, notes=None, whole=False):
         """x: feat (n, B, 68, d) or, already read, seen (n, B, n_read, d); value (n, B) win chance for the player, there
         (n, B) 0 where the dream has no such board, over (n, B), logp, q, ok (n, L), with several answers also line
-        (n, B, 2). notes (n, N, d), or None for blank ones. -> scores (n, L), notes; whole=True adds the mean of its last
+        (n, B, 3). notes (n, N, d), or None for blank ones. -> scores (n, L), notes; whole=True adds the mean of its last
         state (n, d), for a critic."""
         t = self.compute_dtype
         n, B, d = ops.shape(x["value"])[0], self.where.shape[1], self.d_model

@@ -22,19 +22,42 @@ def step(script, *args, **more):
     return dict(script=script, args=list(args), **more)
 
 
+MATCH = ["--name", "fair_vs_A", "--old", "none={data}/runs/plan_wins/A.npz", "--dream", "3,3", "--valuer", "{data}/judge_l4/judge/judge.npz", "--mark", 40, "--fixed"]
 PLANS = {   # machine, hard limit in minutes, what it does
-    "rehearse": ("cpu", 120, dict(env=TWO, steps=[
+    "rehearse": ("cpu", 90, dict(env=TWO, steps=[
         step("test_fair.py", "--mark", 1, "--n", 64, "--batch", 32),
         step("train_fair.py", "--dream", 32, "--batch", 32, "--dreams", 256, "--first", 64, "--keep", 128, "--n-valid", 64, "--minutes", 30, must=True),
-        step("test_fair.py", "--mark", 2, "--n", 64, "--batch", 32, "--new", "{data}/runs/fair/lesson.npz"),
-        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--bench", "--fixed", "--workers", 2, "--group", 16,
-             "--max-groups", 2),
-        step("duel_planners.py", "--name", "fair_vs_A", "--new", "none={data}/runs/fair/lesson.npz", "--old", "none={data}/runs/plan_wins/A.npz", "--dream", "3,3",
-             "--valuer", "{data}/judge_l4/judge/judge.npz", "--n-openings", 4, "--mark", 40, "--fixed", "--workers", 2, "--group", 4, "--max-groups", 2)])),
+        step("test_fair.py", "--mark", 2, "--n", 64, "--batch", 32, "--new", "{data}/runs/fair/lesson.npz")])),
+    "rehearse-games": ("cpu", 90, dict(env=TWO, steps=[
+        step("train_fair.py", "--files", 1, "--dream", 16, "--batch", 16, "--dreams", 32, "--first", 16, "--keep", 32, "--n-valid", 16, must=True),
+        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--lessons", 200, "--max-hours", 0.01, "--fixed",
+             "--workers", 2, "--group", 2, "--max-groups", 4),
+        step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 2, "--workers", 2, "--group", 2, "--max-groups", 4)])),
     "mark1": ("gpu", 45, dict(steps=[
         step("test_fair.py", "--mark", 1),
         step("test_fair.py", "--speed", 8),
         step("test_fair.py", "--speed", 8, "--batch", 64, env={"CUDA_VISIBLE_DEVICES": "0"})])),
+    # 100 positions a second in half precision, so a little less than once through the 800,000 positions
+    "lesson": ("gpu", 240, dict(steps=[
+        step("train_fair.py", "--precision", "mixed_float16", "--minutes", 150, "--reuse", 3, minutes=200, must=True),
+        step("test_fair.py", "--mark", 2, "--new", "{data}/runs/fair/lesson.npz"),
+        step("test_fair.py", "--mark", 2, "--new", "{data}/runs/fair/lesson.npz", "--precision", "mixed_float16", "--out", "{data}/runs/fair_half")])),
+    "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson"], "steps": [
+        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--precision", "mixed_float16", "--fixed", "--workers", 3,
+             "--group", 32, "--max-groups", 4, after="runs/fair/mark2.json", until=5.0),
+        step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4,
+             "--group", 32, "--max-groups", 4, after="runs/fair/mark2.json", minutes=75)]}),
+    # everything in one go, if the TPU machine's queue lets it
+    "tpu": ("tpu", 530, dict(steps=[
+        step("test_fair.py", "--mark", 1, "--batch", 256),
+        step("test_fair.py", "--speed", 8, "--batch", 512, "--precisions", "mixed_bfloat16"),
+        step("train_fair.py", "--precision", "mixed_bfloat16", "--dream", 1024, "--minutes", 90, "--reuse", 3, "--keep", 300_000, "--first", 20_000,
+             "--eval-every", 10, minutes=130, after="runs/fair/mark1.json", must=True),
+        step("test_fair.py", "--mark", 2, "--batch", 256, "--new", "{data}/runs/fair/lesson.npz"),
+        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--precision", "mixed_bfloat16", "--fixed", "--workers", 48,
+             "--group", 8, "--max-groups", 64, "--lessons", 60_000, after="runs/fair/mark2.json", until=7.0),
+        step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_bfloat16", "--workers", 48,
+             "--group", 8, "--max-groups", 32, after="runs/fair/mark2.json", minutes=75)])),
 }
 
 
