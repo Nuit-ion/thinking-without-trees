@@ -24,7 +24,7 @@ def say(*a):
 
 
 say("cores", os.cpu_count(), "memory", os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2 ** 30, "GB")
-src = os.path.dirname(glob.glob("/kaggle/input/**/A.npz", recursive=True)[0])
+src = os.path.dirname(glob.glob("/kaggle/input/**/last.keras", recursive=True)[0])
 packed = glob.glob("/kaggle/input/**/chessr_code.tar.gz", recursive=True)
 if packed:
     with tarfile.open(packed[0]) as t:

@@ -37,6 +37,7 @@ PLANS = {   # machine, hard limit in minutes, what it does
         step("test_fair.py", "--mark", 1),
         step("test_fair.py", "--speed", 8),
         step("test_fair.py", "--speed", 8, "--batch", 64, env={"CUDA_VISIBLE_DEVICES": "0"})])),
+    "pictures": ("cpu", 90, dict(steps=[step("check_pictures.py", "--dream", minutes=80)])),
     # 100 positions a second in half precision, so a little less than once through the 800,000 positions
     "lesson": ("gpu", 240, dict(steps=[
         step("train_fair.py", "--precision", "mixed_float16", "--minutes", 150, "--reuse", 3, minutes=200, must=True),

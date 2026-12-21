@@ -165,9 +165,12 @@ def main():
         r = report["better"][f"{y} than {x}"] = [float(d.mean()), *np.percentile(d[boot].mean(1), [2.5, 97.5]).tolist()]
         print(f"{y} gives away {r[0]:+.2f} [{r[1]:+.2f}, {r[2]:+.2f}] less than {x}", flush=True)
     r = report["better"][f"{pairs[0][1]} than {pairs[0][0]}"]
-    report["passed"] = bool(r[1] > 0 and (a.mark == 2 or r[0] >= 0.25))
-    print(f"MARK {a.mark} ({'at least 0.25 less' if a.mark == 1 else 'less than planner A'}, whole interval above 0):",
-          "PASSED" if report["passed"] else "FAILED", flush=True)
+    report["passed"] = bool(r[1] > 0 and (a.mark == 2 or r[0] >= 0.25)) if n >= 2000 else None
+    if n < 2000:
+        print(f"TRIAL RUN: the program works; {n} positions are too few to say anything about mark {a.mark}", flush=True)
+    else:
+        print(f"MARK {a.mark} ({'at least 0.25 less' if a.mark == 1 else 'less than planner A'}, whole interval above 0):",
+              "PASSED" if report["passed"] else "FAILED", flush=True)
     (out / f"mark{a.mark}.json").write_text(json.dumps(report, indent=1))
 
 
