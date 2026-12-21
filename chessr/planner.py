@@ -8,6 +8,10 @@ transformer correct the rule's score of every candidate:
 
 With `notes` > 0 it also has a scratchpad: tokens it reads and writes along with everything else. The caller either
 starts each move with blank ones or hands back those of the previous move.
+
+Step 6: a dream with several answers of ours to every reply (`answers` > 1) has 1 + L + L R + L R A boards. The planner
+then also sees which answer a board shows, how likely the dream found the move that led there and how far the board is
+from deciding its candidate's outcome. `widen` hands a trained planner's weights to one that reads such a dream.
 """
 from __future__ import annotations
 
@@ -21,15 +25,16 @@ from .model import TransformerBlock
 @keras.saving.register_keras_serializable("chessr")
 class Plan(layers.Layer):
     def __init__(self, notes: int = 0, lines: int = 4, replies: int = 2, d_model: int = 256, n_heads: int = 8, n_blocks: int = 4,
-                 n_read: int = 4, trust: float = 0.02, **kw):
+                 n_read: int = 4, trust: float = 0.02, answers: int = 1, **kw):
         super().__init__(**kw)
         self.notes, self.lines, self.replies, self.d_model, self.n_read, self.trust = notes, lines, replies, d_model, n_read, trust
-        self.n_heads, self.n_blocks = n_heads, n_blocks
-        L, R = lines, replies
-        c = np.repeat(np.arange(L), R)
-        self.where = np.stack([np.r_[0, np.full(L, 1), np.full(L * R, 2), np.full(L * R, 3)],           # how deep
-                               np.r_[L, np.arange(L), c, c],                                            # whose candidate
-                               np.r_[R, np.full(L, R), np.tile(np.arange(R), 2 * L)]])                  # which reply
+        self.n_heads, self.n_blocks, self.answers = n_heads, n_blocks, answers
+        L, R, A = lines, replies, answers
+        c, r = np.repeat(np.arange(L), R), np.tile(np.arange(R), L)
+        self.where = np.stack([np.r_[0, np.full(L, 1), np.full(L * R, 2), np.full(L * R * A, 3)],       # how deep
+                               np.r_[L, np.arange(L), c, np.repeat(c, A)],                              # whose candidate
+                               np.r_[R, np.full(L, R), r, np.repeat(r, A)],                             # which reply
+                               np.r_[np.full(1 + L + L * R, A), np.tile(np.arange(A), L * R)]][:3 + (A > 1)])   # which answer of ours
         self.ln_board = layers.LayerNormalization(epsilon=1e-5, name="ln_board")
         self.look = layers.Dense(n_read, use_bias=False, name="look")                                    # attention over 68 slots
         self.tell = layers.Dense(d_model, name="tell")
@@ -37,6 +42,8 @@ class Plan(layers.Layer):
         self.blocks = [TransformerBlock(d_model, n_heads, name=f"b{i}") for i in range(n_blocks)]
         self.ln_out = layers.LayerNormalization(epsilon=1e-5, name="ln_out")
         self.out = layers.Dense(1, kernel_initializer="zeros", dtype="float32", name="out")
+        if A > 1:
+            self.more = layers.Dense(d_model, use_bias=False, kernel_initializer="zeros", name="more")
         if notes:
             self.write, self.gate = layers.Dense(d_model, name="write"), layers.Dense(d_model, bias_initializer="ones", name="gate")
 
@@ -55,6 +62,9 @@ class Plan(layers.Layer):
         self.e_read = self.add_weight(shape=(self.n_read, d), initializer=init, name="e_read")
         self.e_where = [self.add_weight(shape=(n, d), initializer=init, name=f"e_where{i}")
                         for i, n in enumerate((4, self.lines + 1, self.replies + 1))]
+        if self.answers > 1:
+            self.e_where.append(self.add_weight(shape=(self.answers + 1, d), initializer="zeros", name="e_where3"))
+            self.more.build((None, None, 2))
         self.e_cand = self.add_weight(shape=(self.lines, d), initializer=init, name="e_cand")
         self.scale = self.add_weight(shape=(2,), initializer="zeros", name="scale")
         if self.notes:
@@ -73,14 +83,17 @@ class Plan(layers.Layer):
 
     def call(self, x, notes=None, whole=False):
         """x: feat (n, B, 68, d) or, already read, seen (n, B, n_read, d); value (n, B) win chance for the player, there
-        (n, B) 0 where the dream has no such board, over (n, B), logp, q, ok (n, L). notes (n, N, d), or None for blank
-        ones. -> scores (n, L), notes; whole=True adds the mean of its last state (n, d), for a critic."""
+        (n, B) 0 where the dream has no such board, over (n, B), logp, q, ok (n, L), with several answers also line
+        (n, B, 2). notes (n, N, d), or None for blank ones. -> scores (n, L), notes; whole=True adds the mean of its last
+        state (n, d), for a critic."""
         t = self.compute_dtype
         n, B, d = ops.shape(x["value"])[0], self.where.shape[1], self.d_model
         s = ops.cast(x["seen"], t) if "seen" in x else self.read(x["feat"])
         there = ops.cast(x["there"], "float32")
         facts = ops.stack([x["value"] * there, (x["value"] - x["value"][:, :1]) * there, ops.cast(x["over"], "float32") * there, 1 - there], -1)
         e = sum(ops.take(ops.cast(w, t), ops.convert_to_tensor(i, "int32"), axis=0) for w, i in zip(self.e_where, self.where))
+        if self.answers > 1:
+            e = e + self.more(ops.cast(x["line"], t))
         s = s * ops.cast(there, t)[..., None, None] + (self.facts(ops.cast(facts, t)) + e)[:, :, None]
         ok = ops.cast(x["ok"], "float32")
         lp, q = ops.where(x["ok"], x["logp"], 0.0), ops.where(x["ok"], x["q"], 0.0)
@@ -105,4 +118,28 @@ class Plan(layers.Layer):
 
     def get_config(self):
         return {**super().get_config(), "notes": self.notes, "lines": self.lines, "replies": self.replies, "d_model": self.d_model,
-                "n_heads": self.n_heads, "n_blocks": self.n_blocks, "n_read": self.n_read, "trust": self.trust}
+                "n_heads": self.n_heads, "n_blocks": self.n_blocks, "n_read": self.n_read, "trust": self.trust, "answers": self.answers}
+
+
+def widen(weights: list, old: Plan, new: Plan) -> list:
+    """weights: a trained planner's, in the order of old.trainable_variables (`old` and `new` are built, same notes). The
+    same for `new`, which reads a wider dream: a further reply is introduced as the last one the old planner knew, and
+    what only the new one has keeps its start (zeros: at first it makes no difference)."""
+    was = {id(v): np.asarray(w) for v, w in zip(old.trainable_variables, weights)}
+    assert len(was) == len(weights) == len(old.trainable_variables) and old.lines == new.lines and old.notes == new.notes
+    now = {id(v): np.asarray(v.value) for v in new.trainable_variables}
+    pairs = [(old.e_slot, new.e_slot), (old.e_read, new.e_read), (old.e_cand, new.e_cand), (old.scale, new.scale), *zip(old.e_where[:2], new.e_where[:2])]
+    for name in ("ln_board", "look", "tell", "facts", "cand", "blocks", "ln_out", "out") + (("write", "gate") if old.notes else ()):
+        a, b = getattr(old, name), getattr(new, name)
+        for x, y in zip(a, b) if name == "blocks" else [(a, b)]:
+            assert len(x.trainable_variables) == len(y.trainable_variables)
+            pairs += list(zip(x.trainable_variables, y.trainable_variables))
+    if old.notes:
+        pairs.append((old.blank, new.blank))
+    for a, b in pairs:
+        assert a.shape == b.shape
+        now[id(b)] = was.pop(id(a))
+    reply = was.pop(id(old.e_where[2]))                                    # one row per reply, then "no reply"
+    now[id(new.e_where[2])] = np.concatenate([reply[:-1], np.repeat(reply[-2:-1], new.replies - old.replies, 0), reply[-1:]])
+    assert not was
+    return [now[id(v)] for v in new.trainable_variables]

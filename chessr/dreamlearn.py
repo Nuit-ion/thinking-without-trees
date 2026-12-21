@@ -64,9 +64,10 @@ class Memory:
 class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
-                 decay: float = 0.01, valuer=None):
+                 decay: float = 0.01, valuer=None, answers: int = 1):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
-        path of its weights (JudgeLearner.save). The moves the dream follows and the judge's state stay the old judge's."""
+        path of its weights (JudgeLearner.save). The moves the dream follows and the judge's state stay the old judge's.
+        answers: how many moves of our own `tree` tries after every reply (step 6); the best of them counts."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -86,7 +87,7 @@ class DreamLearner:
         self._jax, self.judge_net, self.lines = jax, judge, lines
         mesh = Mesh(np.array(jax.devices()), ("b",))
         self.spread, same = NamedSharding(mesh, PartitionSpec("b")), NamedSharding(mesh, PartitionSpec())
-        self.same, self.n_dev = same, len(jax.devices())
+        self.mesh, self.same, self.n_dev = mesh, same, len(jax.devices())
 
         def put(vs):
             return jax.device_put([np.asarray(v.value) for v in vs], same)
@@ -148,6 +149,7 @@ class DreamLearner:
         def dream(tv, fz, tokens, legal, twice):
             """candidates (n, L), log policy of the legal moves (n, 218), outcome per candidate, hash after it."""
             n, L, R = tokens.shape[0], lines, replies
+            assert answers == 1                                                               # only `tree` tries several
             z = net(fz, "encode", tokens.astype(jnp.int32))
             logits, v0 = judged(tv, z, mask_of(legal), fz)
             there = legal >= 0
@@ -195,10 +197,13 @@ class DreamLearner:
 
         def tree(tv, fz, tokens, legal, twice, leaves=False):
             """The same dream, every board of it: what chessr/planner.py reads. Boards in the order root, after each
-            candidate (L), after each reply (L R), after the best move from there (L R). leaves=True adds what `extend`
+            candidate (L), after each reply (L R), after each answer of ours (L R A). A candidate is worth what its worst
+            reply leaves us, a reply what our best answer makes of it. line: for every board the log probability of the
+            move that led there / 3, and how far it is from deciding: the outcome of a reply above the worst one's, of an
+            answer below the best one's, of the judge's first look above the candidate's. leaves=True adds what `extend`
             needs to dream on from each of the L R line endings (step 5)."""
-            n, L, R = tokens.shape[0], lines, replies
-            assert plies == 3
+            n, L, R, A = tokens.shape[0], lines, replies, answers
+            assert plies == 3 and (A == 1 or not leaves)
 
             def seen(z, mask):
                 o = judge.stateless_call(tv, [], [z, mask])[0]
@@ -222,15 +227,21 @@ class DreamLearner:
             ok, mv = jnp.isfinite(top), jnp.take_along_axis(legal, slot, 1).astype(jnp.int32)
             z, lg, v1, over1, n_legal, h, f1 = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
             _, rr = jax.lax.top_k(lg, R)
+            p2 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), rr, 1).reshape(-1)
             real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(R) < n_legal[:, None])
             tw = rep(rep(twice, L), R)
-            z, lg, v2, over2, _, _, f2 = see(rep(z, R), rr.reshape(-1), tw)
-            best = lg.argmax(-1)
-            z, lg3, v3, over3, _, _, f3 = see(z, best, tw)
-            there2, there3 = real.reshape(-1), real.reshape(-1) & ~over2
-            a, b, c = 1 - v1, v2, jnp.where(over2, v2, 1 - v3)                    # for the player
+            z, lg, v2, over2, n_own, _, f2 = see(rep(z, R), rr.reshape(-1), tw)
+            _, best = jax.lax.top_k(lg, A)                                                     # (n L R, A)
+            p3 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), best, 1)
+            z, lg3, v3, over3, _, _, f3 = see(rep(z, A), best.reshape(-1), rep(tw, A))
+            there2 = real.reshape(-1)
+            there3 = (there2 & ~over2)[:, None] & (jnp.arange(A) < n_own[:, None])
+            a, b, d = 1 - v1, v2, (1 - v3).reshape(-1, A)                          # for the player
+            c = jnp.where(over2, v2, jnp.where(there3, d, -jnp.inf).max(-1))
             end = jnp.where(there2, c, jnp.inf).reshape(n * L, R).min(-1)
             q = jnp.where(over1, a, end).reshape(n, L)
+            gap = (jnp.where(ok, a.reshape(n, L) - q, 0.0), jnp.where(there2, c - rep(end, R), 0.0), jnp.where(there3, d - c[:, None], 0.0))
+            chance = (jnp.where(ok, top, 0.0), jnp.where(there2, p2, 0.0), jnp.where(there3, p3, 0.0))
 
             def row(*x):
                 return jnp.concatenate([y.reshape(n, -1) for y in x], 1)
@@ -238,10 +249,12 @@ class DreamLearner:
             more = {} if not leaves else {"leaf_z": z.reshape(n, L * R, *z.shape[1:]), "leaf_lg": lg3.reshape(n, L * R, -1),
                                           "leaf_tw": tw.reshape(n, L * R, *tw.shape[1:]), "leaf_out": jnp.where(there2, c, jnp.inf).reshape(n, L * R),
                                           "leaf_alive": (there3 & ~over3).reshape(n, L * R)}
-            return more | {"feat": feat, "value": row(wp(v0), a, b, 1 - v3), "there": row(jnp.ones(n, bool), ok, there2, there3),
+            return more | {"feat": feat, "value": row(wp(v0), a, b, d), "there": row(jnp.ones(n, bool), ok, there2, there3),
                     "over": row(jnp.zeros(n, bool), over1, over2, over3), "logp": jnp.where(ok, top, 0.0), "q": jnp.where(ok, q, 0.0),
                     "ok": ok, "move": jnp.where(ok, mv, -1), "after": h.reshape(n, L, 2),
-                    "replies": rr.reshape(n, L, R).astype(jnp.int32), "best": best.reshape(n, L, R).astype(jnp.int32)}
+                    "line": jnp.stack([row(jnp.zeros(n), *chance) / 3, row(jnp.zeros(n), *gap)], -1),
+                    "replies": rr.reshape(n, L, R).astype(jnp.int32),
+                    "best": best.reshape(n, L, R, *((A,) if A > 1 else ())).astype(jnp.int32)}
 
         def loss_fn(tv, fz, b):
             z = net(fz, "encode", b["tokens"].astype(jnp.int32))                              # up to BACK half-moves earlier
@@ -316,6 +329,22 @@ class DreamLearner:
                     "z": r(z5), "lg": r(lg5), "tw": r(tw)}
         self._act, self._train, self.imagined, self.tree, self.extend = act, train, imagined, tree, extend
         self.net, self.mask_of, self.wp = net, mask_of, wp
+
+    def split(self, f, same: int):
+        """f(`same` arguments that every device gets whole, then arrays of rows) -> arrays of rows. Compiled; each device
+        works on its own share of the rows, which must divide by the number of devices."""
+        import inspect
+        jax = self._jax
+        if self.n_dev == 1:
+            return jax.jit(f)
+        from jax.sharding import PartitionSpec as P
+        try:
+            from jax import shard_map
+        except ImportError:
+            from jax.experimental.shard_map import shard_map
+        rows = len(inspect.signature(f).parameters) - same
+        g = jax.jit(shard_map(f, mesh=self.mesh, in_specs=(P(),) * same + (P("b"),) * rows, out_specs=P("b")))
+        return lambda *a: g(*a[:same], *jax.device_put(a[same:], self.spread))
 
     # ------------------------------------------------------------------ playing
     def act(self, tokens, legal, twice=None, greedy: bool = False):

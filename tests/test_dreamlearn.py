@@ -151,3 +151,54 @@ def test_the_planner_starts_out_as_the_rule():
         if notes:
             assert n1.shape == (len(bs), 8, 256)
             assert not np.allclose(p(x, n1)[1], n1)                  # what is handed back is read and rewritten
+
+
+@needs_model
+def test_a_fair_dream_takes_the_worst_reply_after_our_best_answer():
+    import jax
+    bs = boards()
+    t, l = (np.stack(x) for x in zip(*(row(b) for b in bs)))
+    n, twice, res = len(bs), np.zeros((len(bs), 8, 2), np.uint32), {}
+    for R, A in ((2, 1), (3, 3)):
+        m = DreamLearner(BASE, RUN, replies=R, answers=A)
+        res[R] = jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice))
+
+    def levels(x, R, A, *k):                                          # after our move, after the reply, after our answer
+        return [[v[:, 1:5], v[:, 5:5 + 4 * R].reshape(n, 4, R), v[:, 5 + 4 * R:].reshape(n, 4, R, A)] for v in (x[i] for i in k)]
+    now, there0 = levels(res[2], 2, 1, "value", "there")
+    value, there, over, gap = levels({**res[3], "gap": res[3]["line"][..., 1]}, 3, 3, "value", "there", "over", "gap")
+    np.testing.assert_allclose(np.where(there0[1], now[1] - value[1][:, :, :2], 0), 0, atol=1e-4)                # today's dream is in it
+    np.testing.assert_allclose(np.where(there0[2], now[2] - value[2][:, :, :2, :1], 0), 0, atol=1e-4)
+    reply = np.where(over[1], value[1], np.where(there[2], value[2], -np.inf).max(-1))
+    q = np.where(over[0], value[0], np.where(there[1], reply, np.inf).min(-1))
+    ok = res[3]["ok"]
+    np.testing.assert_allclose(res[3]["q"][ok], q[ok], atol=1e-5)
+    np.testing.assert_allclose(gap[1][there[1]], (reply - q[:, :, None])[there[1]], atol=1e-5)
+    np.testing.assert_allclose(gap[2][there[2]], (value[2] - reply[..., None])[there[2]], atol=1e-5)
+    assert np.isfinite(res[3]["line"]).all() and res[3]["line"][..., 0].max() <= 0
+
+
+def test_a_planner_keeps_what_it_knows_when_its_dream_gets_wider():
+    from chessr.planner import Plan, widen
+    old, new, rng = Plan(0), Plan(0, replies=3, answers=3), np.random.default_rng(0)
+    old.build()
+    new.build()
+    w = [rng.normal(size=v.shape).astype(np.float32) for v in old.trainable_variables]
+    for v, x in zip(old.trainable_variables, w):
+        v.assign(x)
+    for v, x in zip(new.trainable_variables, widen(w, old, new)):
+        v.assign(x)
+    a, b = (np.asarray(p.e_where[2]) for p in (old, new))
+    np.testing.assert_array_equal(b, a[[0, 1, 1, 2]])                                                       # the third reply as the second
+    assert not np.asarray(new.e_where[3]).any() and not np.asarray(new.more.kernel).any()
+    feat = rng.normal(size=(2, 3, 68, 256)).astype(np.float32)
+    np.testing.assert_allclose(old.read(feat), new.read(feat), rtol=1e-5)
+    h = rng.normal(size=(2, 9, 256)).astype(np.float32)
+    for p, q in zip(old.blocks, new.blocks):
+        np.testing.assert_allclose(p(h), q(h), rtol=1e-5)
+    B = new.where.shape[1]
+    assert B == 1 + 4 + 12 + 36
+    x = {"seen": rng.normal(size=(2, B, 4, 256)).astype(np.float32), "value": rng.random((2, B)).astype(np.float32), "there": np.ones((2, B), bool),
+         "over": np.zeros((2, B), bool), "logp": -np.ones((2, 4), np.float32), "q": rng.random((2, 4)).astype(np.float32), "ok": np.ones((2, 4), bool),
+         "line": rng.normal(size=(2, B, 2)).astype(np.float32)}
+    np.testing.assert_allclose(new(x)[0], new({**x, "line": 0 * x["line"]})[0])                             # new facts count for nothing yet

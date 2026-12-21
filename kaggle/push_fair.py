@@ -1,0 +1,80 @@
+"""Upload what the fair dream needs, and start its jobs on Kaggle (docs/IMAGINATION.md, step 6).
+
+    python kaggle/push_fair.py data                        # (new version of) the private dataset
+    python kaggle/push_fair.py run rehearse|mark1|...      # see PLANS
+"""
+import json
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+KAGGLE = str(Path(sys.executable).with_name("kaggle.exe" if sys.platform == "win32" else "kaggle"))
+SET = "yousifion/chessr-fair"
+D = ROOT / "data"
+TWO = {"XLA_FLAGS": "--xla_force_host_platform_device_count=2", "JAX_PLATFORMS": "cpu"}      # the rehearsal: two make-believe graphics cards
+
+
+def step(script, *args, **more):
+    return dict(script=script, args=list(args), **more)
+
+
+PLANS = {   # machine, hard limit in minutes, what it does
+    "rehearse": ("cpu", 120, dict(env=TWO, steps=[
+        step("test_fair.py", "--mark", 1, "--n", 64, "--batch", 32),
+        step("train_fair.py", "--dream", 32, "--batch", 32, "--dreams", 256, "--first", 64, "--keep", 128, "--n-valid", 64, "--minutes", 30, must=True),
+        step("test_fair.py", "--mark", 2, "--n", 64, "--batch", 32, "--new", "{data}/runs/fair/lesson.npz"),
+        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--bench", "--fixed", "--workers", 2, "--group", 16,
+             "--max-groups", 2),
+        step("duel_planners.py", "--name", "fair_vs_A", "--new", "none={data}/runs/fair/lesson.npz", "--old", "none={data}/runs/plan_wins/A.npz", "--dream", "3,3",
+             "--valuer", "{data}/judge_l4/judge/judge.npz", "--n-openings", 4, "--mark", 40, "--fixed", "--workers", 2, "--group", 4, "--max-groups", 2)])),
+    "mark1": ("gpu", 45, dict(steps=[
+        step("test_fair.py", "--mark", 1),
+        step("test_fair.py", "--speed", 8),
+        step("test_fair.py", "--speed", 8, "--batch", 64, env={"CUDA_VISIBLE_DEVICES": "0"})])),
+}
+
+
+def kaggle(*args):
+    r = subprocess.run([KAGGLE, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    print((r.stdout + r.stderr).strip(), flush=True)
+    return r.returncode
+
+
+def data():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        with tarfile.open(tmp / "chessr_code.tar.gz", "w:gz") as t:
+            for d in ("chessr", "scripts", "configs"):
+                t.add(ROOT / d, d, filter=lambda x: None if "__pycache__" in x.name or "play" in x.name else x)
+        for f in (D / "runs/rl_long/last.keras", D / "runs/plan_wins/A.npz", D / "judge_l4/judge/judge.npz", D / "rl/starts_tactics.epd", D / "eval/book_10ply.epd",
+                  *(D / "eval/longer" / f for f in ("positions.json", "labels.json")), *sorted((D / "plan").glob("*.npz")),
+                  *(D / "runs/imagine_gpu/winner" / f for f in ("config.json", "step.weights.h5", "read.weights.h5", "check.weights.h5"))):
+            shutil.copy(f, tmp)                                       # every file at the top
+        (tmp / "dataset-metadata.json").write_text(json.dumps({"title": "chessr fair", "id": SET, "licenses": [{"name": "CC0-1.0"}]}))
+        exists = subprocess.run([KAGGLE, "datasets", "files", SET], capture_output=True, text=True).returncode == 0
+        kaggle(*(["datasets", "version", "-p", str(tmp), "-m", "update"] if exists else ["datasets", "create", "-p", str(tmp)]))
+
+
+def run(plan):
+    """A TPU job takes the old TPU notebook's place in the queue: Kaggle lets one TPU job wait at a time."""
+    machine, limit, p = PLANS[plan]
+    title = "chessr imagination" if machine == "tpu" else f"chessr fair {plan}"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        code = (ROOT / "kaggle/fair/fair_kernel.py").read_text()
+        assert code.count("PLAN = {}") == 1
+        (tmp / "fair_kernel.py").write_text(code.replace("PLAN = {}", f"PLAN = {p!r}"))
+        (tmp / "kernel-metadata.json").write_text(json.dumps({
+            "id": "yousifion/" + title.replace(" ", "-"), "title": title, "code_file": "fair_kernel.py", "language": "python",
+            "kernel_type": "script", "is_private": "true", "enable_gpu": str(machine == "gpu").lower(), "enable_tpu": str(machine == "tpu").lower(),
+            "enable_internet": "true", "dataset_sources": [SET], "competition_sources": [], "kernel_sources": p.get("from", []), "model_sources": []}))
+        kaggle("kernels", "push", "-p", str(tmp), *{"gpu": ["--accelerator", "NvidiaTeslaT4"], "tpu": ["--accelerator", "TpuV5E8"], "cpu": []}[machine],
+               "--timeout", str(60 * limit))
+
+
+if __name__ == "__main__":
+    data() if sys.argv[1] == "data" else run(sys.argv[2])

@@ -596,3 +596,32 @@ Code: scripts/test_loops.py. Output: data/eval/loops_test.json, data/kaggle/loop
 **Added 2026-12-22 (docs/REVIEW.md, check 1): why the worst reply did harm.** Every loop gave the opponent 2 replies, but us only one
 answer to each, so a line could only look worse the further it was dreamt. With 2 or 3 answers the same worst-reply rule does no harm
 any more, without any training. It was not the rule that was wrong but the shape of the dream.
+
+## Step 6: a fair dream — our side may answer more than once (plan, 2026-12-22, written before any training)
+
+Why: docs/REVIEW.md. The dream gives the opponent 2 replies but us only one answer to each, so the outcome of a good move is often
+that of a slip of ours. With the simple rule and nothing trained, 3 replies and 3 answers with step 4's judge gave away 0.46 less per
+100 moves than today's dream, on real boards.
+
+1. **The dream:** 4 candidates, 3 replies to each, our 3 best answers to each reply: 52 imagined boards instead of 20. Same
+   imagination, same depth, one dream of a fixed shape, no search and no rules from outside. A reply is worth what our best answer
+   makes of it, a candidate what its worst reply leaves us (`DreamLearner(replies=3, answers=3)`).
+2. **The judge:** step 4's (`data/judge_l4/judge/judge.npz`) values the dreamt boards. Which moves the dream follows stays the old judge's say.
+3. **The planner** starts as planner A (`Plan(answers=3)`, `widen`) and reads all 53 boards. New for it: which answer a board shows,
+   how likely the dream found the move that led there, and how far the board is from deciding its candidate's outcome. All three start
+   without any influence. How it reads a single board stays as planner A learned it.
+4. **It learns twice**, as planner A did: from Stockfish's values of 800,000 positions of our own games (as step 3b,
+   `scripts/train_fair.py`), then from winning (as step 3c, `scripts/train_plan_wins.py --config configs/fair_wins.json`).
+
+- **Held out:** the 2,000 positions of step 3d decide marks 1 and 2. The few of them that also occur in the lesson's material are left
+  out of it. How long to learn and how fast is decided on step 3b's held-out windows, not on them.
+- **Where:** Kaggle's free machines (`kaggle/push_fair.py`).
+
+**Marks** (set in docs/REVIEW.md before anything was built):
+
+1. **Before training:** in the imagination's own pictures the simple rule on the new dream gives away at least 0.25 less per 100 moves than
+   on today's, with the whole 95% interval above 0 (`scripts/test_fair.py --mark 1`).
+2. **After the first lesson:** the new planner gives away less than planner A, with the whole interval above 0. If not: no learning from
+   wins, no match (`--mark 2`).
+3. **Decides:** the new player against today's best, 1,000 games: at least +40 Elo, with the whole interval above 0
+   (`scripts/duel_planners.py --dream 3,3`).

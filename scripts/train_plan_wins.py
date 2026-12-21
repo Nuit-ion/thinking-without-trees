@@ -5,6 +5,8 @@
 Writes data/runs/<run>/: log.csv, state.json, A.npz, C.npz (as scripts/duel_planners.py reads them), optimizer.npz. --resume
 continues. "practice Elo": the rating on our Stockfish ladder (100 nodes = 0) that explains an arm's practice results
 against Stockfish that round; its moves are drawn, not always the best, so it understates the arm. --bench: one short round, timed.
+
+Step 6: "replies" and "answers" in the config set the shape of the dream (configs/fair_wins.json); one planner alone plays itself.
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ LADDER = {100: 0, 300: 151, 1000: 476, 3000: 906, 10000: 1200}
 DEFAULTS = dict(arms={"A": [0, False, "planner/none.npz"], "C": [8, True, "planner/kept.npz"]}, rounds=1000, lessons=60_000, window=8,
                 batch=64, epochs=2, lr=1e-4, temperature=0.25, lam=0.97, clip=0.2, max_kl=0.02, critic_weight=0.25, critic_rounds=1,
                 duels=0.5, starts="rl/starts_tactics.epd", sf_scores={"300": 0.75, "1000": 0.5, "3000": 0.2, "10000": 0.08},
-                base="rl_long/last.keras", imagination="imagine_gpu/winner", seed=0, valuer=None)
+                base="rl_long/last.keras", imagination="imagine_gpu/winner", seed=0, valuer=None, replies=2, answers=1)
 
 
 class Table:
@@ -78,6 +80,7 @@ def main():
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--group", type=int, default=32)
     ap.add_argument("--max-groups", type=int, default=8)
+    ap.add_argument("--fixed", action="store_true", help="always dream about max-groups at once: one batch size to compile")
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--max-hours", type=float)
     ap.add_argument("--resume", action="store_true")
@@ -101,7 +104,7 @@ def main():
     table = Table(cfg, starts, rng, state["scores"])
     L = PlanLearner(paths.RUNS / cfg["base"], paths.RUNS / cfg["imagination"], {n: (*cfg["arms"][n][:2], weights[n]) for n in names},
                     a.precision, cfg["temperature"], cfg["lr"], cfg["clip"], cfg["critic_weight"], seed=cfg["seed"] + state["round"],
-                    valuer=cfg["valuer"] and str(paths.DATA / cfg["valuer"]))
+                    valuer=cfg["valuer"] and str(paths.DATA / cfg["valuer"]), replies=cfg["replies"], answers=cfg["answers"])
     tree = L._jax.tree
     if a.resume and (run / "optimizer.npz").exists():
         z, (flat, shape) = np.load(run / "optimizer.npz"), tree.flatten(L.opt)
@@ -127,7 +130,7 @@ def main():
                                                    "notes": mine[live].astype(np.float16)})
         return (move,)
     pick.by_game = True
-    arena, longest = Arena(table, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, rep=True), 0.0
+    arena, longest = Arena(table, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, rep=True, fixed=a.fixed), 0.0
     try:
         for r in range(state["round"] + 1, cfg["rounds"] + 1):
             t1, games, positions = time.time(), [], 0
@@ -187,7 +190,7 @@ def main():
             np.savez(run / "optimizer.npz", **{f"a{i}": np.asarray(v) for i, v in enumerate(tree.leaves(L.opt))})
             state = {"round": r, "games": state["games"] + len(games), "scores": table.score, "lessons": state["lessons"] + n_less}
             (run / "state.json").write_text(json.dumps(state))
-            print(f"ROUND {r}  C scores {row['C_vs_A']} against A ({len(duel)})  " + "  ".join(
+            print(f"ROUND {r}  " + (f"C scores {row['C_vs_A']} against A ({len(duel)})  " if len(names) > 1 else "") + "  ".join(
                 f"{n}: practice Elo {row[f'{n}_elo']:.0f} ({row[f'{n}_sf_games']}) entropy {row[f'{n}_entropy']:.2f} kl {up[n]['kl']:.4f} "
                 f"forecast {up[n]['forecast_error']:.3f}" for n in names if n in up)
                 + f"  repetitions {row['repetitions']:.2f}  {row['moves_per_s']} moves/s  play {t2 - t1:.0f}s train {t3 - t2:.0f}s", flush=True)

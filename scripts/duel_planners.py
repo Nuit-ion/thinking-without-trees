@@ -2,6 +2,8 @@
 
     python scripts/duel_planners.py --name A_vs_start --new none=data/runs/plan_wins/A.npz --old none=data/runs/planner/none.npz
 
+Step 6: --dream 3,3 gives the new side dreams with 3 replies and 3 answers of ours; the old side keeps today's (2 and 1).
+
 A planner is <version>=<weights>, version none (no scratchpad) or kept (it goes along through the game).
 Result: data/matches/<name>/ as written by scripts/arena.py (score of the new one). --mark: Elo it has to reach.
 """
@@ -40,6 +42,8 @@ def main():
     ap.add_argument("--n-openings", type=int, default=500)
     ap.add_argument("--mark", type=float, default=0.0)
     ap.add_argument("--valuer", help="weights of a second judge for the new side's dreams (step 4); the old side keeps the old one")
+    ap.add_argument("--dream", help="replies and answers of ours in the new side's dreams, for example 3,3 (step 6)")
+    ap.add_argument("--fixed", action="store_true", help="always dream about max-groups at once: one batch size to compile")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--group", type=int, default=32)
     ap.add_argument("--max-groups", type=int, default=1, help="groups dreamt at once; 64 boards in float32 need about 5 GB")
@@ -47,9 +51,18 @@ def main():
     a = ap.parse_args()
     kind = {"none": (0, False), "kept": (8, True)}
     arms = {n: (*kind[x.split("=", 1)[0]], x.split("=", 1)[1]) for n, x in (("new", a.new), ("old", a.old))}
-    L, memory, notes, start = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer), Memory(), {}, None
-    fz_old = {k: v for k, v in L.m.fz.items() if k != "valuer"}
-    start = [L.start["new"], L.start["old"]]
+    memory, notes = Memory(), {}
+    if a.dream:                                                       # two shapes of dream: every side has its own
+        shape = dict(zip(("replies", "answers"), map(int, a.dream.split(","))))
+        sides = [PlanLearner(a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=a.valuer, **shape),
+                 PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision)]
+        assert not any(k for k, _, _ in arms.values())                # without scratchpads
+        step = 8 * sides[0].m.n_dev
+        size = -(-5 * a.group * a.max_groups // (8 * step)) * step    # each side moves in about half of the games
+    else:
+        L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer)
+        fz_old = {k: v for k, v in L.m.fz.items() if k != "valuer"}
+        start = [L.start["new"], L.start["old"]]
     fens = [" ".join(x.split()[:4]) for x in Path(a.openings).read_text().splitlines() if x.strip()][:a.n_openings]
     specs = [{"opening": i, "fen": f, "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i, f in enumerate(fens) for w in (True, False)]
 
@@ -59,6 +72,15 @@ def main():
         twice = np.zeros((len(uid), N_TWICE, 2), np.uint32)
         twice[first] = memory.look(uid[first], tokens[first])
         arm = ((tokens[:, 67] & 1) != (uid & 1)).astype(np.int32)     # even number: the new one (0) is White
+        if a.dream:
+            move = np.zeros(len(uid), np.int16)
+            for k, side in enumerate(sides):
+                rows = first[arm[first] == k]
+                for s in range(0, len(rows), size):
+                    r = rows[s:s + size]
+                    i = np.concatenate([r, np.repeat(r[:1], size - len(r))])
+                    move[r] = side.act(tokens[i], legal[i], twice[i], np.zeros((size, 0, 256), np.float32), np.zeros(size, np.int32), greedy=True)[0][:len(r)]
+            return move
         mine = np.stack([notes.get((int(u), int(k)), start[k]) for u, k in zip(uid, arm)])
         move, _, _, _, new, _, _, _ = L.act(tokens, legal, twice, mine, arm, greedy=True)
         if a.valuer:                                                  # the old side dreams with the old judge
@@ -82,7 +104,7 @@ def main():
             memory.forget(r["uid"])
         return keep
     with gzip.open(out / "new_vs_old.part", "wt") as f:
-        play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, sink=sink_to(f), rep=True,
+        play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, sink=sink_to(f), rep=True, fixed=a.fixed,
                    report=lambda s, t: print(f"  {s['games']}/{len(specs)} games, {t:.0f}s", flush=True))
     (out / "new_vs_old.part").replace(out / "new_vs_old.jsonl.gz")
     res = summarize(out, 4000)

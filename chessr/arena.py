@@ -194,9 +194,10 @@ def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, 
 
 
 def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int = 128, max_groups: int = 8,
-               max_plies: int = 600, report=None, sink=None, rep: bool = False) -> dict:
+               max_plies: int = 600, report=None, sink=None, rep: bool = False, fixed: bool = False) -> dict:
     """Play every spec {"id", "fen", "white", "nodes"}. pick(tokens (n, 68), legal ids (n, 218)) ->
-    move ids; it is called with n = group * (1, 2, 4 or ... max_groups). sink(result) per game."""
+    move ids; it is called with n = group * (1, 2, 4 or ... max_groups); fixed: always max_groups, so that
+    nothing is compiled twice. sink(result) per game."""
     ctx = mp.get_context("spawn")
     group = max(1, min(group, -(-len(specs) // (2 * workers))))
     n_groups = 2 * workers
@@ -244,7 +245,7 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
                 gids.append(x)
                 block = False
             if gids:
-                size = 1
+                size = max_groups if fixed else 1
                 while size < len(gids):
                     size *= 2
                 idx = gids + [gids[0]] * (size - len(gids))     # few batch shapes, so few compilations
@@ -324,9 +325,9 @@ class Arena:
     play within a game; each finished game to on_game(result)."""
 
     def __init__(self, next_spec, sf_path: str, workers: int, group: int = 64, max_groups: int = 8,
-                 max_plies: int = 600, rep: bool = False):
+                 max_plies: int = 600, rep: bool = False, fixed: bool = False):
         ctx = mp.get_context("spawn")
-        self.next_spec, self.group, self.max_groups, self.workers = next_spec, group, max_groups, workers
+        self.next_spec, self.group, self.max_groups, self.workers, self.fixed = next_spec, group, max_groups, workers, fixed
         n_groups = 2 * workers
         self.shm = shared_memory.SharedMemory(create=True, size=shm_bytes(n_groups, group))
         self.uid, self.legal, self.picks, self.tokens = _arrays(self.shm, n_groups, group)
@@ -374,7 +375,7 @@ class Arena:
                 self._drain(on_game)
                 raise RuntimeError("a game worker stopped")
             gids, self.waiting = self.waiting, []
-            size = 1
+            size = self.max_groups if self.fixed else 1                   # fixed: one batch size, compiled once
             while size < len(gids):
                 size *= 2
             idx = gids + [gids[0]] * (size - len(gids))

@@ -5,6 +5,8 @@ and lets the planner whose move it is choose one of its candidates; `update` run
 reading of the boards is frozen too, so what it read is stored with each move and learning needs no new dreams.
 
 Lessons come in windows of T consecutive own moves, with the notes the planner had at the first one.
+
+With several graphics cards or TPU cores every batch is shared out among them (rows must divide by their number).
 """
 from __future__ import annotations
 
@@ -14,21 +16,26 @@ from .dreamlearn import DreamLearner
 from .planner import Plan
 from .rl import gae
 
-KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")         # what a planner reads
+KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")         # what a planner reads (with several answers also "line")
 
 
 class PlanLearner:
     def __init__(self, base, imagination, arms: dict, precision: str = "float32", temperature: float = 0.25, lr: float = 1e-4,
-                 clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, valuer=None):
-        """arms: name -> (number of notes, kept?, path of its weights)."""
+                 clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, valuer=None, replies: int = 2,
+                 answers: int = 1):
+        """arms: name -> (number of notes, kept?, path of its weights). replies, answers: the shape of the dream."""
         import jax
         import jax.numpy as jnp
+        import keras
         self._jax, self.arms, self.names = jax, arms, list(arms)
-        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer)
+        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer, replies=replies, answers=answers)
+        if precision == "mixed_float16":                              # only the dream: learning in half precision loses small gradients
+            keras.config.set_dtype_policy("float32")
+        keys = KEYS + (("line",) if answers > 1 else ())
         self.key = jax.random.PRNGKey(seed + 1)
         self.nets, self.params, self.opt, self.learns = {}, {}, {}, {}
         for n, (notes, kept, path) in arms.items():
-            net = Plan(notes, name=f"plan_{n}")
+            net = Plan(notes, replies=replies, answers=answers, name=f"plan_{n}")
             net.build()
             z = np.load(path)
             p = [jnp.asarray(z[f"a{i}"], jnp.float32) for i in range(len(net.trainable_variables))]
@@ -60,27 +67,30 @@ class PlanLearner:
             return lp, (new if k else notes), c
         self.think = think
 
-        @jax.jit
-        def act(ps, tv, fz, key, tokens, legal, twice, notes, arm, greedy):
+        def act(ps, tv, fz, key, greedy, tokens, legal, twice, notes, arm):
+            if m.n_dev > 1:                                                             # every device draws its own numbers
+                key = jax.random.fold_in(key, jax.lax.axis_index("b"))
             x = m.tree(tv, fz, tokens, legal, twice)
             feat, res = x.pop("feat"), []
             x.pop("replies"), x.pop("best")
             for n in self.names:
-                y = {**{k: x[k] for k in KEYS if k != "seen"}, "seen": self._read(n, ps[n], feat)}
+                y = {**{k: x[k] for k in keys if k != "seen"}, "seen": self._read(n, ps[n], feat)}
                 lp, new, c = think(n, ps[n], y, notes)
                 res.append((lp, new, c, y["seen"]))
             row = jnp.arange(len(tokens))
-            lp, new, c, seen = (jnp.stack(v)[arm, row] for v in zip(*res))
+            lp, new, c, seen = (v[0] if len(v) == 1 else jnp.stack(v)[arm, row] for v in zip(*res))
             k = jnp.where(greedy, lp.argmax(-1), jax.random.categorical(key, lp, axis=-1))
             out = {"seen": seen.astype(jnp.float16), "value": x["value"], "there": x["there"], "over": x["over"],
                    "logp": x["logp"], "q": x["q"], "ok": x["ok"]}
+            if answers > 1:
+                out["line"] = x["line"].astype(jnp.float16)
             ent = -(jnp.where(x["ok"], jnp.exp(lp) * lp, 0.0)).sum(-1)
             return x["move"][row, k].astype(jnp.int16), k.astype(jnp.int32), lp[row, k], jax.nn.sigmoid(c), new, ent, x["after"][row, k], out
 
         def loss_fn(p, n, b):
             """b: windows first, then moves."""
             T = b["act"].shape[1]
-            x = {k: jnp.moveaxis(b[k].astype(jnp.float32) if b[k].dtype == jnp.float16 else b[k], 1, 0) for k in KEYS}
+            x = {k: jnp.moveaxis(b[k].astype(jnp.float32) if b[k].dtype == jnp.float16 else b[k], 1, 0) for k in keys}
 
             @jax.checkpoint
             def move(notes, x):
@@ -117,7 +127,7 @@ class PlanLearner:
             c1, c2, rate = 1 - 0.9 ** t, 1 - 0.99 ** t, lr * jnp.minimum(1.0, t / max(warmup, 1))
             p = [x - rate * u / c1 / (jnp.sqrt(v / c2) + 1e-8) if own else x for x, u, v, own in zip(p, mu, nu, self.learns[n])]
             return p, (mu, nu, t), {**log, "grad": norm}
-        self._act, self._train = act, jax.jit(train, static_argnums=2)
+        self._act, self._train = m.split(act, 5), jax.jit(train, static_argnums=2)
 
     def _read(self, n, p, feat):
         import keras
@@ -136,7 +146,7 @@ class PlanLearner:
         """move, slot, log policy, forecast, next notes, entropy, hash of the board after the move, what it read. arm: whose move it is, per row.
         fz: other frozen parts than its own (for example without or with another second judge)."""
         self.key, sub = self._jax.random.split(self.key)
-        return self._jax.device_get(self._act(self.params, self.m.tv, self.m.fz if fz is None else fz, sub, tokens, legal, twice, notes, arm, greedy))
+        return self._jax.device_get(self._act(self.params, self.m.tv, self.m.fz if fz is None else fz, sub, greedy, tokens, legal, twice, notes, arm))
 
     def update(self, n: str, s: dict, batch: int, epochs: int, rng, max_kl: float = 0.02) -> dict:
         """s: Recorder.windows of this arm. batch counts windows."""
@@ -147,6 +157,8 @@ class PlanLearner:
             order = rng.permutation(len(w))
             for i in range(0, len(order) - batch + 1, batch):
                 b = {k: v[order[i:i + batch]] for k, v in data.items()}
+                if self.m.n_dev > 1 and batch % self.m.n_dev == 0:
+                    b = self._jax.device_put(b, self.m.spread)
                 self.params[n], self.opt[n], m = self._train(self.params[n], self.opt[n], n, b)
                 log.append({k: float(v) for k, v in m.items()})
                 if len(log) >= 10 and np.mean([x["kl"] for x in log[-10:]]) > max_kl:
@@ -165,13 +177,11 @@ class PlanLearner:
 class PlanRecorder:
     """Every move of every arm until its game is over; then windows of T moves of one side."""
 
-    FIELDS = KEYS + ("act", "lp", "v", "notes")
-
     def __init__(self, T: int = 8):
         self.T, self.moves, self.done = T, {}, []
 
     def add(self, uid, side, arm, rows: dict):
-        """rows: FIELDS, one row per position. Notes are kept for the first move of each window only."""
+        """rows: what was read, act, lp, v and notes, one row per position. Notes are kept for the first move of each window only."""
         for i, (u, s, a) in enumerate(zip(uid.tolist(), side.tolist(), arm.tolist())):
             g = self.moves.setdefault((u, s), (a, []))[1]
             g.append({k: v[i].copy() for k, v in rows.items() if k != "notes" or len(g) % self.T == 0})
@@ -197,7 +207,7 @@ class PlanRecorder:
                 w = g[i:i + self.T]
                 k = len(w)
                 w = w + [w[-1]] * (self.T - k)                        # padding, marked as not real
-                out.append({**{f: np.stack([x[f] for x in w]) for f in self.FIELDS if f != "notes"}, "notes": w[0]["notes"],
+                out.append({**{f: np.stack([x[f] for x in w]) for f in w[0] if f != "notes"}, "notes": w[0]["notes"],
                             "real": np.arange(self.T) < k, "adv": np.r_[adv[i:i + k], np.zeros(self.T - k)].astype(np.float32),
                             "ret": np.r_[ret[i:i + k], np.zeros(self.T - k)].astype(np.float32)})
         self.done = rest
