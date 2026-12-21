@@ -82,6 +82,23 @@ if PLAN.get("test"):                        # the looped planner on the step 3d 
     shutil.rmtree(f"{data}/runs", ignore_errors=True)
     say("done")
     sys.exit(0)
+if PLAN.get("search"):                      # is it the judge or the way of thinking? (docs/REVIEW.md; both graphics cards)
+    for f, to in (("positions.json", "eval/longer"), ("labels.json", "eval/longer"), ("judge.npz", "judge_l4/judge")):
+        os.makedirs(f"{data}/{to}", exist_ok=True)
+        shutil.copy(f"{src}/{f}", f"{data}/{to}/{f}")
+    n = PLAN["search"]
+    jobs = [subprocess.Popen([sys.executable, "-u", f"{root}/scripts/check_search.py", PLAN["does"][0], "--part", str(i), "--of", str(n)], cwd=root,
+                             env={**env, "CUDA_VISIBLE_DEVICES": str(i % 2), "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.42"}) for i in range(n)]
+    say(PLAN["does"][0], "exits", [j.wait() for j in jobs])
+    if "missing" in PLAN["does"]:
+        run("check_search.py", ["missing", "--workers", W], 20)
+    run("check_search.py", ["report"], 5)
+    for d in ("code", "sf"):
+        shutil.rmtree(f"/kaggle/working/{d}", ignore_errors=True)
+    for d in ("runs", "judge_l4"):
+        shutil.rmtree(f"{data}/{d}", ignore_errors=True)
+    say("done")
+    sys.exit(0)
 end = T0 + 3600 * PLAN["hours"]
 for _ in range(3):                        # goes on from the last saved round if it breaks
     left = (end - time.time()) / 3600

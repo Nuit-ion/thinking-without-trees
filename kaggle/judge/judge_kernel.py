@@ -5,6 +5,7 @@ Grows the dreams, has Stockfish value their boards, trains, tests (mark 1) and, 
 Output: /kaggle/working/data/judge/{judge.npz, labels.npy, boards.npz, log.jsonl, test.json}, data/matches/judge_match/
 """
 import glob
+import gzip
 import json
 import os
 import shutil
@@ -45,8 +46,10 @@ r = subprocess.run([sys.executable, "-c", "import jax, keras; print('jax', jax._
 say(r.stdout.strip()[-500:], r.stderr.strip()[-800:])
 out = f"{work}/judge"
 os.makedirs(out, exist_ok=True)
-for f in ("games.jsonl.gz", "keep_apart.txt"):
-    shutil.copy(f"{src}/{f}", out)
+shutil.copy(f"{src}/keep_apart.txt", out)
+games = [p for p in glob.glob(f"{src}/games.jsonl*") + glob.glob(f"{src}/games.jsonl*/*") if os.path.isfile(p)][0]
+with (gzip.open if games.endswith(".gz") else open)(games, "rb") as f, gzip.open(f"{out}/games.jsonl.gz", "wb") as g:
+    shutil.copyfileobj(f, g)                # Kaggle unpacks this one too
 common = ["--out", out, "--base", f"{src}/last.keras", "--imagination", src, "--planner", f"{src}/A.npz",
           "--check", src, "--precision", PLAN["precision"]]
 

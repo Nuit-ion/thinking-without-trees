@@ -33,6 +33,8 @@ scripts/
   make_rl_starts.py     start positions for learning from wins, none from the evaluation openings
   train_rl.py           learning from wins: play, learn from the results, repeat
   check_gate0.py        the Phase 0 gate
+  review_numbers.py     how well our judges tell the moves of one position apart (docs/REVIEW.md)
+  check_search.py       tree search with our own network, as a measuring stick only (docs/REVIEW.md)
 configs/                smoke.json (CPU test), baseline_10m.json (the real baseline)
 tests/                  pytest suite (encoding, labels, model save/load, Elo)
 data -> D:\chess_research_data   (junction; not in git)
@@ -97,6 +99,11 @@ In practice the run is split into sessions. On Kaggle, `kaggle/push_session.py -
 creates notebook N from notebook N-1's output. On Colab, SageMaker Studio Lab or Lightning AI,
 `cloud/chessr_session.ipynb` resumes from the newest checkpoint anywhere and uploads its own
 result to a private Kaggle dataset. See [cloud/README.md](cloud/README.md).
+
+## Where the project stands
+
+[docs/REVIEW.md](docs/REVIEW.md) is the shortest summary: what worked, what did not, why, and what comes next (2026-12-22).
+[docs/IMAGINATION.md](docs/IMAGINATION.md) has the plan, marks and result of every step of the dreaming player.
 
 ## Phase 0 status
 

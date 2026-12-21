@@ -240,7 +240,7 @@ played, so the pass mark was not reached.
 
 The lessons were good, but they were not learned: on new positions the model is no closer to the dream's choice (76% the same,
 79% before) and mostly became less sure of itself. A likely reason, not proven: this first look was already trained on
-41 million positions with much better labels (about 100% right by the same measure, against the dream's 58%), so what
+36 million positions with much better labels (about 100% right by the same measure, against the dream's 58%), so what
 it still gets wrong it cannot see at a glance, and a dream finds it only by looking. More rounds or faster learning
 might still change this; nothing here suggests it.
 
@@ -592,3 +592,7 @@ false alarm to win. Weighting replies by their likelihood removes the damage com
 removes only the damage: with likely replies more loops are no better than none. The extra dreaming carries no new
 information the planner can use yet, so the loops as built give no gain either way.
 Code: scripts/test_loops.py. Output: data/eval/loops_test.json, data/kaggle/loops_test/ (not committed).
+
+**Added 2026-12-22 (docs/REVIEW.md, check 1): why the worst reply did harm.** Every loop gave the opponent 2 replies, but us only one
+answer to each, so a line could only look worse the further it was dreamt. With 2 or 3 answers the same worst-reply rule does no harm
+any more, without any training. It was not the rule that was wrong but the shape of the dream.

@@ -10,6 +10,8 @@ Runs in the separate environment with dm-haiku, orbax-checkpoint, jax and chess:
         --ckpt <dir>/9M/6400000/params --puzzles data/eval/puzzles_eval.csv
     ... --positions positions.csv          # columns fen, best (UCI), hard (0/1)
     ... --dm-puzzles puzzles.csv           # DeepMind's own puzzle set (columns PGN, Moves)
+    ... --candidates data/eval/longer/positions.json   # step 3d's positions: what it thinks of the 4 candidates
+                                           # each (docs/REVIEW.md), saved as dm9m.npy beside them
 """
 from __future__ import annotations
 
@@ -76,6 +78,36 @@ def load_scorer(code: str, ckpt: str, batch: int):
     return score
 
 
+class Only:
+    """A board that offers only the given moves, so that only they are scored."""
+
+    def __init__(self, board, moves):
+        self.board, self.legal_moves = board, moves
+
+    def fen(self):
+        return self.board.fen()
+
+
+def judge_candidates(score, path):
+    """(n, 4) win chance of each candidate move of step 3d's fresh positions, nan where there are fewer."""
+    import chess
+    rows = json.loads(Path(path).read_text())["fresh"]
+    out = np.full((len(rows), 4), np.nan)
+    for i in range(0, len(rows), 32):
+        boards = []
+        for x in rows[i:i + 32]:
+            b = chess.Board(x["fen"] + " 0 1")
+            for u in x["moves"]:
+                b.push_uci(u)
+            boards.append(Only(b, [b.parse_uci(u) for u in x["candidates"]]))
+        for j, (mv, wp) in enumerate(score(boards)):
+            by = {m.uci(): float(w) for m, w in zip(mv, wp)}
+            want = rows[i + j]["candidates"]
+            out[i + j, :len(want)] = [by[u] for u in want]
+    np.save(Path(path).with_name("dm9m.npy"), out)
+    print(f"{np.isfinite(out).sum()} moves of {len(rows)} positions scored", flush=True)
+
+
 def main():
     import chess
     import chess.pgn
@@ -86,11 +118,14 @@ def main():
     ap.add_argument("--puzzles")
     ap.add_argument("--dm-puzzles")
     ap.add_argument("--positions")
+    ap.add_argument("--candidates")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--out")
     a = ap.parse_args()
     score = load_scorer(a.code, a.ckpt, a.batch)
+    if a.candidates:
+        return judge_candidates(score, a.candidates)
     done, t0 = [0], time.time()
 
     def choose(boards):

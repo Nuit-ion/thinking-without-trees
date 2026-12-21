@@ -1,7 +1,7 @@
 """Upload what the dream loops need, and start them on Kaggle (docs/IMAGINATION.md, step 5).
 
     python kaggle/push_loops.py data          # (new version of) the private dataset
-    python kaggle/push_loops.py run gpu|rehearse
+    python kaggle/push_loops.py run gpu|bench|match|test|search|answers|rehearse
 """
 import json
 import shutil
@@ -21,6 +21,8 @@ PLANS = {   # what the job does, and its hard limit in minutes
     "match": (dict(precision="float32", hours=0, games=1000, groups=4, workers=3, match_minutes=330, trained=True,
                    matches=["loops_8_vs_2"]), 360),
     "test": (dict(precision="float32", hours=0, games=0, groups=1, workers=2, match_minutes=0, trained=True, test=True), 600),
+    "search": (dict(precision="float32", workers=4, search=4, does=["search", "missing"]), 60),    # scripts/check_search.py
+    "answers": (dict(precision="float32", workers=4, search=4, does=["answers"]), 60),
     "rehearse": (dict(precision="float32", hours=0.05, games=0, groups=1, workers=2, match_minutes=20), 60),
 }
 
@@ -45,6 +47,7 @@ def data():
             shutil.copy(D / "runs/plan_loops/L.npz", tmp)
         for f in ("positions.json", "labels.json"):                  # the step 3d check, for the loops test
             shutil.copy(D / "eval/longer" / f, tmp)
+        shutil.copy(D / "judge_l4/judge/judge.npz", tmp)              # step 4's judge, for the search check
         shutil.copy(D / "rl/starts_tactics.epd", tmp)
         shutil.copy(D / "eval/book_10ply.epd", tmp)
         (tmp / "dataset-metadata.json").write_text(json.dumps({"title": "chessr loops", "id": SET, "licenses": [{"name": "CC0-1.0"}]}))
@@ -54,7 +57,7 @@ def data():
 
 def run(plan):
     p, limit = PLANS[plan]
-    gpu = plan in ("gpu", "bench", "match")
+    gpu = plan in ("gpu", "bench", "match", "search", "answers")
     title = f"chessr loops {plan}"
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
