@@ -25,14 +25,14 @@ LOOPED = ("n_value", "n_there", "n_over", "n_cand", "n_pooled", "e_out", "e_aliv
 class LoopLearner:
     def __init__(self, base, imagination, arms: dict, precision: str = "float32", temperature: float = 0.25, look_temperature: float = 1.0,
                  lr: float = 1e-4, clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, K: int = 8,
-                 micro: int = 4):
+                 micro: int = 4, rule: str = "min"):
         """arms: name -> path of its npz. micro: windows learned from at once (memory: about 0.06 GB per move on a GPU)."""
         import jax
         import jax.numpy as jnp
         self._jax, self.names, self.K, self.micro = jax, list(arms), K, micro
         self.m = m = DreamLearner(base, imagination, precision, seed=seed)
         self.key = jax.random.PRNGKey(seed + 1)
-        S, backup, q_of, state, claims = make(jnp, K)
+        S, backup, q_of, state, claims = make(jnp, K, rule)           # rule "likely": for tests only (learning keeps no chances)
         self.S = S
         self.nets, self.params, self.opt, self.learns = {}, {}, {}, {}
         for n, path in arms.items():
@@ -94,7 +94,8 @@ class LoopLearner:
                    "cand": jnp.full((n, K4), L, jnp.int32), "pooled": jnp.zeros((n, K4, x["seen"].shape[-1]), jnp.float16)}
             ends = {"out": jnp.concatenate([x["leaf_out"], jnp.full((n, KR), jnp.inf)], 1),
                     "alive": jnp.concatenate([x["leaf_alive"], jnp.zeros((n, KR), bool)], 1),
-                    "cand": jnp.concatenate([jnp.broadcast_to(jnp.repeat(jnp.arange(L), R), (n, E0)), jnp.zeros((n, KR), jnp.int32)], 1)}
+                    "cand": jnp.concatenate([jnp.broadcast_to(jnp.repeat(jnp.arange(L), R), (n, E0)), jnp.zeros((n, KR), jnp.int32)], 1),
+                    "p": jnp.zeros((n, E0 + KR))}
             return new, ends, jnp.zeros((n, K), jnp.int32), jnp.zeros((n, K), bool)
 
         def act(n, k, ps, tv, fz, key, tokens, legal, twice, greedy):
@@ -120,7 +121,8 @@ class LoopLearner:
                        "pooled": new["pooled"].at[:, s4].set(seen.astype(jnp.float16))}
                 ends = {"out": ends["out"].at[:, s2].set(jnp.where(free[:, None], d["out"], jnp.inf)),
                         "alive": ends["alive"].at[:, s2].set(d["alive"] & free[:, None]),
-                        "cand": ends["cand"].at[:, s2].set(jnp.broadcast_to(c[:, None], (rows, R)))}
+                        "cand": ends["cand"].at[:, s2].set(jnp.broadcast_to(c[:, None], (rows, R))),
+                        "p": ends["p"].at[:, s2].set(d["prob"])}
                 parent, done = parent.at[:, i].set(e), done.at[:, i].set(free)
                 if i < k - 1:
                     lz, llg, ltw = (jnp.concatenate([a, b], 1) for a, b in ((lz, d["z"]), (llg, d["lg"]), (ltw, d["tw"])))

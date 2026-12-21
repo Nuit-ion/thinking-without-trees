@@ -100,18 +100,25 @@ class Loop(layers.Layer):
                 "n_blocks": self.n_blocks}
 
 
-def make(jnp, K: int):
-    """Pure functions over the loop state for K loops at most. jnp: jax.numpy."""
+def make(jnp, K: int, rule: str = "min"):
+    """Pure functions over the loop state for K loops at most. jnp: jax.numpy. rule: how a continued ending is worth its
+    replies: "min" the worst of them (the opponent picks it), "likely" their mean weighted by the dream's chance of each."""
     S = layout(K)
     board_of = jnp.asarray(S["board_of"])
 
-    def backup(out, parent, done):
+    def backup(out, parent, done, p=None):
         """Outcome of each ending, backed up: an ending that was continued is worth the worst of its replies.
         out (n, ne) its own outcome (inf: no such reply), parent (n, K) the ending each loop continued, done (n, K)."""
         row = jnp.arange(out.shape[0])
         b = out
         for i in reversed(range(K)):             # children always come after their parent
-            kids = jnp.minimum(b[:, E0 + R * i], b[:, E0 + R * i + 1])
+            c0, c1 = b[:, E0 + R * i], b[:, E0 + R * i + 1]
+            kids = jnp.minimum(c0, c1)
+            if rule == "likely" and p is not None:
+                p0, p1 = p[:, E0 + R * i], p[:, E0 + R * i + 1]
+                both = jnp.isfinite(c0) & jnp.isfinite(c1)
+                mean = (p0 * jnp.where(both, c0, 0.0) + p1 * jnp.where(both, c1, 0.0)) / jnp.maximum(p0 + p1, 1e-9)
+                kids = jnp.where(both, mean, kids)
             b = b.at[row, parent[:, i]].set(jnp.where(done[:, i], kids, b[row, parent[:, i]]))
         return b
 
@@ -130,7 +137,7 @@ def make(jnp, K: int):
         run = done & (jnp.arange(K)[None] < i)                                       # loops already run
         ran_board = jnp.concatenate([jnp.ones((n, B0), bool), jnp.repeat(run, 2 * R, 1)], 1)
         ran_end = jnp.concatenate([jnp.ones((n, E0), bool), jnp.repeat(run, R, 1)], 1)
-        b = backup(jnp.where(ran_end, ends["out"], jnp.inf), parent, run)
+        b = backup(jnp.where(ran_end, ends["out"], jnp.inf), parent, run, ends.get("p"))
         used = jnp.zeros((n, S["ne"]), bool)
         for j in range(K):
             used = used | ((jnp.arange(S["ne"])[None] == parent[:, j:j + 1]) & run[:, j:j + 1])

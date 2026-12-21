@@ -71,6 +71,17 @@ if PLAN.get("bench"):                       # speed and one full-size learning s
         shutil.rmtree(f"/kaggle/working/{d}", ignore_errors=True)
     say("done")
     sys.exit(0)
+if PLAN.get("test"):                        # the looped planner on the step 3d check, worst vs likely reply (CPU)
+    os.makedirs(f"{data}/eval/longer", exist_ok=True)
+    for f in ("positions.json", "labels.json"):
+        shutil.copy(f"{src}/{f}", f"{data}/eval/longer/{f}")
+    env["JAX_PLATFORMS"] = "cpu"
+    run("test_loops.py", [], 580)
+    for d in ("code", "sf"):
+        shutil.rmtree(f"/kaggle/working/{d}", ignore_errors=True)
+    shutil.rmtree(f"{data}/runs", ignore_errors=True)
+    say("done")
+    sys.exit(0)
 end = T0 + 3600 * PLAN["hours"]
 for _ in range(3):                        # goes on from the last saved round if it breaks
     left = (end - time.time()) / 3600

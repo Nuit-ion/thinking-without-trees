@@ -308,7 +308,9 @@ class DreamLearner:
             z5, lg5, v5, over5, _, _, f5 = see_(tv, fz, z4, lg4.argmax(-1), tw)
             r = lambda x: x.reshape(m, R, *x.shape[1:])
             over4, over5, v4, v5 = r(over4), r(over5), r(v4), r(v5)
+            p = jnp.where(there, jnp.take_along_axis(jax.nn.softmax(lg, -1), rr, 1), 0.0)     # chance of each reply
             return {"feat": jnp.concatenate([r(f4), r(f5)], 1), "value": jnp.concatenate([v4, 1 - v5], 1),
+                    "prob": p / jnp.maximum(p.sum(-1, keepdims=True), 1e-9),
                     "there": jnp.concatenate([there, there & ~over4], 1), "over": jnp.concatenate([over4, over5], 1),
                     "out": jnp.where(there, jnp.where(over4, v4, 1 - v5), jnp.inf), "alive": there & ~over4 & ~over5,
                     "z": r(z5), "lg": r(lg5), "tw": r(tw)}

@@ -20,6 +20,7 @@ PLANS = {   # what the job does, and its hard limit in minutes
     "bench": (dict(precision="float32", hours=0, games=0, groups=4, workers=3, match_minutes=0, bench=True), 60),
     "match": (dict(precision="float32", hours=0, games=1000, groups=4, workers=3, match_minutes=330, trained=True,
                    matches=["loops_8_vs_2"]), 360),
+    "test": (dict(precision="float32", hours=0, games=0, groups=1, workers=2, match_minutes=0, trained=True, test=True), 600),
     "rehearse": (dict(precision="float32", hours=0.05, games=0, groups=1, workers=2, match_minutes=20), 60),
 }
 
@@ -42,6 +43,8 @@ def data():
         shutil.copy(D / "runs/plan_wins/A.npz", tmp)
         if (D / "runs/plan_loops/L.npz").exists():                   # the trained looped planner, for matches only
             shutil.copy(D / "runs/plan_loops/L.npz", tmp)
+        for f in ("positions.json", "labels.json"):                  # the step 3d check, for the loops test
+            shutil.copy(D / "eval/longer" / f, tmp)
         shutil.copy(D / "rl/starts_tactics.epd", tmp)
         shutil.copy(D / "eval/book_10ply.epd", tmp)
         (tmp / "dataset-metadata.json").write_text(json.dumps({"title": "chessr loops", "id": SET, "licenses": [{"name": "CC0-1.0"}]}))

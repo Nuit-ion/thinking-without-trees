@@ -561,3 +561,34 @@ every extra loop adds dreamt boards that the judge values imperfectly, and the o
 the more lines it dreams the more likely one false alarm pushes it off a good move. The planner did not learn to
 discount them in 7 rounds. Dreaming further only pays once the values of deep dreamt boards are trustworthy (or the
 backup stops taking the single worst one at face value). Output: data/kaggle/loops_match/ (not committed).
+
+### Step 5 check: where the loops lose (2026-12-21, Kaggle CPU, free)
+
+Before any more GPU hours: the trained looped planner on the 2,000 fresh check positions of step 3d, greedy, with
+how much win chance each version gives away per 100 moves (Stockfish values of the 4 candidates; lower is better),
+under two ways to back up a dreamt-further line:
+
+- **worst reply** (as trained and played): the line is worth its worse reply;
+- **likely reply** (new, test only): the replies are weighted by how likely the dream thinks each is
+  (`LoopLearner(..., rule="likely")`; loop 0 and lines with one reply keep the worst).
+
+| player | worst reply | likely reply |
+|---|---|---|
+| planner A | 1.57 | |
+| looped, 0 loops | 1.58 | |
+| looped, 2 loops | 1.71 | 1.65 |
+| looped, 4 loops | 1.82 | 1.63 |
+| looped, 8 loops | 2.20 | 1.60 |
+
+Differences per 100 moves, 95% bootstrap intervals:
+
+- 0 loops vs planner A: +0.01 [-0.06, +0.10] (the same, as it should be);
+- worst reply, 8 vs 0 loops: +0.62 [+0.35, +0.89]; 8 vs 2 loops: +0.49 [+0.24, +0.74] (what lost the -73 Elo match);
+- likely vs worst reply at 8 loops: -0.60 [-0.86, -0.34]; at 4: -0.19 [-0.36, -0.00]; at 2: -0.06 [-0.19, +0.07];
+- likely reply, 8 vs 0 loops: +0.02 [-0.15, +0.18]; 8 vs 2 loops: -0.05 [-0.16, +0.06].
+
+Reading: the worst-reply backup is what makes more loops harmful: each extra dreamt line is one more chance for a
+false alarm to win. Weighting replies by their likelihood removes the damage completely, with no retraining. But it
+removes only the damage: with likely replies more loops are no better than none. The extra dreaming carries no new
+information the planner can use yet, so the loops as built give no gain either way.
+Code: scripts/test_loops.py. Output: data/eval/loops_test.json, data/kaggle/loops_test/ (not committed).
