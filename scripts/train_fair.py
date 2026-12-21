@@ -86,7 +86,10 @@ def main():
     was, net, z = Plan(0), Plan(0, replies=a.replies, answers=a.answers), np.load(a.start)
     was.build()
     net.build()
-    start = [np.asarray(x, np.float32) for x in widen([z[f"a{i}"] for i in range(len(was.trainable_variables))], was, net)]
+    begun = len([k for k in z.files if k != "critic"]) == len(net.trainable_variables)          # a lesson that was interrupted: it goes on
+    start = [z[f"a{i}"] for i in range(len((net if begun else was).trainable_variables))]
+    start = [np.asarray(x, np.float32) for x in (start if begun else widen(start, was, net))]
+    assert [x.shape for x in start] == [tuple(v.shape) for v in net.trainable_variables]
     frozen = {id(v) for l in (net.ln_board, net.look, net.tell) for v in l.trainable_variables} | {id(net.e_slot), id(net.e_read)}
     learns = [id(v) not in frozen for v in net.trainable_variables]
     print(f"{jax.devices()}, {sum(x.size for x, own in zip(start, learns) if own):,} numbers learn", flush=True)
@@ -172,11 +175,17 @@ def main():
 
     ps = {n: jax.device_put(start, m.same) for n in rates}
     opt = {n: ([jnp.zeros_like(v) for v in p], [jnp.zeros_like(v) for v in p], jnp.zeros((), jnp.int32)) for n, p in ps.items()}
-    print("planner A on the fair dream, before the lesson:", flush=True)
+    print("before the lesson" + (" goes on:" if begun else ", planner A on the fair dream:"), flush=True)
     history = [{"minutes": 0, "dreams": 0, **evaluate(ps)}]
     keep, B, rng = min(a.keep, len(free)), None, np.random.default_rng(0)
     t0 = last_eval = last_print = time.time()
     made, lessons, recent, order = 0, 0, [], np.zeros(0, np.int64)
+
+    def keep_best():
+        best = min(rates, key=lambda x: history[-1][x][0])
+        shutil.copy(out / f"{best}.npz", out / "lesson.npz")
+        (out / "lesson.json").write_text(json.dumps({"best": best, "history": history}, indent=1))
+        return best
     while True:
         if len(order) < a.dream:
             order = np.concatenate([order, rng.permutation(free)])
@@ -204,17 +213,15 @@ def main():
             history.append({"minutes": round((time.time() - t0) / 60, 1), "dreams": made, "lessons": lessons, **evaluate(ps)})
             with open(out / "log.jsonl", "a") as f:
                 f.write(json.dumps(history[-1]) + "\n")
-            for n, p in ps.items():
-                np.savez(out / f"{n}.npz", **{f"a{k}": np.asarray(v) for k, v in enumerate(jax.device_get(p))})
+            for name, p in ps.items():
+                np.savez(out / f"{name}.npz", **{f"a{k}": np.asarray(v) for k, v in enumerate(jax.device_get(p))})
+            keep_best()                                                  # after every check: a crash costs no more than the time since
             last_eval = last_print = time.time()
         if done >= 1:
             break
-    end = history[-1]
-    best = min(rates, key=lambda n: end[n][0])
-    shutil.copy(out / f"{best}.npz", out / "lesson.npz")
-    (out / "lesson.json").write_text(json.dumps({"best": best, "history": history}, indent=1))
+    end, best = history[-1], keep_best()
     print(f"kept: {best}, gives away {end[best][0]:.3f} per 100 moves on the held-out windows; the rule {end['rule'][0]:.3f}, "
-          f"planner A before the lesson {history[0][best][0]:.3f}", flush=True)
+          f"before the lesson {history[0][best][0]:.3f}", flush=True)
 
 
 def _test_boards(check):

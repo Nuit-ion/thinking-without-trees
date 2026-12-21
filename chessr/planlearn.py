@@ -22,13 +22,14 @@ KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")         # what a pl
 class PlanLearner:
     def __init__(self, base, imagination, arms: dict, precision: str = "float32", temperature: float = 0.25, lr: float = 1e-4,
                  clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, valuer=None, replies: int = 2,
-                 answers: int = 1):
-        """arms: name -> (number of notes, kept?, path of its weights). replies, answers: the shape of the dream."""
+                 answers: int = 1, rules=None):
+        """arms: name -> (number of notes, kept?, path of its weights). replies, answers: the shape of the dream; rules: its
+        closer look at what is allowed (step 6b)."""
         import jax
         import jax.numpy as jnp
         import keras
         self._jax, self.arms, self.names = jax, arms, list(arms)
-        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer, replies=replies, answers=answers)
+        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer, replies=replies, answers=answers, rules=rules)
         if precision == "mixed_float16":                              # only the dream: learning in half precision loses small gradients
             keras.config.set_dtype_policy("float32")
         keys = KEYS + (("line",) if answers > 1 else ())

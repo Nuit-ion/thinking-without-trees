@@ -2,6 +2,7 @@
 
     python scripts/check_pictures.py --dream        # the fair dream of the 2,000 test positions, every line of it (free Kaggle machine)
     python scripts/check_pictures.py                # the report: every dreamt line followed on a real board
+    python scripts/check_pictures.py --dream --rules data/runs/fair_rules/rules.npz --out data/runs/fair_pictures_new    # step 6b
 
 The dream itself never sees a rule book. Here python-chess checks it afterwards: replies and answers that are not allowed,
 mates it did not notice, and what the simple rule would give away if only those mistakes were put right.
@@ -33,7 +34,7 @@ def dream(a, out):
     from chessr.dreamlearn import DreamLearner
     from test_fair import load
     _, bs, _, *rows = load(a.check, a.n)
-    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=R, answers=A)
+    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=R, answers=A, rules=a.rules)
     f, n, res, t0 = jax.jit(lambda tv, fz, *x: {k: v for k, v in m.tree(tv, fz, *x).items() if k in KEEP}), len(bs), [], time.time()
     for i in range(0, n, a.batch):
         part = [np.concatenate([x[i:i + a.batch], np.repeat(x[:1], a.batch - len(x[i:i + a.batch]), 0)]) for x in rows]
@@ -117,6 +118,7 @@ def main():
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--judge", default=str(paths.DATA / "judge_l4/judge/judge.npz"))
+    ap.add_argument("--rules", help="a closer look at what is allowed on a pictured board (scripts/train_rules.py)")
     ap.add_argument("--check", default=str(paths.EVAL / "longer"))
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--n", type=int, default=2000)

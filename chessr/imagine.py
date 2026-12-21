@@ -88,6 +88,24 @@ def build_read(d: int = 256, d_policy: int = 128) -> keras.Model:
     return keras.Model(z, out, name="read")
 
 
+def build_rules(d: int = 256, n_blocks: int = 2, d_policy: int = 128) -> keras.Model:
+    """A closer look at a pictured board (step 6b): corrections, 0 at the start, to what `read` says about the legal moves
+    (B, N_MOVES) and to what dreamer.build_check says about a check (B,)."""
+    z = keras.Input((68, d), name="z")
+    h = layers.Dense(d, name="inp")(layers.LayerNormalization(epsilon=1e-5, name="ln_in")(z))
+    for i in range(n_blocks):
+        h = TransformerBlock(d, 8, name=f"b{i}")(h)
+    h = layers.LayerNormalization(epsilon=1e-5, name="ln_out")(h)
+    every = layers.Lambda(lambda t: ops.ones((ops.shape(t)[0], enc.N_MOVES), "float32"), output_shape=(enc.N_MOVES,), name="every")(z)
+    head = PolicyHead(d_policy, name="legal_d")
+    legal = head(h[:, :64], every)
+    for l in (head.q, head.promo):
+        l.kernel.assign(np.zeros(l.kernel.shape, "float32"))
+    check = layers.Dense(1, kernel_initializer="zeros", name="check_d")(layers.GlobalAveragePooling1D(name="mean")(h[:, :64]))
+    return keras.Model(z, {"legal": layers.Identity(name="legal", dtype="float32")(legal),
+                           "check": layers.Identity(name="check", dtype="float32")(check[:, 0])}, name="rules")
+
+
 def split(model: keras.Model, cut: int):
     """The frozen halves of a k-input retrofit model at one look: encode, judge."""
     names = [l.name for l in model.layers]

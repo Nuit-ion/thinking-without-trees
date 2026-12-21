@@ -38,12 +38,18 @@ PLANS = {   # machine, hard limit in minutes, what it does
         step("test_fair.py", "--speed", 8),
         step("test_fair.py", "--speed", 8, "--batch", 64, env={"CUDA_VISIBLE_DEVICES": "0"})])),
     "pictures": ("cpu", 90, dict(steps=[step("check_pictures.py", "--dream", minutes=80)])),
-    # 100 positions a second in half precision, so a little less than once through the 800,000 positions
-    "lesson": ("gpu", 240, dict(steps=[
-        step("train_fair.py", "--precision", "mixed_float16", "--minutes", 150, "--reuse", 3, minutes=200, must=True),
+    # the first try (kernel chessr-fair-lesson) crashed after 40 minutes; this one goes on from its weights at 20 minutes.
+    # 47 dreams a second with the lessons, so about half of the 800,000 positions
+    "lesson2": ("gpu", 230, {"from": ["yousifion/chessr-fair-lesson"], "steps": [
+        step("train_fair.py", "--start", "{data}/runs/fair/slow.npz", "--precision", "mixed_float16", "--minutes", 150, "--reuse", 3, minutes=180, must=True),
         step("test_fair.py", "--mark", 2, "--new", "{data}/runs/fair/lesson.npz"),
-        step("test_fair.py", "--mark", 2, "--new", "{data}/runs/fair/lesson.npz", "--precision", "mixed_float16", "--out", "{data}/runs/fair_half")])),
-    "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson"], "steps": [
+        step("test_fair.py", "--mark", 2, "--new", "{data}/runs/fair/lesson.npz", "--precision", "mixed_float16", "--out", "{data}/runs/fair_half")]}),
+    # step 6b, next to the lesson: a closer look at what is allowed on a pictured board, then the dreams of the 2,000 positions with it
+    "rules": ("gpu", 80, {"sets": ["yousifion/chessr-imagine"], "steps": [
+        step("train_rules.py", "--fens", "{lines}/train_fens.txt", "--tests", "{lines}", "--precision", "mixed_float16", "--minutes", 40, "--workers", 4,
+             minutes=60, must=True),
+        step("check_pictures.py", "--dream", "--rules", "{data}/runs/fair_rules/rules.npz", "--out", "{data}/runs/fair_pictures_new")]}),
+    "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson2"], "steps": [
         step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--precision", "mixed_float16", "--fixed", "--workers", 3,
              "--group", 32, "--max-groups", 4, after="runs/fair/mark2.json", until=5.0),
         step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4,
@@ -95,7 +101,7 @@ def run(plan):
         (tmp / "kernel-metadata.json").write_text(json.dumps({
             "id": "yousifion/" + title.replace(" ", "-"), "title": title, "code_file": "fair_kernel.py", "language": "python",
             "kernel_type": "script", "is_private": "true", "enable_gpu": str(machine == "gpu").lower(), "enable_tpu": str(machine == "tpu").lower(),
-            "enable_internet": "true", "dataset_sources": [SET], "competition_sources": [], "kernel_sources": p.get("from", []), "model_sources": []}))
+            "enable_internet": "true", "dataset_sources": [SET, *p.get("sets", [])], "competition_sources": [], "kernel_sources": p.get("from", []), "model_sources": []}))
         kaggle("kernels", "push", "-p", str(tmp), *{"gpu": ["--accelerator", "NvidiaTeslaT4"], "tpu": ["--accelerator", "TpuV5E8"], "cpu": []}[machine],
                "--timeout", str(60 * limit))
 

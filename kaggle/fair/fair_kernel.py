@@ -24,7 +24,8 @@ def say(*a):
 
 
 say("cores", os.cpu_count(), "memory", os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2 ** 30, "GB")
-src = os.path.dirname(glob.glob("/kaggle/input/**/last.keras", recursive=True)[0])
+src = os.path.dirname(glob.glob("/kaggle/input/**/judge.npz", recursive=True)[0])
+lines = [os.path.dirname(f) for f in glob.glob("/kaggle/input/**/train_fens.txt", recursive=True)]       # yousifion/chessr-imagine, step 6b only
 packed = glob.glob("/kaggle/input/**/chessr_code.tar.gz", recursive=True)
 if packed:
     with tarfile.open(packed[0]) as t:
@@ -55,7 +56,7 @@ r = subprocess.run([sys.executable, "-c", "import jax, keras; print('jax', jax._
 say(r.stdout.strip()[-500:], r.stderr.strip()[-800:])
 
 for s in PLAN["steps"]:
-    name, args = s["script"], [str(x).replace("{data}", data).replace("{root}", root) for x in s["args"]]
+    name, args = s["script"], [str(x).replace("{data}", data).replace("{root}", root).replace("{lines}", (lines or [""])[0]) for x in s["args"]]
     if "after" in s:
         f = f"{data}/{s['after']}"
         if not os.path.exists(f) or not json.load(open(f))["passed"]:

@@ -64,17 +64,18 @@ class Memory:
 class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
-                 decay: float = 0.01, valuer=None, answers: int = 1):
+                 decay: float = 0.01, valuer=None, answers: int = 1, rules=None):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
         path of its weights (JudgeLearner.save). The moves the dream follows and the judge's state stay the old judge's.
-        answers: how many moves of our own `tree` tries after every reply (step 6); the best of them counts."""
+        answers: how many moves of our own `tree` tries after every reply (step 6); the best of them counts.
+        rules: None, or the path of a closer look at what is allowed on a pictured board (step 6b, scripts/train_rules.py)."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
         from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
         from .dreamer import build_check
-        from .imagine import build_read, build_step, split
+        from .imagine import build_read, build_rules, build_step, split
         from .rl import load_for_rl
         run = Path(run)
         cfg = json.loads((run / "config.json").read_text())
@@ -104,6 +105,13 @@ class DreamLearner:
                 for i, v in enumerate(self.valuer_net.variables):
                     v.assign(z[f"a{i}"])
             self.fz["valuer"] = put(self.valuer_net.variables)
+        if rules is not None:
+            z = np.load(rules)
+            nets["rules"] = build_rules(d, int(z["blocks"]))
+            assert len(z.files) - 1 == len(nets["rules"].variables)
+            for i, v in enumerate(nets["rules"].variables):
+                v.assign(z[f"a{i}"])
+            self.fz["rules"] = put(nets["rules"].variables)
         zeros = jax.device_put([np.zeros(v.shape, np.float32) for v in judge.trainable_variables], same)
         half = precision == "mixed_float16"
         self.ov = (zeros, zeros, jnp.zeros((), jnp.int32), jnp.float32(2.0 ** 15 if half else 1.0), jnp.zeros((), jnp.int32))
@@ -133,14 +141,21 @@ class DreamLearner:
         def wp(v):
             return (jax.nn.softmax(v, -1) * centers).sum(-1)
 
+        def rulebook(fz, z):
+            """What the picture shows, which moves seem allowed there, logit that the side to move is in check."""
+            s, c = net(fz, "read", z), net(fz, "check", z)[:, 0]
+            if "rules" not in fz:
+                return s, s["legal"] > 0, c
+            r = net(fz, "rules", z)
+            return s, s["legal"] + r["legal"] > 0, c + r["check"]
+
         def picture(tv, fz, z, mv, twice):
             """As Dreamer.picture, plus: is the game over in the picture, and the picture's hash."""
             z = net(fz, "step", [z, mv])
-            s = net(fz, "read", z)
-            legal = s["legal"] > 0
+            s, legal, in_check = rulebook(fz, z)
             logits, v = judged(tv, z, legal.astype(jnp.float32), fz)
             stuck = ~legal.any(-1)
-            v = jnp.where(stuck, jnp.where(net(fz, "check", z)[:, 0] > 0, 0.0, 0.5), wp(v))
+            v = jnp.where(stuck, jnp.where(in_check > 0, 0.0, 0.5), wp(v))
             seen = jnp.concatenate([s["board"].argmax(-1)] + [s[k].argmax(-1)[:, None] for k in ("castling", "ep", "side")], 1)
             h = table[:, jnp.arange(67), seen].sum(-1, dtype=jnp.uint32).T                    # (n, 2)
             third = ((h[:, None] == twice).all(-1) & (twice != 0).any(-1)).any(-1)
@@ -220,8 +235,7 @@ class DreamLearner:
                 return z, lg, v, over, k, h, (f, jnp.where(over, 0.0, doubt))
 
             def look_again(z):                       # the judge's last state; the compiler merges it with picture's call
-                legal = net(fz, "read", z)["legal"] > 0
-                return seen(z, legal.astype(jnp.float32))
+                return seen(z, rulebook(fz, z)[1].astype(jnp.float32))
             z = net(fz, "encode", tokens.astype(jnp.int32))
             f0, logits, v0, d0 = seen(z, mask_of(legal))
             lp = jnp.where(legal >= 0, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
@@ -309,7 +323,7 @@ class DreamLearner:
         def see_(tv, fz, z, mv, tw):
             """As tree's see: the picture after a move, and the judge's last state on it."""
             z, lg, v, over, k, h = picture(tv, fz, z, mv, tw)
-            legal = (net(fz, "read", z)["legal"] > 0).astype(jnp.float32)
+            legal = rulebook(fz, z)[1].astype(jnp.float32)
             return z, lg, v, over, k, h, judge.stateless_call(tv, [], [z, legal])[0]["feat"]
 
         def extend(tv, fz, z, lg, tw):

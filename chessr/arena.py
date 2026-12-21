@@ -226,13 +226,13 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
                 if sink:
                     sink(r)
 
-        running = workers
+        running, took, until = workers, 0.0, 0.0
         while running:
             gids = []
             block = True
             while len(gids) < max_groups:
                 try:
-                    x = ask.get(block=block, timeout=120 if block else None)
+                    x = ask.get(timeout=120) if block else ask.get(timeout=max(0.001, until - time.time())) if fixed else ask.get(block=False)
                 except Exception:           # queue.Empty
                     if block and not any(p.is_alive() for p in procs):
                         raise RuntimeError("all workers stopped")
@@ -243,6 +243,8 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
                         break
                     continue
                 gids.append(x)
+                if block:                   # fixed: a half-empty batch costs as much as a full one, so wait a moment for the others
+                    until = time.time() + 0.3 * took
                 block = False
             if gids:
                 size = max_groups if fixed else 1
@@ -252,7 +254,8 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
                 t1 = time.time()
                 args = (tokens[idx].reshape(-1, enc.N_TOKENS), legal[idx].reshape(-1, MAX_LEGAL))
                 mv = np.asarray(pick(*args, uid[idx].reshape(-1)) if getattr(pick, "by_game", False) else pick(*args))
-                stats["model_s"] += time.time() - t1
+                took = min(time.time() - t1, 10.0)
+                stats["model_s"] += took
                 mv = mv.reshape(size, group)
                 for j, gid in enumerate(gids):
                     stats["positions"] += int((legal[gid, :, 0] >= 0).sum())
@@ -333,7 +336,7 @@ class Arena:
         self.uid, self.legal, self.picks, self.tokens = _arrays(self.shm, n_groups, group)
         self.jobs, self.ask, self.out = ctx.Queue(), ctx.Queue(), ctx.Queue()
         self.answers = [ctx.Queue() for _ in range(workers)]
-        self.n_jobs, self.waiting, self.slots = 0, [], n_groups * group
+        self.n_jobs, self.waiting, self.slots, self.took = 0, [], n_groups * group, 0.0
         for _ in range(2 * self.slots):       # twice the slots, so a worker never waits for a game
             self._feed()
         self.procs = [ctx.Process(target=_worker, daemon=True, args=(
@@ -369,8 +372,12 @@ class Arena:
                     if time.time() > deadline or not all(p.is_alive() for p in self.procs):
                         self._drain(on_game)    # raises the worker's own error if there is one
                         raise RuntimeError("the game workers stopped answering")
-            while len(self.waiting) < self.max_groups and not self.ask.empty():
-                self.waiting.append(self.ask.get())
+            until = time.time() + (0.3 * self.took if self.fixed else 0)
+            while len(self.waiting) < self.max_groups and (not self.ask.empty() or time.time() < until):
+                try:
+                    self.waiting.append(self.ask.get(timeout=max(0.001, until - time.time())))
+                except Exception:               # queue.Empty
+                    break
             if None in self.waiting:
                 self._drain(on_game)
                 raise RuntimeError("a game worker stopped")
@@ -383,7 +390,9 @@ class Arena:
             n = len(gids) * self.group
             by_game = getattr(pick, "by_game", False)       # also wants the games' numbers, -1 in the padding
             ids = (np.where(np.arange(len(tokens)) < n, self.uid[idx].reshape(-1), -1),) if by_game else ()
+            t1 = time.time()
             res = [np.asarray(a) for a in pick(tokens, legal, *ids)]
+            self.took = min(time.time() - t1, 10.0)
             live = np.flatnonzero(legal[:n, 0] >= 0)
             on_batch(self.uid[gids].reshape(-1)[live], tokens[live], legal[live], *[a[live] for a in res])
             positions += len(live)

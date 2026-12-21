@@ -644,3 +644,24 @@ Nothing trained yet. The 2,000 positions of step 3d, in the imagination's own pi
 - Planner A was put on the new dream without any training (its judge changed as well): 0.18 less than at home [-0.03, +0.38], and
   0.16 less than the rule there [+0.03, +0.29]. So what it learned carries over, and the lesson starts from there.
 - Speed on the two cards: 100 positions a second in half precision (38 in full), against 221 with today's dream.
+
+**The lesson, first try (2026-12-22):** stopped after 40 minutes by a mistake in the script (one name used twice; the trial run had been too
+short to meet it). It goes on from the weights saved at 20 minutes, when the planner gave away 1.15 per 100 moves on step 3b's held-out
+windows (planner A on the fair dream before the lesson 1.20, the simple rule there 1.27).
+
+### Step 6b: a closer look at what is allowed (plan, 2026-12-22, written before its training)
+
+`scripts/check_pictures.py` followed every dreamt move of the 2,000 test positions on a real board. Forbidden moves are rare (28 of 22,953
+replies, 90 of 67,522 answers), but the dream misses **28 of 277 mates**: it believes in a reply that a pin or a check forbids. With the mates put
+right the simple rule gives away 1.42 instead of 1.50 (0.09 less [0.01, 0.19]), as much as on real boards (1.41). Four positions make the
+whole difference: rare mistakes, but each can cost a game.
+
+- **What:** a small network (two blocks, `chessr/imagine.py: build_rules`) looks at every pictured state once more and corrects the list of
+  allowed moves and "am I in check?". Everything else stays frozen; about 8% more work per dream. Learned like the imagination itself:
+  python-chess gives the right answers in practice, the player never sees a rule book.
+- **Practice** (`scripts/train_rules.py`): boards pictured after 1 to 3 half-moves of made-up lines with many checks and mates, from other
+  people's positions and from our own games, about 40 minutes on Kaggle's free graphics cards. The 2,000 test positions are left out.
+- **Mark 6b:** in the dreams of the 2,000 positions at most 7 mates are missed (now 28) and at most 40 dreamt moves are forbidden (now 118), and
+  the simple rule gives away no more than before (1.50). If not, the player goes on without it.
+- **Where it counts:** in the new player's dreams when it learns from wins, and in the deciding match. Today's best stays as it is. The 2,000
+  positions showed the flaw, so what is gained on them proves little; the match decides about steps 6 and 6b together.
