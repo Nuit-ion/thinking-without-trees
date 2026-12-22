@@ -684,6 +684,18 @@ training goes on from the saved weights for 55 minutes, a fifth of the lines sta
 missed again, the player goes on without the closer look. (The job waiting for the TPU trains its own closer look, perhaps with the old list,
 and has to reach the mark by itself.)
 
+**Result, second round (57 minutes on Kaggle, 14.5 million more boards): mark 6b reached.** Output: data/kaggle/fair_rules2/ (not committed).
+
+| In the dreams of the 2,000 positions | at the start | first round | second round | allowed |
+|---|---|---|---|---|
+| mates missed | 28 of 277 | 5 of 279 | **2 of 279** | 7 |
+| forbidden moves dreamt | 118 | 45 | **5** | 40 |
+| given away per 100 moves, simple rule | 1.50 | 1.42 | **1.42** | 1.50 |
+
+The simple rule now does as well in the dream as on real boards (1.41). On held-out lines a mistake in the list of allowed moves is left on 0.07% of
+ordinary boards (0.9% at the start), 0.24% in check (3.9%) and 0.26% with a pawn about to promote (4.5% after the first round). From here on
+the new player dreams with this closer look; mark 2 is still measured without it.
+
 **Two machines (written before either match):** the lesson, the games and the match run on Kaggle's graphics cards, and **that match decides about
 step 6**. The same recipe with several times the practice also waits in the queue of Kaggle's TPU machine (plan `tpu` in `kaggle/push_fair.py`;
 the queue took two days last time). Its player has to reach the same mark in a match of its own; if both do, a match between the two decides
