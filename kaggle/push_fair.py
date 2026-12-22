@@ -54,8 +54,12 @@ PLANS = {   # machine, hard limit in minutes, what it does
     "rules": ("gpu", 80, {"sets": ["yousifion/chessr-imagine"], "steps": [
         step("train_rules.py", *LINES, "--precision", "mixed_float16", "--minutes", 40, "--workers", 4, minutes=60, must=True),
         step("check_pictures.py", *PICTURES)]}),
-    "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson2", "yousifion/chessr-fair-rules"], "steps": [
-        step("check_pictures.py", *PICTURES[3:]),                          # only the report: was mark 6b passed?
+    # it missed mark 6b by 5 forbidden moves; the second round: every promotion gets a correction of its own, more pawns about to promote
+    "rules2": ("gpu", 100, {"from": ["yousifion/chessr-fair-rules"], "sets": ["yousifion/chessr-imagine"], "steps": [
+        step("train_rules.py", *LINES, "--start", "{data}/runs/fair_rules/rules.npz", "--pawns", 0.2, "--precision", "mixed_float16", "--minutes", 55,
+             "--workers", 4, minutes=75, must=True),
+        step("check_pictures.py", *PICTURES)]}),
+    "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson2", "yousifion/chessr-fair-rules2"], "steps": [
         step("train_plan_wins.py", *WINS, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, **IF_RULES,
              after="runs/fair/mark2.json", until=4.8),
         step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4,

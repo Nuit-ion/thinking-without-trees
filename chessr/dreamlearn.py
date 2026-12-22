@@ -75,7 +75,7 @@ class DreamLearner:
         from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
         from .dreamer import build_check
-        from .imagine import build_read, build_rules, build_step, split
+        from .imagine import build_read, build_step, load_rules, split
         from .rl import load_for_rl
         run = Path(run)
         cfg = json.loads((run / "config.json").read_text())
@@ -106,11 +106,7 @@ class DreamLearner:
                     v.assign(z[f"a{i}"])
             self.fz["valuer"] = put(self.valuer_net.variables)
         if rules is not None:
-            z = np.load(rules)
-            nets["rules"] = build_rules(d, int(z["blocks"]))
-            assert len(z.files) - 1 == len(nets["rules"].variables)
-            for i, v in enumerate(nets["rules"].variables):
-                v.assign(z[f"a{i}"])
+            nets["rules"] = load_rules(rules, d)
             self.fz["rules"] = put(nets["rules"].variables)
         zeros = jax.device_put([np.zeros(v.shape, np.float32) for v in judge.trainable_variables], same)
         half = precision == "mixed_float16"

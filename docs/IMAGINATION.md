@@ -666,6 +666,24 @@ whole difference: rare mistakes, but each can cost a game.
 - **Where it counts:** in the new player's dreams when it learns from wins, and in the deciding match. Today's best stays as it is. The 2,000
   positions showed the flaw, so what is gained on them proves little; the match decides about steps 6 and 6b together.
 
+**Result, first round (2026-12-22, 45 minutes on Kaggle, 11 million boards): mark 6b not reached.** Output: data/kaggle/fair_rules/ (not committed).
+
+| In the dreams of the 2,000 positions | before | after | allowed |
+|---|---|---|---|
+| mates missed | 28 of 277 | 5 of 279 | 7 |
+| forbidden moves dreamt | 118 | **45** | 40 |
+| given away per 100 moves, simple rule | 1.50 | 1.42 | 1.50 |
+
+29 of the 45 are one harmless kind, a pawn that steps onto the last rank without naming the new piece, listed next to the proper promotion;
+without them 91 became 16. The cause is not a lack of practice but how the list of moves is built: it adds up a score for from-square and to-square
+and one for to-square and new piece. When another piece on the pawn's rank can move to the same square (true in all 29), it cannot say "the pawn
+may promote here, the king may only step here".
+
+**Second round (written before it runs, same mark):** every promotion gets a correction of its own, read from the square the pawn stands on; the
+training goes on from the saved weights for 55 minutes, a fifth of the lines starting with a pawn one step from promotion. If the mark is
+missed again, the player goes on without the closer look. (The job waiting for the TPU trains its own closer look, perhaps with the old list,
+and has to reach the mark by itself.)
+
 **Two machines (written before either match):** the lesson, the games and the match run on Kaggle's graphics cards, and **that match decides about
 step 6**. The same recipe with several times the practice also waits in the queue of Kaggle's TPU machine (plan `tpu` in `kaggle/push_fair.py`;
 the queue took two days last time). Its player has to reach the same mark in a match of its own; if both do, a match between the two decides

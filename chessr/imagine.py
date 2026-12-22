@@ -88,9 +88,11 @@ def build_read(d: int = 256, d_policy: int = 128) -> keras.Model:
     return keras.Model(z, out, name="read")
 
 
-def build_rules(d: int = 256, n_blocks: int = 2, d_policy: int = 128) -> keras.Model:
+def build_rules(d: int = 256, n_blocks: int = 2, d_policy: int = 128, by_pawn: bool = True) -> keras.Model:
     """A closer look at a pictured board (step 6b): corrections, 0 at the start, to what `read` says about the legal moves
-    (B, N_MOVES) and to what dreamer.build_check says about a check (B,)."""
+    (B, N_MOVES) and to what dreamer.build_check says about a check (B,). by_pawn: every promotion gets a correction of its own,
+    from the square the pawn stands on. The move head adds up from-square x to-square and to-square x new piece, so it cannot
+    say that the pawn may promote here while the king next to it may only step here."""
     z = keras.Input((68, d), name="z")
     h = layers.Dense(d, name="inp")(layers.LayerNormalization(epsilon=1e-5, name="ln_in")(z))
     for i in range(n_blocks):
@@ -101,9 +103,29 @@ def build_rules(d: int = 256, n_blocks: int = 2, d_policy: int = 128) -> keras.M
     legal = head(h[:, :64], every)
     for l in (head.q, head.promo):
         l.kernel.assign(np.zeros(l.kernel.shape, "float32"))
+    if by_pawn:
+        at = np.array([12 * f + 4 * (t % 8 - f + 1) + enc.PROMO_PIECES.index(p) for f, t, p in ((m[0] % 8, m[1], m[2]) for m in enc.MOVES) if p])
+        first = enc.N_MOVES - len(at)                                    # promotions stand at the end of the list of moves
+        assert all(m[2] for m in enc.MOVES[first:]) and len(set(at)) == len(at)
+
+        def add(t):
+            own = ops.cast(ops.take(ops.reshape(t[1], (-1, 96)), at, axis=1), t[0].dtype)
+            return ops.concatenate([t[0][:, :first], t[0][:, first:] + own], 1)
+        own = layers.Dense(12, kernel_initializer="zeros", name="promote_d")(h[:, 48:56])       # 3 directions x 4 pieces
+        legal = layers.Lambda(add, output_shape=(enc.N_MOVES,), name="promote")([legal, own])
     check = layers.Dense(1, kernel_initializer="zeros", name="check_d")(layers.GlobalAveragePooling1D(name="mean")(h[:, :64]))
     return keras.Model(z, {"legal": layers.Identity(name="legal", dtype="float32")(legal),
                            "check": layers.Identity(name="check", dtype="float32")(check[:, 0])}, name="rules")
+
+
+def load_rules(path, d: int = 256) -> keras.Model:
+    """As scripts/train_rules.py saved it: blocks, a0, a1, ... and by_pawn if the promotions have corrections of their own."""
+    z = np.load(path)
+    net, w = build_rules(d, int(z["blocks"]), by_pawn="by_pawn" in z.files), [z[f"a{i}"] for i in range(sum(k[0] == "a" for k in z.files))]
+    assert [x.shape for x in w] == [tuple(v.shape) for v in net.variables]
+    for v, x in zip(net.variables, w):
+        v.assign(x)
+    return net
 
 
 def split(model: keras.Model, cut: int):

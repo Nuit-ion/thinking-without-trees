@@ -209,14 +209,30 @@ def test_a_closer_look_starts_without_corrections(tmp_path):
     """Step 6b: the untrained rules network changes nothing, and a dream with it reads its file."""
     import jax
     from chessr.imagine import build_rules
-    net = build_rules(256, 1)
-    np.savez(tmp_path / "rules.npz", blocks=1, **{f"a{i}": np.asarray(v.value) for i, v in enumerate(net.variables)})
+    for by_pawn in (False, True):
+        net = build_rules(256, 1, by_pawn=by_pawn)
+        np.savez(tmp_path / f"rules{by_pawn:d}.npz", blocks=1, **({"by_pawn": 1} if by_pawn else {}), **{f"a{i}": np.asarray(v.value) for i, v in enumerate(net.variables)})
     b = chess.Board("r1b1k1nr/ppppqppp/8/2b1N3/3n4/2N3P1/PPP1PP1P/R1BQKB1R w KQkq - 0 1")
     (t, l), twice = (x[None] for x in row(b)), np.zeros((1, 8, 2), np.uint32)
     res = []
-    for rules in (None, str(tmp_path / "rules.npz")):
+    for rules in (None, str(tmp_path / "rules0.npz"), str(tmp_path / "rules1.npz")):
         m = DreamLearner(BASE, RUN, replies=2, answers=2, rules=rules)
         assert ("rules" in m.fz) == (rules is not None)
         res.append(jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice)))
     for k in res[0]:
-        assert np.allclose(np.asarray(res[0][k], np.float64), np.asarray(res[1][k], np.float64), atol=1e-4), k
+        for r in res[1:]:
+            assert np.allclose(np.asarray(res[0][k], np.float64), np.asarray(r[k], np.float64), atol=1e-4), k
+
+
+def test_a_correction_for_a_promotion_moves_that_promotion_only():
+    from chessr.imagine import build_rules
+    net, z = build_rules(256, 1), np.random.default_rng(0).normal(size=(2, 68, 256)).astype(np.float32)
+    l = net.get_layer("promote_d")
+    for m in ("c7c8q", "c7d8n", "h7g8r", "a7a8b"):
+        x = chess.Move.from_uci(m)
+        bias = np.zeros(12, np.float32)
+        bias[4 * (chess.square_file(x.to_square) - chess.square_file(x.from_square) + 1) + enc.PROMO_PIECES.index(x.promotion)] = 7
+        l.set_weights([np.zeros((256, 12), np.float32), bias])
+        got = np.flatnonzero(np.abs(np.asarray(net(z)["legal"])[0]) > 1)
+        moves = [enc.index_to_move(int(i), chess.WHITE) for i in got]
+        assert x in moves and all(y.promotion == x.promotion and y.to_square - y.from_square == x.to_square - x.from_square for y in moves)

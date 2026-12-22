@@ -6,7 +6,8 @@ The imagination misses one mate in ten: it believes in a reply that a pin or a c
 (chessr/imagine.py, build_rules) looks at the pictured state once more and corrects the list of allowed moves and "am I in
 check?". Everything else stays frozen. It practises on boards pictured after 1 to 3 half-moves of made-up lines with many
 checks and mates, from real positions and from our own games; the right answers come from python-chess. It is graded on
-lines from positions it never practises on. Writes rules.npz and rules.json.
+lines from positions it never practises on. Writes rules.npz and rules.json. --start goes on from earlier weights; --pawns:
+the share of lines that start with a pawn one step from promotion.
 """
 from __future__ import annotations
 
@@ -42,6 +43,12 @@ def fen_of(t) -> str:
     return "/".join(rows) + f" w {rights} " + (f"{'abcdefgh'[t[65] - 1]}6" if t[65] else "-")
 
 
+def near(fen) -> bool:
+    """Does a pawn stand one step from promotion?"""
+    rows = fen.split()[0].split("/")
+    return "P" in rows[1] or "p" in rows[6]
+
+
 def main():
     import chess
 
@@ -55,6 +62,8 @@ def main():
     ap.add_argument("--n-own", type=int, default=400_000)
     ap.add_argument("--check", default=str(paths.EVAL / "longer"), help="the 2,000 test positions: never practised on")
     ap.add_argument("--out", default=str(paths.RUNS / "fair_rules"))
+    ap.add_argument("--start", help="earlier weights to go on from")
+    ap.add_argument("--pawns", type=float, default=0.0, help="at least this share of the lines starts with a pawn one step from promotion")
     ap.add_argument("--blocks", type=int, default=2)
     ap.add_argument("--plies", type=int, default=3)
     ap.add_argument("--batch", type=int, default=768, help="lines per step")
@@ -71,14 +80,19 @@ def main():
     import keras
 
     from chessr.dreamlearn import DreamLearner
-    from chessr.imagine import build_rules
+    from chessr.imagine import build_rules, load_rules
     from train_fair import _test_boards, names
     out, P, rng = Path(a.out), a.plies, np.random.default_rng(0)
     out.mkdir(parents=True, exist_ok=True)
     m = DreamLearner(a.base, a.imagination, a.precision)
     keras.config.set_dtype_policy("float32")
     keras.utils.set_random_seed(0)
-    rules = build_rules(m.judge_net.input[0].shape[-1], a.blocks)
+    d = m.judge_net.input[0].shape[-1]
+    rules = build_rules(d, a.blocks)
+    if a.start:
+        for l in load_rules(a.start, d).layers:                          # by name: earlier ones have no corrections by pawn
+            if l.weights:
+                rules.get_layer(l.name).set_weights(l.get_weights())
     q = jax.device_put([np.asarray(v.value) for v in rules.variables], m.same)
     print(f"{jax.devices()}, {sum(x.size for x in q):,} numbers learn", flush=True)
 
@@ -98,9 +112,15 @@ def main():
         fens += [other[i] for i in rng.integers(0, len(other), len(fens))]
     else:
         fens = other
+    close = [f for f in fens if near(f)]
+    more = int((a.pawns * len(fens) - len(close)) / (1 - a.pawns))
+    if more > 0:
+        close += [f for f in other if near(f)]
+        fens = fens + [close[i] for i in rng.integers(0, len(close), more)]
     mixed = out / "positions.txt"
     mixed.write_text("\n".join(fens))
-    print(f"{len(fens):,} positions to start from, {time.time() - t0:.0f}s", flush=True)
+    print(f"{len(fens):,} positions to start from, {100 * np.mean([near(f) for f in fens]):.1f}% with a pawn one step from promotion, "
+          f"{time.time() - t0:.0f}s", flush=True)
 
     # ---------------------------------------------------------------- held-out lines, sorted by what makes them hard
     T = []
@@ -117,8 +137,10 @@ def main():
             b.push(enc.index_to_move(int(test["moves"][i, p]), b.turn))
             stuck = not any(b.legal_moves)
             pin = any(b.is_pinned(b.turn, s) for s in chess.SquareSet(b.occupied_co[b.turn]))
-            kind[i, p] = "mate" if stuck and b.is_check() else "stalemate" if stuck else "in check" if b.is_check() else "a pinned piece" if pin else "nothing special"
-    kinds = ("nothing special", "a pinned piece", "in check", "mate", "stalemate")
+            promote = b.pawns & b.occupied_co[b.turn] & (chess.BB_RANK_7 if b.turn else chess.BB_RANK_2)
+            kind[i, p] = ("mate" if stuck and b.is_check() else "stalemate" if stuck else "in check" if b.is_check() else "a pinned piece" if pin
+                          else "a pawn to promote" if promote else "nothing special")
+    kinds = ("nothing special", "a pinned piece", "a pawn to promote", "in check", "mate", "stalemate")
     print("held out:", {k: int((kind == k).sum()) for k in kinds}, flush=True)
 
     def unbits(x):
@@ -186,7 +208,7 @@ def main():
         return res
 
     def save(q):
-        np.savez(out / "rules.npz", blocks=a.blocks, **{f"a{i}": np.asarray(x) for i, x in enumerate(jax.device_get(q))})
+        np.savez(out / "rules.npz", blocks=a.blocks, by_pawn=1, **{f"a{i}": np.asarray(x) for i, x in enumerate(jax.device_get(q))})
 
     print("as it is:", flush=True)
     history, opt = [{"minutes": 0, **evaluate(q)}], ([jnp.zeros_like(x) for x in q], [jnp.zeros_like(x) for x in q], jnp.zeros((), jnp.int32))
