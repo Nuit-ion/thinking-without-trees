@@ -746,3 +746,6 @@ with the whole interval above 0, is it worth asking whether to go on to the wins
 Two planners learn side by side, as in step 3c: the one after the lesson, and planner A put straight on the fair dream. The one that is ahead in
 their games against each other over the last 6 rounds plays the match (`best.npz`). Mark 3 stays: at least +40 Elo over 1,000 games, with the whole
 interval above 0. About 6 of this week's free GPU hours (plan `wins` in `kaggle/push_fair.py`).
+
+**The author said yes (2026-12-22, 12:59).** Started as `chessr-fair-wins` on 2 x T4: learning until 4.8 hours after the job's start, then the match.
+Nothing about mark 3 changes.
