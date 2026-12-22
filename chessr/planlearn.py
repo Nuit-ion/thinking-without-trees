@@ -13,7 +13,7 @@ from __future__ import annotations
 import numpy as np
 
 from .dreamlearn import DreamLearner
-from .planner import Plan
+from .planner import Plan, widen
 from .rl import gae
 
 KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")         # what a planner reads (with several answers also "line")
@@ -39,7 +39,12 @@ class PlanLearner:
             net = Plan(notes, replies=replies, answers=answers, name=f"plan_{n}")
             net.build()
             z = np.load(path)
-            p = [jnp.asarray(z[f"a{i}"], jnp.float32) for i in range(len(net.trainable_variables))]
+            w = [z[f"a{i}"] for i in range(sum(k[0] == "a" for k in z.files))]
+            if len(w) != len(net.trainable_variables):                # a planner of today's dream, put on a wider one (step 6)
+                was = Plan(notes)
+                was.build()
+                w = widen(w, was, net)
+            p = [jnp.asarray(x, jnp.float32) for x in w]
             assert [x.shape for x in p] == [tuple(v.shape) for v in net.trainable_variables]
             d = net.d_model
             p += [jnp.asarray(z["critic"], jnp.float32) if "critic" in z else jnp.zeros(d + 1, jnp.float32)]          # the critic

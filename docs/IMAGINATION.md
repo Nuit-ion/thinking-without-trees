@@ -723,3 +723,26 @@ another 150 (464,640 dreams, 5,328 lessons, two learning rates). Planner A alrea
 positions of step 3b, eight times as many, and adds step 6b's closer look, as the new player would really play. These positions did not show the
 flaw that step 6b repaired, so they also tell what the closer look is worth. Only if the new player gives away less than today's best there,
 with the whole interval above 0, is it worth asking whether to go on to the wins and the match all the same.
+
+**Result of the second look (2026-12-22, 13 minutes on Kaggle).** Win chance given away per 100 moves; data/kaggle/fair_compare2/ (not committed):
+
+| | step 3b's held-out positions (all 16,000) | the 2,000 of the marks |
+|---|---|---|
+| today's best | 1.229 | 1.507 |
+| new planner | 1.156 | 1.367 |
+| **new planner + closer look** | **1.136** | 1.359 |
+| planner A put on the fair dream + closer look, no lesson | 1.187 | **1.257** |
+| simple rule + closer look | 1.259 | 1.418 |
+
+- The new player gives away 0.092 less than today's best on the 16,000 [0.053, 0.131]: better beyond doubt there, but by less than the 2,000 had
+  suggested. On the 2,000 the interval still touches 0, with the closer look too: 0.148 [-0.033, +0.331].
+- The closer look is worth 0.020 [0.007, 0.036] on positions that had not shown the flaw it repairs.
+- Did the lesson help? On the 16,000 yes, 0.051 [0.021, 0.081]. On the 2,000, which come from planner A's own games, rather not: -0.101 [-0.243, +0.037].
+- **What this measure does not see:** learning from wins made planner A 49 Elo stronger (step 3c), yet on the same 16,000 positions it gives away
+  1.229 where its predecessor gave away 1.21. What wins games beyond single good moves is invisible here, and a lesson that follows Stockfish's
+  values may even undo some of it.
+
+**Proposed, waiting for the author's yes** (mark 2 was missed, so nothing starts by itself): learning from wins and the deciding match all the same.
+Two planners learn side by side, as in step 3c: the one after the lesson, and planner A put straight on the fair dream. The one that is ahead in
+their games against each other over the last 6 rounds plays the match (`best.npz`). Mark 3 stays: at least +40 Elo over 1,000 games, with the whole
+interval above 0. About 6 of this week's free GPU hours (plan `wins` in `kaggle/push_fair.py`).

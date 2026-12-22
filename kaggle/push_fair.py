@@ -66,11 +66,17 @@ PLANS = {   # machine, hard limit in minutes, what it does
     "compare": ("gpu", 45, {"from": ["yousifion/chessr-fair-lesson2", "yousifion/chessr-fair-rules2"], "steps": [
         step("compare_players.py", "--new", "{data}/runs/fair/lesson.npz", "--rules", "{data}/runs/fair_rules/rules.npz", "--precision", "mixed_float16",
              minutes=40)]}),
+    # mark 2 was missed by a hair, so this waits for the author's yes (docs/IMAGINATION.md). Two planners learn side by side: the one after
+    # the lesson and planner A put straight on the fair dream; the one that is ahead plays the match
     "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson2", "yousifion/chessr-fair-rules2"], "steps": [
-        step("train_plan_wins.py", *WINS, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, **IF_RULES,
-             after="runs/fair/mark2.json", until=4.8),
-        step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4,
-             "--group", 32, "--max-groups", 4, **IF_RULES, after="runs/fair/mark2.json", minutes=80)]}),
+        step("train_plan_wins.py", *WINS, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, **IF_RULES, until=4.8),
+        step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/best.npz", "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4,
+             "--group", 32, "--max-groups", 4, **IF_RULES, minutes=80)]}),
+    "rehearse-wins": ("cpu", 90, {"env": TWO, "from": ["yousifion/chessr-fair-lesson2", "yousifion/chessr-fair-rules2"], "steps": [
+        step("train_plan_wins.py", *WINS, "--lessons", 80, "--batch", 4, "--max-plies", 16, "--max-hours", 0.01, "--workers", 2, "--group", 2, "--max-groups", 4,
+             **IF_RULES, must=True),
+        step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/best.npz", "--n-openings", 4, "--max-plies", 16, "--workers", 2, "--group", 2,
+             "--max-groups", 4, **IF_RULES)]}),
     # the same recipe with much more practice, in one go, when the TPU machine's queue (two days last time) lets it. Tight limits, so
     # that a step that hangs costs little
     "tpu": ("tpu", 530, {"needs": "TpuDevice", "sets": ["yousifion/chessr-imagine"], "steps": [

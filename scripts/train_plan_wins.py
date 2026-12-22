@@ -7,6 +7,7 @@ continues. "practice Elo": the rating on our Stockfish ladder (100 nodes = 0) th
 against Stockfish that round; its moves are drawn, not always the best, so it understates the arm. --bench: one short round, timed.
 
 Step 6: "replies" and "answers" in the config set the shape of the dream (configs/fair_wins.json); one planner alone plays itself.
+best.npz: with two planners the one that is ahead in their games against each other over the last 6 rounds.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import argparse
 import csv
 import json
 import os
+import shutil
 import sys
 import time
 from collections import Counter, defaultdict
@@ -193,9 +195,15 @@ def main():
             for n in names:
                 L.save(n, run / f"{n}.npz")
             np.savez(run / "optimizer.npz", **{f"a{i}": np.asarray(v) for i, v in enumerate(tree.leaves(L.opt))})
-            state = {"round": r, "games": state["games"] + len(games), "scores": table.score, "lessons": state["lessons"] + n_less}
+            met = (state.get("met", []) + [[len(duel), float(np.sum(duel))]])[-6:]                # games against each other, points of the second
+            total, points = np.sum(met, 0) if len(names) > 1 else (0, 0.0)
+            best = names[int(points > total / 2)]
+            shutil.copy(run / f"{best}.npz", run / "best.npz")
+            if "A" not in names:                                      # the job waiting for the TPU asks for it by this name
+                shutil.copy(run / "best.npz", run / "A.npz")
+            state = {"round": r, "games": state["games"] + len(games), "scores": table.score, "lessons": state["lessons"] + n_less, "met": met, "best": best}
             (run / "state.json").write_text(json.dumps(state))
-            print(f"ROUND {r}  " + (f"C scores {row['C_vs_A']} against A ({len(duel)})  " if len(names) > 1 else "") + "  ".join(
+            print(f"ROUND {r}  " + (f"{names[1]} scores {row['C_vs_A']} against {names[0]} ({len(duel)}), ahead: {best}  " if len(names) > 1 else "") + "  ".join(
                 f"{n}: practice Elo {row[f'{n}_elo']:.0f} ({row[f'{n}_sf_games']}) entropy {row[f'{n}_entropy']:.2f} kl {up[n]['kl']:.4f} "
                 f"forecast {up[n]['forecast_error']:.3f}" for n in names if n in up)
                 + f"  repetitions {row['repetitions']:.2f}  {row['moves_per_s']} moves/s  play {t2 - t1:.0f}s train {t3 - t2:.0f}s", flush=True)
