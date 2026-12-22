@@ -351,14 +351,18 @@ class DreamLearner:
         jax = self._jax
         if self.n_dev == 1:
             return jax.jit(f)
+        g = jax.jit(self.mapped(f, same, len(inspect.signature(f).parameters) - same))
+        return lambda *a: g(*a[:same], *jax.device_put(a[same:], self.spread))
+
+    def mapped(self, f, same: int, rows: int, whole: bool = False):
+        """f run by every device on its own share of the last `rows` arguments. Its results are rows again, or, with whole=True,
+        already the same on all devices (summed over the axis "b")."""
         from jax.sharding import PartitionSpec as P
         try:
             from jax import shard_map
         except ImportError:
             from jax.experimental.shard_map import shard_map
-        rows = len(inspect.signature(f).parameters) - same
-        g = jax.jit(shard_map(f, mesh=self.mesh, in_specs=(P(),) * same + (P("b"),) * rows, out_specs=P("b")))
-        return lambda *a: g(*a[:same], *jax.device_put(a[same:], self.spread))
+        return shard_map(f, mesh=self.mesh, in_specs=(P(),) * same + (P("b"),) * rows, out_specs=P() if whole else P("b"))
 
     # ------------------------------------------------------------------ playing
     def act(self, tokens, legal, twice=None, greedy: bool = False):

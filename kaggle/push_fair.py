@@ -27,6 +27,10 @@ def step(script, *args, **more):
 
 MATCH = ["--name", "fair_vs_A", "--old", "none={data}/runs/plan_wins/A.npz", "--dream", "3,3", "--valuer", "{data}/judge_l4/judge/judge.npz", "--mark", 40, "--fixed"]
 WINS = ["--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--fixed"]
+RULES = ["--rules", "{data}/runs/fair_rules/rules.npz"]
+WINS2 = ["--config", "{root}/configs/fair_wins2.json", "--run", "fair_wins2", "--fixed", *RULES]
+MATCH2 = ["--name", "fair2_vs_fair", "--old", "none={data}/runs/fair_wins/straight.npz", "--new", "none={data}/runs/fair_wins2/best.npz", "--dream", "3,3",
+          "--same-dream", "--valuer", "{data}/judge_l4/judge/judge.npz", *RULES, "--fixed"]
 LINES = ["--fens", "{lines}/train_fens.txt", "--tests", "{lines}"]                              # step 6b
 PICTURES = ["--dream", "--rules", "{data}/runs/fair_rules/rules.npz", "--out", "{data}/runs/fair_pictures_new", "--mark", 7, 40, 1.505]
 IF_RULES = {"if": ("runs/fair_pictures_new/report.json", ["--rules", "{data}/runs/fair_rules/rules.npz"])}      # only if mark 6b was passed
@@ -77,6 +81,18 @@ PLANS = {   # machine, hard limit in minutes, what it does
              **IF_RULES, must=True),
         step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/best.npz", "--n-openings", 4, "--max-plies", 16, "--workers", 2, "--group", 2,
              "--max-groups", 4, **IF_RULES)]}),
+    # the best player learns on, now that the cards share each step (docs/IMAGINATION.md, step 6); then it plays the one it started as
+    "wins2": ("gpu", 170, {"from": ["yousifion/chessr-fair-wins"], "steps": [
+        step("train_plan_wins.py", *WINS2, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, until=2.4)]}),
+    "match2": ("gpu", 80, {"from": ["yousifion/chessr-fair-wins", "yousifion/chessr-fair-wins2"], "steps": [
+        step("duel_planners.py", *MATCH2, "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, minutes=70)]}),
+    "rehearse-wins2": ("cpu", 90, {"env": TWO, "from": ["yousifion/chessr-fair-wins"], "steps": [
+        step("train_plan_wins.py", *WINS2, "--lessons", 60, "--batch", 4, "--max-plies", 16, "--max-hours", 0.01, "--workers", 2, "--group", 2, "--max-groups", 4,
+             must=True),
+        step("duel_planners.py", *MATCH2, "--n-openings", 4, "--max-plies", 16, "--workers", 2, "--group", 2, "--max-groups", 4)]}),
+    # do the two cards' copies of a planner stay the same while it learns? (they did not until 2026-12-22)
+    "copies": ("gpu", 30, {"from": ["yousifion/chessr-fair-rules2"], "steps": [
+        step("check_copies.py", "--precision", "mixed_float16", "--rules", "{data}/runs/fair_rules/rules.npz", minutes=25)]}),
     # the same recipe with much more practice, in one go, when the TPU machine's queue (two days last time) lets it. Tight limits, so
     # that a step that hangs costs little
     "tpu": ("tpu", 530, {"needs": "TpuDevice", "sets": ["yousifion/chessr-imagine"], "steps": [

@@ -181,7 +181,7 @@ def main():
                 u = up.get(n, {})
                 row.update({f"{n}_elo": round(practice_elo(sf[i]), 1), f"{n}_sf_games": len(sf[i]), f"{n}_entropy": round(float(np.mean(entropy[i])), 4),
                             **{f"{n}_{k}": (round(u[k], 5) if isinstance(u.get(k), float) else u.get(k, "")) for k in
-                               ("lessons", "forecast_error", "critic_error", "kl", "clipped", "grad", "updates")}})
+                               ("lessons", "forecast_error", "critic_error", "kl", "clipped", "grad", "updates", "apart")}})
             entropy[0].clear()
             entropy[1].clear()
             row.update(repetitions=round(why["repetition"] / len(games), 4), plies=round(float(np.mean([g["plies"] for g in games])), 1),
@@ -205,7 +205,8 @@ def main():
             (run / "state.json").write_text(json.dumps(state))
             print(f"ROUND {r}  " + (f"{names[1]} scores {row['C_vs_A']} against {names[0]} ({len(duel)}), ahead: {best}  " if len(names) > 1 else "") + "  ".join(
                 f"{n}: practice Elo {row[f'{n}_elo']:.0f} ({row[f'{n}_sf_games']}) entropy {row[f'{n}_entropy']:.2f} kl {up[n]['kl']:.4f} "
-                f"forecast {up[n]['forecast_error']:.3f}" for n in names if n in up)
+                f"forecast {up[n]['forecast_error']:.3f} steps {up[n]['updates']}" + (f" COPIES APART BY {up[n]['apart']:.1e}" if up[n]["apart"] else "")
+                for n in names if n in up)
                 + f"  repetitions {row['repetitions']:.2f}  {row['moves_per_s']} moves/s  play {t2 - t1:.0f}s train {t3 - t2:.0f}s", flush=True)
             longest = max(longest, time.time() - t1)
             if a.max_hours and time.time() - t0 + 1.1 * longest > a.max_hours * 3600:

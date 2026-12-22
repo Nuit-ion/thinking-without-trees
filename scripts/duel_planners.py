@@ -2,7 +2,8 @@
 
     python scripts/duel_planners.py --name A_vs_start --new none=data/runs/plan_wins/A.npz --old none=data/runs/planner/none.npz
 
-Step 6: --dream 3,3 gives the new side dreams with 3 replies and 3 answers of ours; the old side keeps today's (2 and 1).
+Step 6: --dream 3,3 gives the new side dreams with 3 replies and 3 answers of ours; the old side keeps today's (2 and 1),
+unless --same-dream: then both sides choose from the same dreams, and only the planners differ.
 
 A planner is <version>=<weights>, version none (no scratchpad) or kept (it goes along through the game).
 Result: data/matches/<name>/ as written by scripts/arena.py (score of the new one). --mark: Elo it has to reach.
@@ -44,6 +45,7 @@ def main():
     ap.add_argument("--valuer", help="weights of a second judge for the new side's dreams (step 4); the old side keeps the old one")
     ap.add_argument("--dream", help="replies and answers of ours in the new side's dreams, for example 3,3 (step 6)")
     ap.add_argument("--rules", help="the new side's closer look at what is allowed on a pictured board (step 6b)")
+    ap.add_argument("--same-dream", action="store_true", help="the old side has the new side's dream, second judge and closer look too")
     ap.add_argument("--max-plies", type=int, default=600, help="games longer than this are drawn (short ones for a trial)")
     ap.add_argument("--fixed", action="store_true", help="always dream about max-groups at once: one batch size to compile")
     ap.add_argument("--workers", type=int, default=2)
@@ -54,16 +56,16 @@ def main():
     kind = {"none": (0, False), "kept": (8, True)}
     arms = {n: (*kind[x.split("=", 1)[0]], x.split("=", 1)[1]) for n, x in (("new", a.new), ("old", a.old))}
     memory, notes = Memory(), {}
-    if a.dream:                                                       # two shapes of dream: every side has its own
-        shape = dict(zip(("replies", "answers"), map(int, a.dream.split(","))))
+    shape, two = dict(zip(("replies", "answers"), map(int, a.dream.split(",")))) if a.dream else {}, bool(a.dream) and not a.same_dream
+    if two:                                                           # two shapes of dream: every side has its own
         sides = [PlanLearner(a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=a.valuer, rules=a.rules, **shape),
                  PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision)]
         assert not any(k for k, _, _ in arms.values())                # without scratchpads
         step = 8 * sides[0].m.n_dev
         size = -(-5 * a.group * a.max_groups // (8 * step)) * step    # each side moves in about half of the games
     else:
-        assert not a.rules
-        L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer)
+        assert a.same_dream or not a.rules
+        L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, **shape)
         fz_old = {k: v for k, v in L.m.fz.items() if k != "valuer"}
         start = [L.start["new"], L.start["old"]]
     fens = [" ".join(x.split()[:4]) for x in Path(a.openings).read_text().splitlines() if x.strip()][:a.n_openings]
@@ -75,7 +77,7 @@ def main():
         twice = np.zeros((len(uid), N_TWICE, 2), np.uint32)
         twice[first] = memory.look(uid[first], tokens[first])
         arm = ((tokens[:, 67] & 1) != (uid & 1)).astype(np.int32)     # even number: the new one (0) is White
-        if a.dream:
+        if two:
             move = np.zeros(len(uid), np.int16)
             for k, side in enumerate(sides):
                 rows = first[arm[first] == k]
@@ -86,7 +88,7 @@ def main():
             return move
         mine = np.stack([notes.get((int(u), int(k)), start[k]) for u, k in zip(uid, arm)])
         move, _, _, _, new, _, _, _ = L.act(tokens, legal, twice, mine, arm, greedy=True)
-        if a.valuer:                                                  # the old side dreams with the old judge
+        if a.valuer and not a.same_dream:                             # the old side dreams with the old judge
             o_move, _, _, _, o_new, _, _, _ = L.act(tokens, legal, twice, mine, arm, greedy=True, fz=fz_old)
             move, new = np.where(arm == 1, o_move, move), np.where((arm == 1)[:, None, None], o_new, new)
         for i in first:

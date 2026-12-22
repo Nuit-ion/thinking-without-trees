@@ -6,7 +6,9 @@ reading of the boards is frozen too, so what it read is stored with each move an
 
 Lessons come in windows of T consecutive own moves, with the notes the planner had at the first one.
 
-With several graphics cards or TPU cores every batch is shared out among them (rows must divide by their number).
+With several graphics cards or TPU cores every batch is shared out among them (rows must divide by their number). Each holds a
+copy of the planners, and the copies have to stay the same: until 2026-12-22 every card did all of each learning step on its
+own, the copies drifted apart, and half of the games were played by another planner than the one that learned from them.
 """
 from __future__ import annotations
 
@@ -22,9 +24,10 @@ KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")         # what a pl
 class PlanLearner:
     def __init__(self, base, imagination, arms: dict, precision: str = "float32", temperature: float = 0.25, lr: float = 1e-4,
                  clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, valuer=None, replies: int = 2,
-                 answers: int = 1, rules=None):
+                 answers: int = 1, rules=None, share: bool = True):
         """arms: name -> (number of notes, kept?, path of its weights). replies, answers: the shape of the dream; rules: its
-        closer look at what is allowed (step 6b)."""
+        closer look at what is allowed (step 6b). share=False: every device does all of a learning step on its own, only to
+        show what that does (scripts/check_copies.py)."""
         import jax
         import jax.numpy as jnp
         import keras
@@ -33,7 +36,7 @@ class PlanLearner:
         if precision == "mixed_float16":                              # only the dream: learning in half precision loses small gradients
             keras.config.set_dtype_policy("float32")
         keys = KEYS + (("line",) if answers > 1 else ())
-        self.key = jax.random.PRNGKey(seed + 1)
+        self.key, self.share = jax.random.PRNGKey(seed + 1), share and m.n_dev > 1
         self.nets, self.params, self.opt, self.learns = {}, {}, {}, {}
         for n, (notes, kept, path) in arms.items():
             net = Plan(notes, replies=replies, answers=answers, name=f"plan_{n}")
@@ -54,6 +57,8 @@ class PlanLearner:
             self.nets[n], self.params[n] = net, p
             zeros = [jnp.zeros_like(x) for x in p]
             self.opt[n] = (zeros, zeros, jnp.zeros((), jnp.int32))
+            if m.n_dev > 1:
+                self.params[n], self.opt[n] = jax.device_put((self.params[n], self.opt[n]), m.same)
         self.n_notes = max(a[0] for a in arms.values())
         self.blank = np.zeros((self.n_notes, self.nets[self.names[0]].d_model), np.float32)
         for n, (notes, kept, _) in arms.items():
@@ -93,8 +98,10 @@ class PlanLearner:
             ent = -(jnp.where(x["ok"], jnp.exp(lp) * lp, 0.0)).sum(-1)
             return x["move"][row, k].astype(jnp.int16), k.astype(jnp.int32), lp[row, k], jax.nn.sigmoid(c), new, ent, x["after"][row, k], out
 
-        def loss_fn(p, n, b):
-            """b: windows first, then moves."""
+        def parts(p, n, b):
+            """What the loss is made of. b: windows first, then moves. Shared: from this device's windows, summed over all."""
+            def total(v):
+                return jax.lax.psum(v, "b") if self.share else v
             T = b["act"].shape[1]
             x = {k: jnp.moveaxis(b[k].astype(jnp.float32) if b[k].dtype == jnp.float16 else b[k], 1, 0) for k in keys}
 
@@ -113,14 +120,19 @@ class PlanLearner:
             new = jnp.where(b["real"], new, 0.0)
             old = jnp.where(b["real"], b["lp"], 0.0)
 
+            real = total(w.sum())
+
             def mean(v):
-                return (v * w).sum() / w.sum()
+                return total((v * w).sum()) / real
             ratio = jnp.exp(new - old)
             pg = -mean(jnp.minimum(ratio * b["adv"], jnp.clip(ratio, 1 - clip, 1 + clip) * b["adv"]))
             bce = mean(jnp.maximum(c, 0) - c * b["ret"] + jnp.log1p(jnp.exp(-jnp.abs(c))))
-            return pg + critic_weight * bce, {"pg": pg, "critic": bce, "kl": mean(ratio - 1 - (new - old)),
-                                              "clipped": mean((jnp.abs(ratio - 1) > clip).astype(jnp.float32)),
-                                              "critic_error": jnp.sqrt(mean((jax.nn.sigmoid(c) - b["ret"]) ** 2))}
+            return {"pg": pg, "critic": bce, "kl": mean(ratio - 1 - (new - old)), "clipped": mean((jnp.abs(ratio - 1) > clip).astype(jnp.float32)),
+                    "critic_error": jnp.sqrt(mean((jax.nn.sigmoid(c) - b["ret"]) ** 2))}
+
+        def loss_fn(p, n, b):
+            x = m.mapped(lambda p, b: parts(p, n, b), 1, 1, whole=True)(p, b) if self.share else parts(p, n, b)
+            return x["pg"] + critic_weight * x["critic"], x
 
         def train(p, opt, n, b):
             (_, log), g = jax.value_and_grad(loss_fn, has_aux=True)(p, n, b)
@@ -159,11 +171,12 @@ class PlanLearner:
         w = s["real"]
         mean, sd = s["adv"][w].mean(), max(s["adv"][w].std(), 0.02)
         data, log, stop = {**s, "adv": ((s["adv"] - mean) / sd).astype(np.float32)}, [], False
+        batch = max(batch // self.m.n_dev, 1) * self.m.n_dev
         for _ in range(epochs):
-            order = rng.permutation(len(w))
+            order = np.resize(rng.permutation(len(w)), max(len(w), batch))
             for i in range(0, len(order) - batch + 1, batch):
                 b = {k: v[order[i:i + batch]] for k, v in data.items()}
-                if self.m.n_dev > 1 and batch % self.m.n_dev == 0:
+                if self.m.n_dev > 1:
                     b = self._jax.device_put(b, self.m.spread)
                 self.params[n], self.opt[n], m = self._train(self.params[n], self.opt[n], n, b)
                 log.append({k: float(v) for k, v in m.items()})
@@ -172,8 +185,16 @@ class PlanLearner:
                     break
             if stop:
                 break
+        apart = self.apart(n)
+        if self.share:                                                # and if anything ever makes them differ, not for longer than a round
+            self.params[n], self.opt[n] = self._jax.device_put(self._jax.device_get((self.params[n], self.opt[n])), self.m.same)
         self.start[n] = self._start(n)
-        return {**{k: float(np.mean([x[k] for x in log])) for k in log[0]}, "updates": len(log), "stopped_early": stop}
+        return {**{k: float(np.mean([x[k] for x in log])) for k in log[0]}, "updates": len(log), "stopped_early": stop, "apart": apart}
+
+    def apart(self, n) -> float:
+        """The largest difference between the devices' copies of a planner. Has to be 0."""
+        return max((float(np.abs(np.asarray(c.data) - np.asarray(w.addressable_shards[0].data)).max()) for w in self.params[n] for c in w.addressable_shards[1:]),
+                   default=0.0)
 
     def save(self, n, path):
         p = self._jax.device_get(self.params[n])
