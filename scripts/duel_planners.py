@@ -5,7 +5,8 @@
 Step 6: --dream 3,3 gives the new side dreams with 3 replies and 3 answers of ours; the old side keeps today's (2 and 1),
 unless --same-dream: then both sides choose from the same dreams, and only the planners differ.
 
---part 3/10 plays only the openings 3, 13, 23, ... and says no result: ten machines can share a match (scripts/join_match.py).
+--part 3/10 plays only the openings 3, 13, 23, ... (3,4/10: also 4, 14, ...) and says no result: ten machines can share a match
+(scripts/join_match.py). On a machine without a graphics card: --exact --group 1.
 
 A planner is <version>=<weights>, version none (no scratchpad) or kept (it goes along through the game).
 Result: data/matches/<name>/ as written by scripts/arena.py (score of the new one). --mark: Elo it has to reach.
@@ -55,7 +56,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--openings", default=str(paths.EVAL / "book_10ply.epd"))
     ap.add_argument("--n-openings", type=int, default=500)
-    ap.add_argument("--part", help="k/n: only every n-th opening, starting with number k (from 0)")
+    ap.add_argument("--part", help="k/n: only every n-th opening, starting with number k (from 0); several: 3,4/10")
     ap.add_argument("--mark", type=float, default=0.0)
     ap.add_argument("--valuer", help="weights of a second judge for the new side's dreams (step 4); the old side keeps the old one")
     ap.add_argument("--dream", help="replies and answers of ours in the new side's dreams, for example 3,3 (step 6)")
@@ -63,6 +64,7 @@ def main():
     ap.add_argument("--same-dream", action="store_true", help="the old side has the new side's dream, second judge and closer look too")
     ap.add_argument("--max-plies", type=int, default=600, help="games longer than this are drawn (short ones for a trial)")
     ap.add_argument("--fixed", action="store_true", help="always dream about max-groups at once: one batch size to compile")
+    ap.add_argument("--exact", action="store_true", help="never dream about an empty place: one more batch size to compile for every number of groups")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--group", type=int, default=32)
     ap.add_argument("--max-groups", type=int, default=1, help="groups dreamt at once; 64 boards in float32 need about 5 GB")
@@ -84,9 +86,10 @@ def main():
         fz_old = {k: v for k, v in L.m.fz.items() if k != "valuer"}
         start = [L.start["new"], L.start["old"]]
     fens = [" ".join(x.split()[:4]) for x in Path(a.openings).read_text().splitlines() if x.strip()][:a.n_openings]
-    k, n = map(int, a.part.split("/")) if a.part else (0, 1)
-    assert 0 <= k < n
-    specs = [{"opening": i, "fen": f, "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i, f in enumerate(fens) if i % n == k for w in (True, False)]
+    ks, n = (a.part or "0/1").split("/")
+    ks, n = {int(k) for k in ks.split(",")}, int(n)
+    assert ks <= set(range(n))
+    specs = [{"opening": i, "fen": f, "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i, f in enumerate(fens) if i % n in ks for w in (True, False)]
     times = {}
 
     def pick(tokens, legal, uid):
@@ -134,7 +137,7 @@ def main():
             memory.forget(r["uid"])
         return keep
     with gzip.open(out / "new_vs_old.part", "wt") as f:
-        play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, a.max_plies, sink=sink_to(f), rep=True, fixed=a.fixed,
+        play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, a.max_plies, sink=sink_to(f), rep=True, fixed=a.fixed, exact=a.exact,
                    report=lambda s, t: print(f"  {s['games']}/{len(specs)} games, {t:.0f}s", flush=True))
     (out / "new_vs_old.part").replace(out / "new_vs_old.jsonl.gz")
     for size, x in sorted(times.items()):

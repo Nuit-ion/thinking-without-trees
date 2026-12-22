@@ -194,10 +194,10 @@ def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, 
 
 
 def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int = 128, max_groups: int = 8,
-               max_plies: int = 600, report=None, sink=None, rep: bool = False, fixed: bool = False) -> dict:
+               max_plies: int = 600, report=None, sink=None, rep: bool = False, fixed: bool = False, exact: bool = False) -> dict:
     """Play every spec {"id", "fen", "white", "nodes"}. pick(tokens (n, 68), legal ids (n, 218)) ->
     move ids; it is called with n = group * (1, 2, 4 or ... max_groups); fixed: always max_groups, so that
-    nothing is compiled twice. sink(result) per game."""
+    nothing is compiled twice; exact: just as many as there are, for slow machines (group = 1: not one position too many). sink(result) per game."""
     ctx = mp.get_context("spawn")
     group = max(1, min(group, -(-len(specs) // (2 * workers))))
     n_groups = 2 * workers
@@ -247,7 +247,7 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
                     until = time.time() + 0.3 * took
                 block = False
             if gids:
-                size = max_groups if fixed else 1
+                size = max_groups if fixed else len(gids) if exact else 1
                 while size < len(gids):
                     size *= 2
                 idx = gids + [gids[0]] * (size - len(gids))     # few batch shapes, so few compilations

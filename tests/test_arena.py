@@ -71,6 +71,25 @@ def test_a_match_plays_every_game_legally_and_once():
             assert b.is_checkmate() and g["score"] == float((not b.turn) == (chess.WHITE if g["white"] else chess.BLACK))
 
 
+def test_exact_asks_about_no_empty_place():
+    """On a slow machine every position costs time: with exact and groups of one, just the moves of the games are computed."""
+    try:
+        sf = str(paths.stockfish_path())
+    except FileNotFoundError:
+        pytest.skip("no Stockfish here")
+    fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"
+    specs = [{"opening": i, "fen": fen, "white": True, "nodes": 0, "uid": 2 * i} for i in range(7)]
+    rng, asked, games = np.random.default_rng(0), [], []
+
+    def pick(tokens, legal):
+        assert (legal[:, 0] >= 0).all()
+        asked.append(len(legal))
+        return np.array([rng.choice(row[row >= 0]) for row in legal], np.int16)
+    st = play_match(pick, specs, sf, workers=2, group=1, max_groups=3, max_plies=30, sink=games.append, exact=True)
+    assert len(games) == 7 and set(asked) <= {1, 2, 3}
+    assert sum(asked) == st["positions"] == sum(g["plies"] for g in games)
+
+
 def test_a_duel_gives_each_model_its_own_side():
     from chessr.arena import duel_picker
     try:

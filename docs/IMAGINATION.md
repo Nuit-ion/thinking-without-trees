@@ -811,3 +811,5 @@ The best player learns on where it was cut short: one planner alone, against its
 - **Changed before the match was played:** the week's free GPU hours are used up. 0.38 hours were left where I had estimated 1.7; Kaggle's own number
   (`kaggle quota`) is asked from now on. The match stays the same, 1,000 games and the same rule, but free CPUs play it, each its share of the openings
   (`duel_planners.py --part`), in float32 for both sides. `scripts/join_match.py` says a result only when every opening is there with both colours.
+  Measured: a free CPU makes 0.5 moves a second, whatever the batch, and Kaggle runs five at once. The match started at 23:25: five parts of 100 games on
+  CPUs, 250 games on the two graphics cards in the 20 minutes they have left, the other 250 on CPUs afterwards (all 500 if the graphics cards do not finish).
