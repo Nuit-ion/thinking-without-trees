@@ -82,7 +82,7 @@ def main():
     (out / "lesson_config.json").write_text(json.dumps(vars(a), indent=1))
     rates = {x.split("=")[0]: float(x.split("=")[1]) for x in a.versions.split(",")}
     m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=a.replies, answers=a.answers, rules=a.rules)
-    if a.precision == "mixed_float16":                                   # only the dream; lessons need the small gradients
+    if a.precision != "float32":                                         # only the dream; lessons need the small gradients
         keras.config.set_dtype_policy("float32")
     was, net, z = Plan(0), Plan(0, replies=a.replies, answers=a.answers), np.load(a.start)
     was.build()

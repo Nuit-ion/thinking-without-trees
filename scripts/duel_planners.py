@@ -39,7 +39,7 @@ def verdict(out: Path, name: str, mark: float):
     show(res)
     q = res["players"]["new_vs_old"]["rungs"][0]
     ok = q["elo_vs_rung"] >= mark and q["ci95"][0] > 0
-    (out / "verdict.json").write_text(json.dumps({"elo": q["elo_vs_rung"], "ci95": q["ci95"], "mark": mark, "passed": bool(ok)}))
+    (out / "verdict.json").write_text(json.dumps({"elo": q["elo_vs_rung"], "ci95": q["ci95"], "mark": mark, "passed": bool(ok), "behind": q["elo_vs_rung"] < 0}))
     print(f"{name}: {q['elo_vs_rung']:+.1f} [{q['ci95'][0]:+.1f}, {q['ci95'][1]:+.1f}]; mark (+{mark:g} Elo, whole interval above 0): "
           f"{'PASSED' if ok else 'FAILED'}", flush=True)
 

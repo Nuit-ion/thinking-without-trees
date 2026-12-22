@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 KAGGLE = str(Path(sys.executable).with_name("kaggle.exe" if sys.platform == "win32" else "kaggle"))
 SET = "yousifion/chessr-fair"
 D = ROOT / "data"
+EIGHT = {"XLA_FLAGS": "--xla_force_host_platform_device_count=8", "JAX_PLATFORMS": "cpu"}    # like the TPU machine's eight chips
 TWO = {"XLA_FLAGS": "--xla_force_host_platform_device_count=2", "JAX_PLATFORMS": "cpu"}      # the rehearsal: two make-believe graphics cards
 
 
@@ -31,6 +32,11 @@ RULES = ["--rules", "{data}/runs/fair_rules/rules.npz"]
 WINS2 = ["--config", "{root}/configs/fair_wins2.json", "--run", "fair_wins2", "--fixed", *RULES]
 MATCH2 = ["--name", "fair2_vs_fair", "--old", "none={data}/runs/fair_wins/straight.npz", "--new", "none={data}/runs/fair_wins2/best.npz", "--dream", "3,3",
           "--same-dream", "--valuer", "{data}/judge_l4/judge/judge.npz", *RULES, "--fixed"]
+WINS3 = ["--config", "{root}/configs/fair_wins3.json", "--run", "fair_wins3", "--fixed", *RULES, "--precision", "mixed_bfloat16"]
+MATCH3 = ["--dream", "3,3", "--same-dream", "--valuer", "{data}/judge_l4/judge/judge.npz", *RULES, "--fixed", "--precision", "mixed_bfloat16"]
+FIRST = ["--name", "tpu_first", "--old", "none={data}/runs/fair_wins/straight.npz", "--new", "none={data}/runs/fair_wins2/best.npz", *MATCH3]
+LAST = ["--name", "fair3_vs_fair2", "--old", "none={data}/runs/fair_wins2/best.npz", "--new", "none={data}/runs/fair_wins3/best.npz", *MATCH3]
+IF_AHEAD = {"skip_if": ("matches/tpu_first/verdict.json", "behind")}
 LINES = ["--fens", "{lines}/train_fens.txt", "--tests", "{lines}"]                              # step 6b
 PICTURES = ["--dream", "--rules", "{data}/runs/fair_rules/rules.npz", "--out", "{data}/runs/fair_pictures_new", "--mark", 7, 40, 1.505]
 IF_RULES = {"if": ("runs/fair_pictures_new/report.json", ["--rules", "{data}/runs/fair_rules/rules.npz"])}      # only if mark 6b was passed
@@ -94,6 +100,17 @@ PLANS = {   # machine, hard limit in minutes, what it does
     "match2-gpu": ("gpu", 20, {"from": ["yousifion/chessr-fair-wins", "yousifion/chessr-fair-wins2"], "steps": [
         step("duel_planners.py", *MATCH2, "--part", "15,16,17,18,19/20", "--precision", "mixed_float16", "--workers", 4, "--group", 8, "--max-groups", 4,
              minutes=17)]}),
+    # the TPU machine: 13 times as many moves a second as the two graphics cards, but 14 minutes until the first one. The planner of wins2 against the
+    # one it started as; if it is not behind, it learns on for hours, then plays the one it was.
+    "tpu2": ("tpu", 530, {"needs": "TpuDevice", "from": ["yousifion/chessr-fair-wins", "yousifion/chessr-fair-wins2"], "steps": [
+        step("duel_planners.py", *FIRST, "--n-openings", 500, "--workers", 48, "--group", 8, "--max-groups", 32, minutes=60),
+        step("train_plan_wins.py", *WINS3, "--workers", 64, "--group", 8, "--max-groups", 64, "--keep-every", 20, **IF_AHEAD, until=7.6),
+        step("duel_planners.py", *LAST, "--n-openings", 500, "--workers", 48, "--group", 8, "--max-groups", 32, **IF_AHEAD, minutes=60)]}),
+    "rehearse-tpu2": ("cpu", 60, {"env": EIGHT, "from": ["yousifion/chessr-fair-wins", "yousifion/chessr-fair-wins2"], "steps": [
+        step("duel_planners.py", *FIRST, "--n-openings", 4, "--max-plies", 4, "--workers", 2, "--group", 2, "--max-groups", 4),
+        step("train_plan_wins.py", *WINS3, "--lessons", 30, "--batch", 8, "--max-plies", 8, "--workers", 2, "--group", 2, "--max-groups", 4, "--keep-every", 1,
+             **IF_AHEAD, until=0.8),
+        step("duel_planners.py", *LAST, "--n-openings", 4, "--max-plies", 4, "--workers", 2, "--group", 2, "--max-groups", 4, **IF_AHEAD)]}),
     "rehearse-wins2": ("cpu", 90, {"env": TWO, "from": ["yousifion/chessr-fair-wins"], "steps": [
         step("train_plan_wins.py", *WINS2, "--lessons", 60, "--batch", 4, "--max-plies", 16, "--max-hours", 0.01, "--workers", 2, "--group", 2, "--max-groups", 4,
              must=True),

@@ -33,7 +33,7 @@ class PlanLearner:
         import keras
         self._jax, self.arms, self.names = jax, arms, list(arms)
         self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer, replies=replies, answers=answers, rules=rules)
-        if precision == "mixed_float16":                              # only the dream: learning in half precision loses small gradients
+        if precision != "float32":                                    # only the dream: learning in half precision loses small gradients
             keras.config.set_dtype_policy("float32")
         keys = KEYS + (("line",) if answers > 1 else ())
         self.key, self.share = jax.random.PRNGKey(seed + 1), share and m.n_dev > 1

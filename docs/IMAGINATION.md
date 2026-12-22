@@ -813,3 +813,35 @@ The best player learns on where it was cut short: one planner alone, against its
   (`duel_planners.py --part`), in float32 for both sides. `scripts/join_match.py` says a result only when every opening is there with both colours.
   Measured: a free CPU makes 0.5 moves a second, whatever the batch, and Kaggle runs five at once. The match started at 23:25: five parts of 100 games on
   CPUs, 250 games on the two graphics cards in the 20 minutes they have left, the other 250 on CPUs afterwards (all 500 if the graphics cards do not finish).
+
+### The TPU machine: first try and second (2026-12-23, the plan written before it runs)
+
+**First try** (handed in on 22 December at 03:31, ran from 22:38 to 00:08): stopped early, through the job's fault, not the machine's. This machine needs 12 to
+14 minutes to compile the fair dream (the graphics cards: 45 seconds). Mark 1 ran into its limit of 25 minutes, a check that never finished counted as failed,
+and lesson, wins and match were skipped. What it did show:
+
+- **836 moves a second** once compiled (512 at a time, bfloat16), 13 times as many as on the two graphics cards.
+- The closer look (step 6b) trained there on 65 million boards in 25 minutes passes its mark: no mate missed out of 279, 29 forbidden moves in 98,274.
+- A job waiting in the queue keeps the code it was handed in with; what is uploaded later does not reach it.
+
+**Second try** (plan `tpu2`), all in one job, because the queue takes about a day:
+
+1. The planner of "learning on" against the one it started as, 1,000 games. Only a gate: if it is behind, the job stops. Who is the best player is decided by the
+   match on the free CPUs.
+2. Otherwise it learns on from wins until hour 7.6 (`configs/fair_wins3.json`): 100,000 moves a round, 512 moves a step. At the speed above some 10 million
+   moves, more than ten times what this planner has learned from so far.
+3. 1,000 games against the planner it started as. The new one is better if the whole 95% interval is above 0.
+
+A check that does not finish stops nothing any more.
+
+**Before it was handed in** (23 December, 00:39): all three steps rehearsed in miniature on a free machine with eight simulated chips, the gate tried with all
+three outcomes, and the half precision used there (bfloat16 for the dream, the planner in full precision) compared with full precision: the same move in 95 of
+96 positions, the values of the dreamt moves differ by 0.0007 on average.
+
+**This softens the rule written above** ("otherwise the best player stays, and learning from wins on this dream is finished"), and it is changed now, while no
+result is known: the job goes on unless the new planner is behind, also if the match on the CPUs shows no clear gain. The reason: one more hour of the same
+practice would not have been worth it, ten times as much is a different question, and these free hours expire on Saturday. After this try the rule holds without
+exception: if step 3 shows no gain, learning from wins on this dream is finished.
+
+Expected: unknown. If learning from wins has already reached what this dream can give, ten times more of it will show that too.
+

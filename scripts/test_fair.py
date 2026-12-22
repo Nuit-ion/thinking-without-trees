@@ -61,7 +61,7 @@ class Dream:
         import keras
         from chessr.dreamlearn import DreamLearner
         self.m = DreamLearner(base, imagination, precision, valuer=judge, replies=shape[0], answers=shape[1], rules=rules)
-        if precision == "mixed_float16":
+        if precision != "float32":
             keras.config.set_dtype_policy("float32")
         self.shape, self.fz_old = shape, {k: v for k, v in self.m.fz.items() if k != "valuer"}
 

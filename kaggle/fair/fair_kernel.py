@@ -3,7 +3,8 @@
 Input: yousifion/chessr-fair (code archive, rl_long, imagination, planner A, step 4's judge, the 2,000 positions of step 3d,
 the positions of step 3b's lesson, practice starts, match openings).
 Runs PLAN["steps"] (kaggle/push_fair.py) one after another. A step with "after" runs only if that mark was passed; a step
-with "until" gets the hours that are left until then; "if": (mark, more arguments if it was passed).
+with "until" gets the hours that are left until then; "if": (mark, more arguments if it was passed); "skip_if": (result, field): not
+run if that result is there and says so (a check that never finished stops nothing: that cost us the first TPU job).
 Output: /kaggle/working/data/runs/fair*/, data/matches/
 """
 import glob
@@ -53,10 +54,10 @@ for _ in range(6):                          # the TPU's queue takes days: a hicc
 engine = [p for p in glob.glob(f"{sf}/**/stockfish*", recursive=True) if os.path.isfile(p) and os.path.getsize(p) > 1e6][0]
 os.chmod(engine, 0o755)
 env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3", "STOCKFISH": engine, "CHESSR_DATA": data,
-       "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.9", **PLAN.get("env", {})}
+       "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.9", "JAX_COMPILATION_CACHE_DIR": "/tmp/jax_cache", **PLAN.get("env", {})}   # the TPU compiles a dream for 14 minutes
 r = subprocess.run([sys.executable, "-c", "import jax, keras; print('jax', jax.__version__, 'keras', keras.__version__, jax.devices())"],
                    env=env, capture_output=True, text=True)
-say(r.stdout.strip()[-500:], r.stderr.strip()[-800:])
+say(r.stdout.strip()[:120], "...", r.stdout.strip()[-60:], r.stderr.strip()[-300:])
 if PLAN.get("needs", "") not in r.stdout:
     sys.exit(f"no {PLAN['needs']} here: stopping, so that no free hours are wasted")
 
@@ -71,6 +72,9 @@ for s in PLAN["steps"]:
     name, args = s["script"], [str(x).replace("{data}", data).replace("{root}", root).replace("{lines}", (lines or [""])[0]) for x in [*s["args"], *more]]
     if "after" in s and not passed(s["after"]):
         say("not run, its mark was not passed:", name, " ".join(args))
+        continue
+    if "skip_if" in s and os.path.exists(f"{data}/{s['skip_if'][0]}") and json.load(open(f"{data}/{s['skip_if'][0]}"))[s["skip_if"][1]]:
+        say("not run,", s["skip_if"], ":", name, " ".join(args))
         continue
     minutes = s.get("minutes", 60)
     if "until" in s:

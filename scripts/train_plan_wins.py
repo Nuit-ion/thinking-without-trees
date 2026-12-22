@@ -89,6 +89,7 @@ def main():
     ap.add_argument("--batch", type=int, help="windows per lesson step, instead of the config's")
     ap.add_argument("--max-plies", type=int, default=600, help="games longer than this are drawn (short ones for a trial)")
     ap.add_argument("--max-hours", type=float)
+    ap.add_argument("--keep-every", type=int, default=0, help="also keep the planners of every so many rounds (round20_A.npz)")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--bench", action="store_true")
     a = ap.parse_args()
@@ -194,6 +195,8 @@ def main():
                 w.writerow(row)
             for n in names:
                 L.save(n, run / f"{n}.npz")
+                if a.keep_every and r % a.keep_every == 0:
+                    shutil.copy(run / f"{n}.npz", run / f"round{r}_{n}.npz")
             np.savez(run / "optimizer.npz", **{f"a{i}": np.asarray(v) for i, v in enumerate(tree.leaves(L.opt))})
             met = (state.get("met", []) + [[len(duel), float(np.sum(duel))]])[-6:]                # games against each other, points of the second
             total, points = np.sum(met, 0) if len(names) > 1 else (0, 0.0)
