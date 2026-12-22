@@ -749,3 +749,23 @@ interval above 0. About 6 of this week's free GPU hours (plan `wins` in `kaggle/
 
 **The author said yes (2026-12-22, 12:59).** Started as `chessr-fair-wins` on 2 x T4: learning until 4.8 hours after the job's start, then the match.
 Nothing about mark 3 changes.
+
+### Step 6, mark 3 (2026-12-22, Kaggle 2 x T4, 5.3 hours): passed, +77 Elo
+
+| new player against today's best, 1,000 games | |
+|---|---|
+| won / drawn / lost | 45.2% / 31.4% / 23.4% |
+| **Elo** | **+77 [+60, +95]** |
+| asked for | at least +40, whole interval above 0 |
+
+500 openings, each played once with either colour, all 1,000 games different. Read again from the raw games: no illegal move, every result as
+python-chess gives it, 61.1% of the points as White and 60.7% as Black. The biggest gain of any single step since the imagination itself.
+
+- **The player:** the fair dream (4 candidates, 3 replies, 3 answers, 53 boards), step 4's judge for the values, step 6b's closer look at what is
+  allowed, and planner A put straight on that dream and trained on wins (`data/runs/fair_wins/straight.npz`).
+- **The lesson from Stockfish's values did harm.** The version without it was ahead in the games of all 13 rounds against each other (51% to 58% of
+  the points, 53.4% on average over 4,593 games). On the 16,000 positions of the second look it was the other way round. So a wider dream
+  needs no lesson of its own: put the old planner on it and let it learn from wins. That would have saved 3.5 hours.
+- **Most of the learning happened in the first five rounds.** From round 6 on each round was stopped after 10 of about 240 steps, by the limit on how far
+  the player may move from the one that played the games (`max_kl`). See below.
+

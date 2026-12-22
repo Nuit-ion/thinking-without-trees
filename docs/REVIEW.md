@@ -31,6 +31,9 @@
 
 The best player is still `rl_long` + the imagination + planner A of step 3c.
 
+*Added later:* step 6, built after this review, gave **+77 [+60, +95]** (1,000 games, 2026-12-22). The best player is now `rl_long` + the imagination
++ the fair dream + the planner that learned from wins on it. Details: "Step 6, mark 3" in docs/IMAGINATION.md.
+
 ## Checks made for this review
 
 All on the 2,000 positions of step 3d: one own move from each of 2,000 games, with Stockfish's value of the 4 candidate moves.
