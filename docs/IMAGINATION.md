@@ -807,4 +807,7 @@ The best player learns on where it was cut short: one planner alone, against its
   plan `match2`). It becomes the best player if the whole 95% interval is above 0. Otherwise the best player stays, and learning from wins on this dream
   is finished.
 - **What to expect:** in step 3c the first hour (1,700 steps) brought 42 of the 49 Elo. Here about 950 full steps were done, so perhaps 10 to 30 Elo more. A guess.
-
+- **Learned (22:53).** 13 rounds, 4,434 games, 395,079 moves, 3,123 learning steps (1,028 in the job before), and the copies were the same after every round.
+- **Changed before the match was played:** the week's free GPU hours are used up. 0.38 hours were left where I had estimated 1.7; Kaggle's own number
+  (`kaggle quota`) is asked from now on. The match stays the same, 1,000 games and the same rule, but free CPUs play it, each its share of the openings
+  (`duel_planners.py --part`), in float32 for both sides. `scripts/join_match.py` says a result only when every opening is there with both colours.

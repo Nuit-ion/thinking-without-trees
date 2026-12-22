@@ -86,6 +86,11 @@ PLANS = {   # machine, hard limit in minutes, what it does
         step("train_plan_wins.py", *WINS2, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, until=2.4)]}),
     "match2": ("gpu", 80, {"from": ["yousifion/chessr-fair-wins", "yousifion/chessr-fair-wins2"], "steps": [
         step("duel_planners.py", *MATCH2, "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, minutes=70)]}),
+    # how fast is a free CPU at this, and do the parts of a match fit together?
+    "speed": ("cpu", 60, {"from": ["yousifion/chessr-fair-wins", "yousifion/chessr-fair-wins2"], "steps": [
+        step("duel_planners.py", *MATCH2[:-1], "--n-openings", 8, "--part", "0/2", "--max-plies", 24, "--workers", 2, "--group", 2, "--max-groups", 4, minutes=20),
+        step("duel_planners.py", *MATCH2[:-1], "--name", "speed_b", "--n-openings", 32, "--part", "1/2", "--max-plies", 6, "--workers", 2, "--group", 8,
+             "--max-groups", 4, minutes=20)]}),
     "rehearse-wins2": ("cpu", 90, {"env": TWO, "from": ["yousifion/chessr-fair-wins"], "steps": [
         step("train_plan_wins.py", *WINS2, "--lessons", 60, "--batch", 4, "--max-plies", 16, "--max-hours", 0.01, "--workers", 2, "--group", 2, "--max-groups", 4,
              must=True),

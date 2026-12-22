@@ -5,6 +5,8 @@
 Step 6: --dream 3,3 gives the new side dreams with 3 replies and 3 answers of ours; the old side keeps today's (2 and 1),
 unless --same-dream: then both sides choose from the same dreams, and only the planners differ.
 
+--part 3/10 plays only the openings 3, 13, 23, ... and says no result: ten machines can share a match (scripts/join_match.py).
+
 A planner is <version>=<weights>, version none (no scratchpad) or kept (it goes along through the game).
 Result: data/matches/<name>/ as written by scripts/arena.py (score of the new one). --mark: Elo it has to reach.
 """
@@ -28,8 +30,20 @@ import numpy as np  # noqa: E402
 from chessr import paths  # noqa: E402
 
 
-def main():
+def verdict(out: Path, name: str, mark: float):
+    """Sums up the games in out/new_vs_old.jsonl.gz: score, Elo with its 95% interval, mark reached or not."""
     from arena import show, summarize
+    res = summarize(out, 4000)
+    (out / "summary.json").write_text(json.dumps(res, indent=1))
+    show(res)
+    q = res["players"]["new_vs_old"]["rungs"][0]
+    ok = q["elo_vs_rung"] >= mark and q["ci95"][0] > 0
+    (out / "verdict.json").write_text(json.dumps({"elo": q["elo_vs_rung"], "ci95": q["ci95"], "mark": mark, "passed": bool(ok)}))
+    print(f"{name}: {q['elo_vs_rung']:+.1f} [{q['ci95'][0]:+.1f}, {q['ci95'][1]:+.1f}]; mark (+{mark:g} Elo, whole interval above 0): "
+          f"{'PASSED' if ok else 'FAILED'}", flush=True)
+
+
+def main():
     from chessr.arena import play_match
     from chessr.dreamlearn import N_TWICE, Memory
     from chessr.planlearn import PlanLearner
@@ -41,6 +55,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--openings", default=str(paths.EVAL / "book_10ply.epd"))
     ap.add_argument("--n-openings", type=int, default=500)
+    ap.add_argument("--part", help="k/n: only every n-th opening, starting with number k (from 0)")
     ap.add_argument("--mark", type=float, default=0.0)
     ap.add_argument("--valuer", help="weights of a second judge for the new side's dreams (step 4); the old side keeps the old one")
     ap.add_argument("--dream", help="replies and answers of ours in the new side's dreams, for example 3,3 (step 6)")
@@ -69,9 +84,18 @@ def main():
         fz_old = {k: v for k, v in L.m.fz.items() if k != "valuer"}
         start = [L.start["new"], L.start["old"]]
     fens = [" ".join(x.split()[:4]) for x in Path(a.openings).read_text().splitlines() if x.strip()][:a.n_openings]
-    specs = [{"opening": i, "fen": f, "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i, f in enumerate(fens) for w in (True, False)]
+    k, n = map(int, a.part.split("/")) if a.part else (0, 1)
+    assert 0 <= k < n
+    specs = [{"opening": i, "fen": f, "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i, f in enumerate(fens) if i % n == k for w in (True, False)]
+    times = {}
 
     def pick(tokens, legal, uid):
+        t = time.time()
+        move = choose(tokens, legal, uid)
+        times.setdefault(len(uid), []).append(time.time() - t)
+        return move
+
+    def choose(tokens, legal, uid):
         _, first = np.unique(uid, return_index=True)                  # groups may be repeated to fill the batch
         first = first[(uid[first] >= 0) & (legal[first, 0] >= 0)]
         twice = np.zeros((len(uid), N_TWICE, 2), np.uint32)
@@ -104,6 +128,7 @@ def main():
     def sink_to(f):
         def keep(r):
             f.write(json.dumps({**r, "score": r["score"] if r["white"] else 1 - r["score"]}) + "\n")
+            f.flush()                                                 # a job that is stopped leaves its finished games
             for k in (0, 1):
                 notes.pop((r["uid"], k), None)
             memory.forget(r["uid"])
@@ -112,14 +137,11 @@ def main():
         play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, a.max_plies, sink=sink_to(f), rep=True, fixed=a.fixed,
                    report=lambda s, t: print(f"  {s['games']}/{len(specs)} games, {t:.0f}s", flush=True))
     (out / "new_vs_old.part").replace(out / "new_vs_old.jsonl.gz")
-    res = summarize(out, 4000)
-    (out / "summary.json").write_text(json.dumps(res, indent=1))
-    show(res)
-    q = res["players"]["new_vs_old"]["rungs"][0]
-    ok = q["elo_vs_rung"] >= a.mark and q["ci95"][0] > 0
-    (out / "verdict.json").write_text(json.dumps({"elo": q["elo_vs_rung"], "ci95": q["ci95"], "mark": a.mark, "passed": bool(ok)}))
-    print(f"{a.name}: {q['elo_vs_rung']:+.1f} [{q['ci95'][0]:+.1f}, {q['ci95'][1]:+.1f}], {time.time() - t:.0f}s; mark (+{a.mark:g} Elo, whole interval above 0): "
-          f"{'PASSED' if ok else 'FAILED'}", flush=True)
+    for size, x in sorted(times.items()):
+        print(f"  {len(x)} times {size} positions: {np.median(x):.2f}s, {size / np.median(x):.2f} a second; the first took {x[0]:.0f}s", flush=True)
+    print(f"{len(specs)} games in {time.time() - t:.0f}s", flush=True)
+    if not a.part:                                                    # no Elo from a part of a match
+        verdict(out, a.name, a.mark)
 
 
 if __name__ == "__main__":
