@@ -769,3 +769,31 @@ python-chess gives it, 61.1% of the points as White and 60.7% as Black. The bigg
 - **Most of the learning happened in the first five rounds.** From round 6 on each round was stopped after 10 of about 240 steps, by the limit on how far
   the player may move from the one that played the games (`max_kl`). See below.
 
+### Two cards, two planners: a flaw in learning from wins (found and fixed 2026-12-22)
+
+In the job above a learning step was meant to be shared between the two graphics cards. It was not: the way the moves of a window were put into rows
+made the compiler gather all of them on both cards. Each card did the whole step on its own copy of the planner, and nothing kept the copies the same.
+Half of the games were played by each copy.
+
+- **What the log shows.** The limit `max_kl` compares how likely a move was when it was played with how likely the learner finds it. In round 13 the first ten
+  steps gave 0.105 for the winner, and one move in six (17%) had changed by more than a fifth. Ten steps move this planner by 0.004 and 4% (measured
+  afterwards on 160 positions of the match, with the weights and the optimizer the job ended with). On one device a move has the same probability
+  when it is played and when it is learned from, to a thousandth. So the player was not the learner.
+- **What it cost.** From round 6 on each round was stopped after 10 of about 250 steps. The match is not affected: both cards played it with the one
+  saved planner.
+- **Repaired:** the cards share each step and add up their gradients; after every round the copies are compared (`apart` in log.csv, has to be 0)
+  and made equal. `tests/test_planlearn.py` checks that two devices end with the planner that one device ends with.
+- **Step 3c is not affected** (one card), nor the lesson from Stockfish's values (its steps were shared).
+- **Check on two real cards** (`scripts/check_copies.py`, plan `copies`): the same moves learned from in both ways. If the copies stay the same in the old
+  way too, the cause is another one, and nothing below starts.
+
+### Step 6, learning on (plan, 2026-12-22, written before it runs; the author said yes)
+
+The best player learns on where it was cut short: one planner alone, against itself and Stockfish, 30,000 moves a round, about 240 steps of 256 moves, for
+2.4 hours (`configs/fair_wins2.json`, plan `wins2`). Nothing else changes: same dream, same judge, same closer look.
+
+- **Decides:** 1,000 games against the player it started as, both with the same dream, so that only the planners differ (`duel_planners.py --same-dream`,
+  plan `match2`). It becomes the best player if the whole 95% interval is above 0. Otherwise the best player stays, and learning from wins on this dream
+  is finished.
+- **What to expect:** in step 3c the first hour (1,700 steps) brought 42 of the 49 Elo. Here about 950 full steps were done, so perhaps 10 to 30 Elo more. A guess.
+
