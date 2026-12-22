@@ -83,6 +83,7 @@ def main():
     ap.add_argument("--fixed", action="store_true", help="always dream about max-groups at once: one batch size to compile")
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--lessons", type=int, help="per round, instead of the config's")
+    ap.add_argument("--rules", help="step 6b: a closer look at what is allowed on a pictured board")
     ap.add_argument("--batch", type=int, help="windows per lesson step, instead of the config's")
     ap.add_argument("--max-plies", type=int, default=600, help="games longer than this are drawn (short ones for a trial)")
     ap.add_argument("--max-hours", type=float)
@@ -108,7 +109,7 @@ def main():
     L = PlanLearner(paths.RUNS / cfg["base"], paths.RUNS / cfg["imagination"], {n: (*cfg["arms"][n][:2], weights[n]) for n in names},
                     a.precision, cfg["temperature"], cfg["lr"], cfg["clip"], cfg["critic_weight"], seed=cfg["seed"] + state["round"],
                     valuer=cfg["valuer"] and str(paths.DATA / cfg["valuer"]), replies=cfg["replies"], answers=cfg["answers"],
-                    rules=cfg["rules"] and str(paths.RUNS / cfg["rules"]))
+                    rules=a.rules or cfg["rules"] and str(paths.RUNS / cfg["rules"]))
     tree = L._jax.tree
     if a.resume and (run / "optimizer.npz").exists():
         z, (flat, shape) = np.load(run / "optimizer.npz"), tree.flatten(L.opt)

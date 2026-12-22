@@ -203,3 +203,20 @@ def test_a_planner_keeps_what_it_knows_when_its_dream_gets_wider():
          "over": np.zeros((2, B), bool), "logp": -np.ones((2, 4), np.float32), "q": rng.random((2, 4)).astype(np.float32), "ok": np.ones((2, 4), bool),
          "line": rng.normal(size=(2, B, 3)).astype(np.float32)}
     np.testing.assert_allclose(new(x)[0], new({**x, "line": 0 * x["line"]})[0])                             # new facts count for nothing yet
+
+
+def test_a_closer_look_starts_without_corrections(tmp_path):
+    """Step 6b: the untrained rules network changes nothing, and a dream with it reads its file."""
+    import jax
+    from chessr.imagine import build_rules
+    net = build_rules(256, 1)
+    np.savez(tmp_path / "rules.npz", blocks=1, **{f"a{i}": np.asarray(v.value) for i, v in enumerate(net.variables)})
+    b = chess.Board("r1b1k1nr/ppppqppp/8/2b1N3/3n4/2N3P1/PPP1PP1P/R1BQKB1R w KQkq - 0 1")
+    (t, l), twice = (x[None] for x in row(b)), np.zeros((1, 8, 2), np.uint32)
+    res = []
+    for rules in (None, str(tmp_path / "rules.npz")):
+        m = DreamLearner(BASE, RUN, replies=2, answers=2, rules=rules)
+        assert ("rules" in m.fz) == (rules is not None)
+        res.append(jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice)))
+    for k in res[0]:
+        assert np.allclose(np.asarray(res[0][k], np.float64), np.asarray(res[1][k], np.float64), atol=1e-4), k

@@ -55,6 +55,7 @@ def main():
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--check", default=str(paths.EVAL / "longer"), help="the 2,000 test positions: never learned from")
+    ap.add_argument("--rules", help="step 6b: a closer look at what is allowed on a pictured board")
     ap.add_argument("--replies", type=int, default=3)
     ap.add_argument("--answers", type=int, default=3)
     ap.add_argument("--precision", default="float32")
@@ -80,7 +81,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / "lesson_config.json").write_text(json.dumps(vars(a), indent=1))
     rates = {x.split("=")[0]: float(x.split("=")[1]) for x in a.versions.split(",")}
-    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=a.replies, answers=a.answers)
+    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=a.replies, answers=a.answers, rules=a.rules)
     if a.precision == "mixed_float16":                                   # only the dream; lessons need the small gradients
         keras.config.set_dtype_policy("float32")
     was, net, z = Plan(0), Plan(0, replies=a.replies, answers=a.answers), np.load(a.start)

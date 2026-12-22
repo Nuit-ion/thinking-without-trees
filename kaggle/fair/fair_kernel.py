@@ -3,7 +3,7 @@
 Input: yousifion/chessr-fair (code archive, rl_long, imagination, planner A, step 4's judge, the 2,000 positions of step 3d,
 the positions of step 3b's lesson, practice starts, match openings).
 Runs PLAN["steps"] (kaggle/push_fair.py) one after another. A step with "after" runs only if that mark was passed; a step
-with "until" gets the hours that are left until then.
+with "until" gets the hours that are left until then; "if": (mark, more arguments if it was passed).
 Output: /kaggle/working/data/runs/fair*/, data/matches/
 """
 import glob
@@ -55,13 +55,18 @@ r = subprocess.run([sys.executable, "-c", "import jax, keras; print('jax', jax._
                    env=env, capture_output=True, text=True)
 say(r.stdout.strip()[-500:], r.stderr.strip()[-800:])
 
+
+def passed(mark):
+    f = f"{data}/{mark}"
+    return os.path.exists(f) and bool(json.load(open(f)).get("passed"))
+
+
 for s in PLAN["steps"]:
-    name, args = s["script"], [str(x).replace("{data}", data).replace("{root}", root).replace("{lines}", (lines or [""])[0]) for x in s["args"]]
-    if "after" in s:
-        f = f"{data}/{s['after']}"
-        if not os.path.exists(f) or not json.load(open(f))["passed"]:
-            say("not run, its mark was not passed:", name, " ".join(args))
-            continue
+    more = s["if"][1] if "if" in s and passed(s["if"][0]) else []
+    name, args = s["script"], [str(x).replace("{data}", data).replace("{root}", root).replace("{lines}", (lines or [""])[0]) for x in [*s["args"], *more]]
+    if "after" in s and not passed(s["after"]):
+        say("not run, its mark was not passed:", name, " ".join(args))
+        continue
     minutes = s.get("minutes", 60)
     if "until" in s:
         hours = s["until"] - (time.time() - T0) / 3600

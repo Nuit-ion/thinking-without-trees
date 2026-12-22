@@ -57,10 +57,10 @@ def load(check, n):
 class Dream:
     """One shape of dream; every player that uses it looks at the same pictures."""
 
-    def __init__(self, base, imagination, shape, judge, precision):
+    def __init__(self, base, imagination, shape, judge, precision, rules=None):
         import keras
         from chessr.dreamlearn import DreamLearner
-        self.m = DreamLearner(base, imagination, precision, valuer=judge, replies=shape[0], answers=shape[1])
+        self.m = DreamLearner(base, imagination, precision, valuer=judge, replies=shape[0], answers=shape[1], rules=rules)
         if precision == "mixed_float16":
             keras.config.set_dtype_policy("float32")
         self.shape, self.fz_old = shape, {k: v for k, v in self.m.fz.items() if k != "valuer"}
@@ -116,6 +116,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--planner", default=str(paths.RUNS / "plan_wins/A.npz"))
     ap.add_argument("--judge", default=str(paths.DATA / "judge_l4/judge/judge.npz"), help="step 4's judge")
+    ap.add_argument("--rules", help="step 6b, mark 2: the fair dream takes a closer look at what is allowed")
     ap.add_argument("--check", default=str(paths.EVAL / "longer"), help="step 3d's positions.json and labels.json")
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--n", type=int, default=2000)
@@ -147,7 +148,7 @@ def main():
         pairs = [("planner A", "new planner"), ("rule, fair dream", "new planner"), ("planner A", "rule, fair dream")]
     col, away, ok = [{u: j for j, u in enumerate(x["candidates"])} for x in T], {}, np.ones(n, bool)
     for shape, judges in plan.items():
-        dream = Dream(a.base, a.imagination, shape, a.judge, a.precision)
+        dream = Dream(a.base, a.imagination, shape, a.judge, a.precision, a.rules if a.mark == 2 and shape == FAIR else None)
         for new_judge, players in judges.items():
             moves, s = played(dream.look(players, new_judge), rows, a.batch)
             for name, mv in moves.items():

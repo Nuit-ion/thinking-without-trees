@@ -124,6 +124,8 @@ def main():
     ap.add_argument("--n", type=int, default=2000)
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--out", default=str(paths.RUNS / "fair_pictures"))
+    ap.add_argument("--mark", nargs=3, type=float, metavar=("MISSED", "FORBIDDEN", "AWAY"),
+                    help="passed with at most so many mates missed, forbidden moves dreamt, and win chance given away per 100 moves by the simple rule")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -141,9 +143,11 @@ def main():
         x = np.where(d["ok"] & np.isfinite(sf), d["logp"] * trust + np.nan_to_num(q, nan=-9), -np.inf).argmax(1)
         return 100 * (best - sf[at, x]), x
     print(f"{n} positions")
+    missed = 0
     for k, name in enumerate(("candidates", "replies", "answers")):
         x, real = s[k], s[k] < 4
         over = [d["over"][:, 1:5], d["over"][:, 5:17], d["over"][:, 17:]][k].reshape(x.shape)
+        missed += int(((x == 1) & ~over).sum())
         print(f"  {name}: {real.sum()} dreamt, {(x == 3).sum()} not allowed ({100 * (x == 3).sum() / real.sum():.2f}%), {(x == 1).sum()} really mate, "
               f"of these {((x == 1) & ~over).sum()} not noticed; {((x == 0) & over).sum()} wrongly over")
     for k, v in why.most_common():
@@ -166,7 +170,13 @@ def main():
         g = res["as dreamt"][0] - v
         lo, hi = np.percentile(g[boot].mean(1), [2.5, 97.5])
         print(f"  the simple rule, {k}: gives away {v.mean():.2f} per 100 moves ({g.mean():+.2f} [{lo:+.2f}, {hi:+.2f}] less), another move in {(x != res['as dreamt'][1]).sum()} positions")
-    (out / "report.json").write_text(json.dumps({"gives_away": {k: float(v.mean()) for k, (v, _) in res.items()}, "not_allowed": dict(why), "missed_mates": hit.tolist()}, indent=1))
+    report = {"gives_away": {k: float(v.mean()) for k, (v, _) in res.items()}, "not_allowed": dict(why), "mates_missed": missed, "missed_mates": hit.tolist()}
+    if a.mark:
+        now = (missed, sum(why.values()), report["gives_away"]["as dreamt"])
+        report["passed"] = bool(n == 2000 and all(x <= y for x, y in zip(now, a.mark)))
+        print(f"MARK 6b: {now[0]} mates missed (at most {a.mark[0]:g}), {now[1]} forbidden moves dreamt (at most {a.mark[1]:g}), the simple rule gives away "
+              f"{now[2]:.3f} (at most {a.mark[2]:g}):", "PASSED" if report["passed"] else "FAILED" if n == 2000 else "a trial, no verdict", flush=True)
+    (out / "report.json").write_text(json.dumps(report, indent=1))
 
 
 if __name__ == "__main__":

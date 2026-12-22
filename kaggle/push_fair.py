@@ -23,16 +23,22 @@ def step(script, *args, **more):
 
 
 MATCH = ["--name", "fair_vs_A", "--old", "none={data}/runs/plan_wins/A.npz", "--dream", "3,3", "--valuer", "{data}/judge_l4/judge/judge.npz", "--mark", 40, "--fixed"]
+WINS = ["--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--fixed"]
+LINES = ["--fens", "{lines}/train_fens.txt", "--tests", "{lines}"]                              # step 6b
+PICTURES = ["--dream", "--rules", "{data}/runs/fair_rules/rules.npz", "--out", "{data}/runs/fair_pictures_new", "--mark", 7, 40, 1.505]
+IF_RULES = {"if": ("runs/fair_pictures_new/report.json", ["--rules", "{data}/runs/fair_rules/rules.npz"])}      # only if mark 6b was passed
 PLANS = {   # machine, hard limit in minutes, what it does
     "rehearse": ("cpu", 90, dict(env=TWO, steps=[
         step("test_fair.py", "--mark", 1, "--n", 64, "--batch", 32),
         step("train_fair.py", "--dream", 32, "--batch", 32, "--dreams", 256, "--first", 64, "--keep", 128, "--n-valid", 64, "--minutes", 30, must=True),
         step("test_fair.py", "--mark", 2, "--n", 64, "--batch", 32, "--new", "{data}/runs/fair/lesson.npz")])),
     "rehearse-games": ("cpu", 90, dict(env=TWO, steps=[
-        step("train_fair.py", "--files", 1, "--dream", 16, "--batch", 16, "--dreams", 32, "--first", 16, "--keep", 32, "--n-valid", 16, must=True),
-        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--lessons", 200, "--max-hours", 0.01, "--fixed",
-             "--workers", 2, "--group", 2, "--max-groups", 4),
-        step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 2, "--workers", 2, "--group", 2, "--max-groups", 4)])),
+        step("train_fair.py", "--files", 1, "--dream", 16, "--batch", 16, "--dreams", 48, "--first", 16, "--keep", 32, "--n-valid", 16, "--eval-every", 0.05, must=True),
+        # short games and small steps: a step with 512 positions needs 17 GB, which killed the first rehearsal
+        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--lessons", 40, "--batch", 4, "--max-plies", 16,
+             "--max-hours", 0.01, "--fixed", "--workers", 2, "--group", 2, "--max-groups", 4, must=True),
+        step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 4, "--max-plies", 16, "--workers", 2, "--group", 2,
+             "--max-groups", 4)])),
     "mark1": ("gpu", 45, dict(steps=[
         step("test_fair.py", "--mark", 1),
         step("test_fair.py", "--speed", 8),
@@ -46,25 +52,27 @@ PLANS = {   # machine, hard limit in minutes, what it does
         step("test_fair.py", "--mark", 2, "--new", "{data}/runs/fair/lesson.npz", "--precision", "mixed_float16", "--out", "{data}/runs/fair_half")]}),
     # step 6b, next to the lesson: a closer look at what is allowed on a pictured board, then the dreams of the 2,000 positions with it
     "rules": ("gpu", 80, {"sets": ["yousifion/chessr-imagine"], "steps": [
-        step("train_rules.py", "--fens", "{lines}/train_fens.txt", "--tests", "{lines}", "--precision", "mixed_float16", "--minutes", 40, "--workers", 4,
-             minutes=60, must=True),
-        step("check_pictures.py", "--dream", "--rules", "{data}/runs/fair_rules/rules.npz", "--out", "{data}/runs/fair_pictures_new")]}),
-    "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson2"], "steps": [
-        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--precision", "mixed_float16", "--fixed", "--workers", 3,
-             "--group", 32, "--max-groups", 4, after="runs/fair/mark2.json", until=5.0),
+        step("train_rules.py", *LINES, "--precision", "mixed_float16", "--minutes", 40, "--workers", 4, minutes=60, must=True),
+        step("check_pictures.py", *PICTURES)]}),
+    "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson2", "yousifion/chessr-fair-rules"], "steps": [
+        step("check_pictures.py", *PICTURES[3:]),                          # only the report: was mark 6b passed?
+        step("train_plan_wins.py", *WINS, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, **IF_RULES,
+             after="runs/fair/mark2.json", until=4.8),
         step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4,
-             "--group", 32, "--max-groups", 4, after="runs/fair/mark2.json", minutes=75)]}),
-    # everything in one go, if the TPU machine's queue lets it
-    "tpu": ("tpu", 530, dict(steps=[
+             "--group", 32, "--max-groups", 4, **IF_RULES, after="runs/fair/mark2.json", minutes=80)]}),
+    # everything in one go, with much more practice, if the TPU machine's queue lets it
+    "tpu": ("tpu", 530, {"sets": ["yousifion/chessr-imagine"], "steps": [
         step("test_fair.py", "--mark", 1, "--batch", 256),
         step("test_fair.py", "--speed", 8, "--batch", 512, "--precisions", "mixed_bfloat16"),
+        step("train_rules.py", *LINES, "--precision", "mixed_bfloat16", "--batch", 6144, "--lr", 1e-3, "--minutes", 25, "--workers", 100, minutes=45),
+        step("check_pictures.py", *PICTURES, "--batch", 128),
         step("train_fair.py", "--precision", "mixed_bfloat16", "--dream", 1024, "--minutes", 90, "--reuse", 3, "--keep", 300_000, "--first", 20_000,
-             "--eval-every", 10, minutes=130, after="runs/fair/mark1.json", must=True),
-        step("test_fair.py", "--mark", 2, "--batch", 256, "--new", "{data}/runs/fair/lesson.npz"),
-        step("train_plan_wins.py", "--config", "{root}/configs/fair_wins.json", "--run", "fair_wins", "--precision", "mixed_bfloat16", "--fixed", "--workers", 48,
-             "--group", 8, "--max-groups", 64, "--lessons", 60_000, after="runs/fair/mark2.json", until=7.0),
+             "--eval-every", 10, **IF_RULES, minutes=130, after="runs/fair/mark1.json", must=True),
+        step("test_fair.py", "--mark", 2, "--batch", 256, "--new", "{data}/runs/fair/lesson.npz", **IF_RULES),
+        step("train_plan_wins.py", *WINS, "--precision", "mixed_bfloat16", "--workers", 48, "--group", 8, "--max-groups", 64, "--lessons", 60_000,
+             "--batch", 64, **IF_RULES, after="runs/fair/mark2.json", until=7.0),
         step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_bfloat16", "--workers", 48,
-             "--group", 8, "--max-groups", 32, after="runs/fair/mark2.json", minutes=75)])),
+             "--group", 8, "--max-groups", 32, **IF_RULES, after="runs/fair/mark2.json", minutes=75)]}),
 }
 
 
