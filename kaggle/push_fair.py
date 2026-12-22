@@ -59,6 +59,10 @@ PLANS = {   # machine, hard limit in minutes, what it does
         step("train_rules.py", *LINES, "--start", "{data}/runs/fair_rules/rules.npz", "--pawns", 0.2, "--precision", "mixed_float16", "--minutes", 55,
              "--workers", 4, minutes=75, must=True),
         step("check_pictures.py", *PICTURES)]}),
+    # after mark 2 was missed by a hair: the same players on eight times as many positions, and with step 6b's closer look
+    "compare": ("gpu", 45, {"from": ["yousifion/chessr-fair-lesson2", "yousifion/chessr-fair-rules2"], "steps": [
+        step("compare_players.py", "--new", "{data}/runs/fair/lesson.npz", "--rules", "{data}/runs/fair_rules/rules.npz", "--precision", "mixed_float16",
+             minutes=40)]}),
     "wins": ("gpu", 400, {"from": ["yousifion/chessr-fair-lesson2", "yousifion/chessr-fair-rules2"], "steps": [
         step("train_plan_wins.py", *WINS, "--precision", "mixed_float16", "--workers", 4, "--group", 32, "--max-groups", 4, **IF_RULES,
              after="runs/fair/mark2.json", until=4.8),

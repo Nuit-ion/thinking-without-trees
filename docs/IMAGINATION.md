@@ -703,3 +703,23 @@ which one becomes the best player.
 
 **A change after the rehearsal:** a learning step of the wins stage takes 32 windows of 8 moves instead of 64. A planner that reads 53 boards needs
 32 MB of memory per position, and 512 positions at once did not fit.
+
+### Step 6, mark 2 (2026-12-22): missed by a hair
+
+| 2,000 positions, given away per 100 moves | |
+|---|---|
+| today's best (planner A, today's dream) | 1.52 |
+| simple rule, fair dream | 1.50 |
+| planner A put on the fair dream, no lesson | 1.35 |
+| new planner, after the lesson | 1.37 |
+
+The new planner gives away 0.16 less than today's best, [-0.01, +0.34]. The interval touches 0, so **mark 2 failed** and learning from wins does
+not start. Output: data/kaggle/fair_lesson2/ (not committed).
+
+The lesson stopped bringing anything after its first 20 minutes. On step 3b's held-out windows: 1.203 before it, 1.149 after 20 minutes, 1.149 after
+another 150 (464,640 dreams, 5,328 lessons, two learning rates). Planner A already had most of what this lesson can teach.
+
+**A second look (written before it runs; it does not replace the mark).** `scripts/compare_players.py` puts the same players on the 15,872 held-out
+positions of step 3b, eight times as many, and adds step 6b's closer look, as the new player would really play. These positions did not show the
+flaw that step 6b repaired, so they also tell what the closer look is worth. Only if the new player gives away less than today's best there,
+with the whole interval above 0, is it worth asking whether to go on to the wins and the match all the same.
