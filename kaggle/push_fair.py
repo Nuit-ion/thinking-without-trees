@@ -60,19 +60,20 @@ PLANS = {   # machine, hard limit in minutes, what it does
              after="runs/fair/mark2.json", until=4.8),
         step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_float16", "--workers", 4,
              "--group", 32, "--max-groups", 4, **IF_RULES, after="runs/fair/mark2.json", minutes=80)]}),
-    # everything in one go, with much more practice, if the TPU machine's queue lets it
-    "tpu": ("tpu", 530, {"sets": ["yousifion/chessr-imagine"], "steps": [
-        step("test_fair.py", "--mark", 1, "--batch", 256),
-        step("test_fair.py", "--speed", 8, "--batch", 512, "--precisions", "mixed_bfloat16"),
+    # the same recipe with much more practice, in one go, when the TPU machine's queue (two days last time) lets it. Tight limits, so
+    # that a step that hangs costs little
+    "tpu": ("tpu", 530, {"needs": "TpuDevice", "sets": ["yousifion/chessr-imagine"], "steps": [
+        step("test_fair.py", "--mark", 1, "--batch", 256, minutes=25),
+        step("test_fair.py", "--speed", 8, "--batch", 512, "--precisions", "mixed_bfloat16", minutes=15),
         step("train_rules.py", *LINES, "--precision", "mixed_bfloat16", "--batch", 6144, "--lr", 1e-3, "--minutes", 25, "--workers", 100, minutes=45),
-        step("check_pictures.py", *PICTURES, "--batch", 128),
-        step("train_fair.py", "--precision", "mixed_bfloat16", "--dream", 1024, "--minutes", 90, "--reuse", 3, "--keep", 300_000, "--first", 20_000,
-             "--eval-every", 10, **IF_RULES, minutes=130, after="runs/fair/mark1.json", must=True),
-        step("test_fair.py", "--mark", 2, "--batch", 256, "--new", "{data}/runs/fair/lesson.npz", **IF_RULES),
+        step("check_pictures.py", *PICTURES, "--batch", 128, minutes=20),
+        step("train_fair.py", "--precision", "mixed_bfloat16", "--dream", 512, "--minutes", 90, "--dreams", 1_600_000, "--reuse", 3, "--keep", 300_000,
+             "--first", 20_000, "--eval-every", 10, **IF_RULES, minutes=125, after="runs/fair/mark1.json", must=True),
+        step("test_fair.py", "--mark", 2, "--batch", 256, "--new", "{data}/runs/fair/lesson.npz", **IF_RULES, minutes=25),
         step("train_plan_wins.py", *WINS, "--precision", "mixed_bfloat16", "--workers", 48, "--group", 8, "--max-groups", 64, "--lessons", 60_000,
              "--batch", 64, **IF_RULES, after="runs/fair/mark2.json", until=7.0),
         step("duel_planners.py", *MATCH, "--new", "none={data}/runs/fair_wins/A.npz", "--n-openings", 500, "--precision", "mixed_bfloat16", "--workers", 48,
-             "--group", 8, "--max-groups", 32, **IF_RULES, after="runs/fair/mark2.json", minutes=75)]}),
+             "--group", 8, "--max-groups", 32, **IF_RULES, after="runs/fair/mark2.json", minutes=80)]}),
 }
 
 

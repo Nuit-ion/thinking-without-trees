@@ -45,8 +45,11 @@ for f in glob.glob("/kaggle/input/**/runs/fair*", recursive=True):       # what 
     shutil.copytree(f, f"{data}/runs/{os.path.basename(f)}", dirs_exist_ok=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess", "keras==3.16.0"], check=True)
 sf = "/kaggle/working/sf"
-subprocess.run(f"mkdir -p {sf} && cd {sf} && wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
-               "stockfish-linux-x86-64-universal.tar.gz -O sf.tgz && tar xzf sf.tgz && rm sf.tgz", shell=True, check=True)
+for _ in range(6):                          # the TPU's queue takes days: a hiccup of the download must not end the job
+    if not subprocess.run(f"mkdir -p {sf} && cd {sf} && wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
+                          "stockfish-linux-x86-64-universal.tar.gz -O sf.tgz && tar xzf sf.tgz && rm sf.tgz", shell=True).returncode:
+        break
+    time.sleep(30)
 engine = [p for p in glob.glob(f"{sf}/**/stockfish*", recursive=True) if os.path.isfile(p) and os.path.getsize(p) > 1e6][0]
 os.chmod(engine, 0o755)
 env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3", "STOCKFISH": engine, "CHESSR_DATA": data,
@@ -54,6 +57,8 @@ env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3", "STOCK
 r = subprocess.run([sys.executable, "-c", "import jax, keras; print('jax', jax.__version__, 'keras', keras.__version__, jax.devices())"],
                    env=env, capture_output=True, text=True)
 say(r.stdout.strip()[-500:], r.stderr.strip()[-800:])
+if PLAN.get("needs", "") not in r.stdout:
+    sys.exit(f"no {PLAN['needs']} here: stopping, so that no free hours are wasted")
 
 
 def passed(mark):

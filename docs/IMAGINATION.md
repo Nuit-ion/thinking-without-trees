@@ -665,3 +665,11 @@ whole difference: rare mistakes, but each can cost a game.
   the simple rule gives away no more than before (1.50). If not, the player goes on without it.
 - **Where it counts:** in the new player's dreams when it learns from wins, and in the deciding match. Today's best stays as it is. The 2,000
   positions showed the flaw, so what is gained on them proves little; the match decides about steps 6 and 6b together.
+
+**Two machines (written before either match):** the lesson, the games and the match run on Kaggle's graphics cards, and **that match decides about
+step 6**. The same recipe with several times the practice also waits in the queue of Kaggle's TPU machine (plan `tpu` in `kaggle/push_fair.py`;
+the queue took two days last time). Its player has to reach the same mark in a match of its own; if both do, a match between the two decides
+which one becomes the best player.
+
+**A change after the rehearsal:** a learning step of the wins stage takes 32 windows of 8 moves instead of 64. A planner that reads 53 boards needs
+32 MB of memory per position, and 512 positions at once did not fit.

@@ -35,7 +35,8 @@ def dream(a, out):
     from test_fair import load
     _, bs, _, *rows = load(a.check, a.n)
     m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=R, answers=A, rules=a.rules)
-    f, n, res, t0 = jax.jit(lambda tv, fz, *x: {k: v for k, v in m.tree(tv, fz, *x).items() if k in KEEP}), len(bs), [], time.time()
+    n, res, t0 = len(bs), [], time.time()
+    f = m.split(lambda tv, fz, tokens, legal, twice: {k: v for k, v in m.tree(tv, fz, tokens, legal, twice).items() if k in KEEP}, 2)
     for i in range(0, n, a.batch):
         part = [np.concatenate([x[i:i + a.batch], np.repeat(x[:1], a.batch - len(x[i:i + a.batch]), 0)]) for x in rows]
         res.append(jax.device_get(f(m.tv, m.fz, *part)))

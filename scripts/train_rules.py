@@ -125,12 +125,12 @@ def main():
         return jnp.unpackbits(x, axis=-1)[..., :enc.N_MOVES].astype(jnp.float32)
 
     def pictures(fz, b):
-        """The pictured states after every half-move (P n, 68, d) and what the imagination says about them so far."""
+        """The pictured states after every half-move (n P, 68, d), line by line, and what the imagination says about them so far."""
         z, zs = m.net(fz, "encode", b["start"].astype(jnp.int32)), []
         for p in range(P):
             z = m.net(fz, "step", [z, b["moves"][:, p].astype(jnp.int32)])
             zs.append(z)
-        z = jnp.concatenate(zs)
+        z = jnp.stack(zs, 1).reshape(-1, *z.shape[1:])                  # line by line: every device keeps its own share
         return z, m.net(fz, "read", z)["legal"], m.net(fz, "check", z)[:, 0]
 
     def says(q, z, legal, check):
@@ -142,8 +142,8 @@ def main():
 
     def loss(q, z, legal, check, b):
         x, c = says(q, z, legal, check)
-        w = b["there"].T.reshape(-1).astype(jnp.float32)
-        e = bce(x, unbits(jnp.moveaxis(b["legal"], 1, 0).reshape(-1, b["legal"].shape[-1]))).sum(-1) + bce(c, b["check"].T.reshape(-1).astype(jnp.float32))
+        w = b["there"].reshape(-1).astype(jnp.float32)
+        e = bce(x, unbits(b["legal"].reshape(-1, b["legal"].shape[-1]))).sum(-1) + bce(c, b["check"].reshape(-1).astype(jnp.float32))
         return (e * w).sum() / w.sum()
 
     @jax.jit
@@ -163,10 +163,10 @@ def main():
     def grade(q, fz, b):
         """Per half-move and line: forbidden moves believed in, allowed ones not seen, taken for the end of the game, taken for check."""
         z, legal, check = pictures(fz, b)
-        y = unbits(jnp.moveaxis(b["legal"], 1, 0).reshape(-1, b["legal"].shape[-1])) > 0
+        y = unbits(b["legal"].reshape(-1, b["legal"].shape[-1])) > 0
         x, c = says(q, z, legal, check)
         g = x > 0
-        return jnp.stack([(g & ~y).sum(-1), (~g & y).sum(-1), ~g.any(-1), c > 0], -1).reshape(P, -1, 4)
+        return jnp.stack([(g & ~y).sum(-1), (~g & y).sum(-1), ~g.any(-1), c > 0], -1).reshape(-1, P, 4)
 
     def evaluate(q):
         n, D = len(T), m.n_dev * 256
@@ -174,7 +174,7 @@ def main():
         for i in range(0, n, D):
             j = np.arange(i, i + D) % n
             parts.append(np.asarray(jax.device_get(grade(q, m.fz, jax.device_put({k: v[j] for k, v in test.items()}, m.spread)))))
-        r, res = np.moveaxis(np.concatenate(parts, 1)[:, :n], 0, 1), {}                       # (n, P, 4)
+        r, res = np.concatenate(parts)[:n], {}                                               # (n, P, 4)
         for k in kinds:
             x = kind == k
             if x.any():
