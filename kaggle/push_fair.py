@@ -4,11 +4,14 @@
     python kaggle/push_fair.py run rehearse|mark1|...      # see PLANS
 """
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -96,14 +99,22 @@ def data():
         tmp = Path(tmp)
         with tarfile.open(tmp / "chessr_code.tar.gz", "w:gz") as t:
             for d in ("chessr", "scripts", "configs"):
-                t.add(ROOT / d, d, filter=lambda x: None if "__pycache__" in x.name or "play" in x.name else x)
+                t.add(ROOT / d, d, filter=lambda x: None if "__pycache__" in x.name or "/play" in x.name else x)
         for f in (D / "runs/rl_long/last.keras", D / "runs/plan_wins/A.npz", D / "judge_l4/judge/judge.npz", D / "rl/starts_tactics.epd", D / "eval/book_10ply.epd",
                   *(D / "eval/longer" / f for f in ("positions.json", "labels.json")), *sorted((D / "plan").glob("*.npz")),
                   *(D / "runs/imagine_gpu/winner" / f for f in ("config.json", "step.weights.h5", "read.weights.h5", "check.weights.h5"))):
             shutil.copy(f, tmp)                                       # every file at the top
         (tmp / "dataset-metadata.json").write_text(json.dumps({"title": "chessr fair", "id": SET, "licenses": [{"name": "CC0-1.0"}]}))
         exists = subprocess.run([KAGGLE, "datasets", "files", SET], capture_output=True, text=True).returncode == 0
+        t0 = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         kaggle(*(["datasets", "version", "-p", str(tmp), "-m", "update"] if exists else ["datasets", "create", "-p", str(tmp)]))
+    for _ in range(60):                                               # a job started too early gets the version before
+        r = subprocess.run([KAGGLE, "datasets", "files", SET], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        if max(re.findall(r"20\d\d-\d\d-\d\d \d\d:\d\d:\d\d", r), default="") >= t0:
+            print("the new version is ready", flush=True)
+            return
+        time.sleep(5)
+    sys.exit("the new version did not appear within 5 minutes")
 
 
 def run(plan):
