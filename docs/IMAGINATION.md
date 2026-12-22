@@ -781,11 +781,22 @@ Half of the games were played by each copy.
   when it is played and when it is learned from, to a thousandth. So the player was not the learner.
 - **What it cost.** From round 6 on each round was stopped after 10 of about 250 steps. The match is not affected: both cards played it with the one
   saved planner.
-- **Repaired:** the cards share each step and add up their gradients; after every round the copies are compared (`apart` in log.csv, has to be 0)
-  and made equal. `tests/test_planlearn.py` checks that two devices end with the planner that one device ends with.
+- **Repaired:** the cards share each step and add up their gradients; after every round the copies are compared (`apart` in log.csv, has to stay at rounding
+  error, far below 1e-6) and made equal. `tests/test_planlearn.py` checks that two devices end with the planner that one device ends with.
 - **Step 3c is not affected** (one card), nor the lesson from Stockfish's values (its steps were shared).
 - **Check on two real cards** (`scripts/check_copies.py`, plan `copies`): the same moves learned from in both ways. If the copies stay the same in the old
   way too, the cause is another one, and nothing below starts.
+- **Result (19:59): confirmed.** 1,984 positions, two T4:
+
+| steps | old way: moves on which the copies disagree by more than a fifth (kl between them) | shared |
+|---|---|---|
+| up to 206 | 0.00% (below 0.000001) | the same |
+| 256 | 0.00% (0.000003) | the same |
+| 306 | 0.27% (0.00032) | the same |
+
+  In the old way the weights differ by up to 9e-4, shared by 7e-9 (rounding). From step 256 to 306 the disagreement grows a hundredfold; the job above made about
+  1,000 steps. The random numbers behind it are rounding errors: where a weight gets next to no gradient, the optimizer turns them into full steps, and each
+  card had its own. A shared step takes 0.32 seconds instead of 0.61.
 
 ### Step 6, learning on (plan, 2026-12-22, written before it runs; the author said yes)
 
