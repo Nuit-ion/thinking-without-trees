@@ -117,6 +117,16 @@ def encode_board(board: chess.Board, repeated: bool = False) -> np.ndarray:
     return t
 
 
+def decode_board(t: np.ndarray) -> chess.Board:
+    """The position behind encode_board's 68 values, with its real colours. The mark of a repetition is not part of it."""
+    b = chess.Board(None)
+    for sq in np.flatnonzero(t[:64]):
+        b.set_piece_at(int(sq), chess.Piece((int(t[sq]) - 1) % 6 + 1, bool(t[sq] <= 6)))
+    b.castling_rights = sum(m for i, m in enumerate((chess.BB_H1, chess.BB_A1, chess.BB_H8, chess.BB_A8)) if int(t[64]) >> i & 1)
+    b.ep_square, b.halfmove_clock = chess.square(int(t[65]) - 1, 5) if t[65] else None, int(t[66])
+    return b.mirror() if t[67] & 1 else b
+
+
 def board_from_fen(fen: str) -> chess.Board:
     """Accepts 4-field FENs (Lichess eval DB) as well as full FENs."""
     parts = fen.split()

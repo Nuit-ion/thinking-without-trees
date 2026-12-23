@@ -845,3 +845,77 @@ exception: if step 3 shows no gain, learning from wins on this dream is finished
 
 Expected: unknown. If learning from wins has already reached what this dream can give, ten times more of it will show that too.
 
+## Step 7: the base practises on the moves that tempt it, with and without a jump (plan, 2026-12-23, written before any training; the author said yes)
+
+Why: docs/REVIEW.md, cause 2. A move is decided by how wrong the network is about the *differences* between the moves of one position: 0.075 of win
+chance for our base, 0.068 for step 4's judge, 0.058 for DeepMind's network of the same size. Step 4's lesson (390,646 boards of our own dreams)
+worked until its material ran out. So the same again with far more material, and this time the whole network learns, also which moves deserve a
+dream: the best move of all is among the 4 candidates in 84% of positions, and no better judge can win back what the rest costs.
+
+**New: the jump**, from the author's idea of trying [JEPA](https://openreview.net/forum?id=BZ5a1r-kVsf). Our imagination already is one: it predicts the next inner state, not
+the next picture ([the same recipe](https://arxiv.org/abs/2512.24497) as other world models of that kind). What it lacks is distance. Stockfish's best line comes with every
+value for free, so the network can be asked what the inner state and the board will be 2, 4 and 8 half-moves later, without being told the moves. The question
+is whether such a lesson makes the network itself understand more.
+
+- *For it:* [KataGo](https://arxiv.org/abs/1902.10565) needed 1.65 times the training without its lessons on the final score and on who ends up owning which
+  point, 1.30 times without the lesson on the opponent's next move. In our own probe 4, learning Stockfish's line as an extra lesson brought 2 to 3
+  points more best moves.
+- *Against it:* in [a chess model of that kind](https://arxiv.org/abs/2606.11860) the JEPA lesson itself brought nothing, and a network that had to work out
+  the whole future [in one go](https://arxiv.org/abs/2502.19805) found no more good moves than one that did not. Stockfish's value of the board may
+  already contain all the lesson has to say.
+
+1. **The material** (`scripts/make_practice.py`). 1,554,920 positions: every position from the games of our dreaming players, and up to 18 from each game of the
+   one-look player. The dream names the moves it likes; Stockfish 19 values up to eleven boards of each: the position, the boards after the
+   4 candidates, after 3 replies to one of these, after 3 answers of ours to one of those (which one is drawn by lot). Step 4 valued whole dreams of 20,000
+   positions; this is a slice of the dream of many times more. A position that is as good as decided (win chance below 0.03 or above 0.99) gets
+   all its boards only in one case of four: they are 18% of the positions and hold 1% of what our players give away.
+2. **How long Stockfish looks:** 20,000 nodes a board. Measured on 1,682 boards against 400,000 nodes each:
+
+   | nodes | time per board | error between moves | bad candidates (0.10 worse) that look bad | its own choice gives away |
+   |---|---|---|---|---|
+   | 5,000 | 21 ms | 0.032 | 98% | 0.44 |
+   | 10,000 | 31 ms | 0.030 | 97% | 0.41 |
+   | **20,000** | 42 ms | 0.025 | 97% | 0.25 |
+   | 30,000 (step 4) | 62 ms | 0.023 | 98% | 0.22 |
+
+3. **The lesson** (`chessr/baselearn.py`, `scripts/train_base.py`). Everything but the first 2 blocks learns; the imagination works in the state behind those. The boards
+   are seen as the dream pictures them. Three lessons for both versions: who is winning, on every board; the differences between the boards that
+   compete with each other (4 candidates, 3 replies, 3 answers); Stockfish's move, on every board. Three passes over the material, every
+   other time with left and right swapped where nobody may castle (a second look at the same position that cannot be learned by heart).
+   Kept are the weights that are least wrong about the differences between the candidates in the held-out openings.
+4. **Two versions**, same start, same boards in the same order: *plain*, and *with the jump*. For the jump a small part reads the network's last state and says how
+   the inner state, and what stands on every square, will have changed after 2, 4 and 8 half-moves of best play. The true state is what the
+   frozen first blocks make of the true later board, so the lesson cannot be passed by making all states alike. Play does not use that part.
+   Both versions make the same number of steps.
+5. **Kept apart:** the 2,000 test positions of step 3d with their neighbours in every game, and all games of 6% of the openings.
+
+**Marks:**
+
+1. **Decides whether step 7 goes on** (`scripts/test_base.py`): on the 2,000 positions the simple rule on the fair dream gives away at least 0.2 less per 100 moves with the
+   new network than with today's (1.42), whole 95% interval above 0. The new network then judges and also chooses which moves deserve a dream.
+2. **Decides about the jump:** the same comparison between the two versions on 20,000 positions from the held-out openings. The 2,000 are too few to tell two similar
+   networks apart. Neighbouring positions of a game are related, so the interval comes from drawing whole openings by lot. The jump helps if the version with it
+   gives away less, whole interval above 0. The version that gives away less there goes on, and it is the one that has to reach mark 1.
+3. **Decides whether it is the new best player:** the planner relearns on the new dream as in step 6 (Stockfish's values first, then wins), then 1,000 games against the best
+   player; better if the whole interval is above 0.
+
+**Where:** the values on Kaggle's free processors (five at once) when the match of step 6 has ended, the two lessons and marks 1 and 2 on the graphics cards when the
+week's hours are back (Saturday, 26 December), or on the TPU machine if it is free earlier.
+
+**What to expect.** A fifth less error between moves would be about 0.055 and, by the review's estimate for the old dream, a third less given away. From the jump
+a small gain at best; that is why it has to show it on ten times as many positions.
+
+**Tried in small before** (free machine, the first 3,072 positions; it decides nothing, but it changed the lesson twice):
+
+- *The jump first learned the wrong thing.* As the imagination once did, it had to guess one state in which the dream's reader recognises the later board. With the
+  network frozen and only the small part learning, that state ended further from the truth than saying "nothing changes": error 0.39, 0.55
+  and 0.77 for 2, 4 and 8 half-moves, against 0.20, 0.28 and 0.42. The reader is so sure of itself that the guess leaves the real states behind to make it less
+  sure. Now state and board are two guesses, both starting from the board as it is: 0.18, 0.26 and 0.36, and 7.7 instead of 9.6 squares wrong after 8 half-moves
+  (positions it had not learned from). That is what today's network already knows about where the game goes.
+- *Its pull was far too weak.* Length of the gradient over 192 positions: value 1.22, moves 1.71, the differences 0.006, the jump's state 0.006, its board 0.025.
+  With weights from an earlier guess the comparison would have been one between two nearly identical lessons. Now the differences count 60, the state 50 and the
+  board 15: the differences pull a third as hard as the value, the jump a quarter as hard as value and moves together.
+- *The lessons do not get in each other's way:* the jump's pull stands at right angles to that of the value (cosine -0.04 for the state, -0.01 for the
+  board) and leans slightly towards that of the moves (+0.02 and +0.10). So no conflict, and no promise either.
+- 804 of Stockfish's lines played out on a real board without a mistake. Lessons, marks and saving rehearsed in half precision on two make-believe devices; two
+  devices learn the same as one (`tests/test_baselearn.py`).

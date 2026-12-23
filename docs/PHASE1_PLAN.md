@@ -181,7 +181,7 @@ The control's notes never match a move after ply 0 (0.0-0.1%).
 - **Gate (k = 4 to 16, +2 points on depth matters): fails**, +0.17. The loops settle by k = 8.
 - **Final answer beats the first guess:** yes, +1.5 points on depth matters. But the readout
   at k = 2 already scores 27.18% from the same state, so most of that gap is the heads.
-- **Probe beats control:** yes, by 2.2-2.8 points at every k, including k = 1, before any
+- **Probe beats control:** yes, by 2.1-2.8 points at every k, including k = 1, before any
   note exists. Much of the lead is the line acting as extra supervision.
 - **New:** from k = 1 to 8 the probe gains 2.45 points on depth matters (control 0.88,
   probe 3's control 0). Loops now help until about 8 instead of 4, and the probe is the
