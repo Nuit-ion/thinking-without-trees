@@ -5,6 +5,9 @@
 Step 6: --dream 3,3 gives the new side dreams with 3 replies and 3 answers of ours; the old side keeps today's (2 and 1),
 unless --same-dream: then both sides choose from the same dreams, and only the planners differ.
 
+Step 7: --new-base gives the new side a network of its own, which also judges its dreams. The shape of the dream, the imagination and the
+closer look are the same for both; the old side keeps --base and --valuer.
+
 --part 3/10 plays only the openings 3, 13, 23, ... (3,4/10: also 4, 14, ...) and says no result: ten machines can share a match
 (scripts/join_match.py). On a machine without a graphics card: --exact --group 1.
 
@@ -53,6 +56,7 @@ def main():
     ap.add_argument("--new", required=True)
     ap.add_argument("--old", required=True)
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
+    ap.add_argument("--new-base", help="the new side's own network: a whole checkpoint with the first blocks of --base (step 7)")
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--openings", default=str(paths.EVAL / "book_10ply.epd"))
     ap.add_argument("--n-openings", type=int, default=500)
@@ -74,9 +78,12 @@ def main():
     arms = {n: (*kind[x.split("=", 1)[0]], x.split("=", 1)[1]) for n, x in (("new", a.new), ("old", a.old))}
     memory, notes = Memory(), {}
     shape, two = dict(zip(("replies", "answers"), map(int, a.dream.split(",")))) if a.dream else {}, bool(a.dream) and not a.same_dream
-    if two:                                                           # two shapes of dream: every side has its own
-        sides = [PlanLearner(a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=a.valuer, rules=a.rules, **shape),
-                 PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision)]
+    if a.new_base:
+        assert a.same_dream and shape, "both sides dream in the same shape (--dream, --same-dream), each with its own network"
+        two = True
+    if two:                                                           # two shapes of dream or two networks: every side has its own
+        sides = [PlanLearner(a.new_base or a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=None if a.new_base else a.valuer, rules=a.rules, **shape),
+                 PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision, **(dict(valuer=a.valuer, rules=a.rules, **shape) if a.new_base else {}))]
         assert not any(k for k, _, _ in arms.values())                # without scratchpads
         step = 8 * sides[0].m.n_dev
         size = -(-5 * a.group * a.max_groups // (8 * step)) * step    # each side moves in about half of the games

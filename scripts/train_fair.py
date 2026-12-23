@@ -51,7 +51,7 @@ def main():
     ap.add_argument("--data", default=str(paths.DATA / "plan"))
     ap.add_argument("--run", default="fair")
     ap.add_argument("--start", default=str(paths.RUNS / "plan_wins/A.npz"))
-    ap.add_argument("--judge", default=str(paths.DATA / "judge_l4/judge/judge.npz"))
+    ap.add_argument("--judge", default=str(paths.DATA / "judge_l4/judge/judge.npz"), help='"": the base judges its dreams by itself (step 7)')
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--check", default=str(paths.EVAL / "longer"), help="the 2,000 test positions: never learned from")
@@ -81,7 +81,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / "lesson_config.json").write_text(json.dumps(vars(a), indent=1))
     rates = {x.split("=")[0]: float(x.split("=")[1]) for x in a.versions.split(",")}
-    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=a.replies, answers=a.answers, rules=a.rules)
+    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge or None, replies=a.replies, answers=a.answers, rules=a.rules)
     if a.precision != "float32":                                         # only the dream; lessons need the small gradients
         keras.config.set_dtype_policy("float32")
     was, net, z = Plan(0), Plan(0, replies=a.replies, answers=a.answers), np.load(a.start)
