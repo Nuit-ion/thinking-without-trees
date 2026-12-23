@@ -814,6 +814,11 @@ The best player learns on where it was cut short: one planner alone, against its
   Measured: a free CPU makes 0.5 moves a second, whatever the batch, and Kaggle runs five at once. The match started at 23:25: five parts of 100 games on
   CPUs, 250 games on the two graphics cards in the 20 minutes they have left, the other 250 on CPUs afterwards (all 500 if the graphics cards do not finish).
 
+**Result (2026-12-24): +11 [-6, +28], not enough.** 1,000 games, all of them sound, the same two players in all eleven parts: 35.2% won, 32.8% drawn, score 51.6%.
+The interval reaches below 0, so by the rule above the best player stays the one of mark 3 (`data/runs/fair_wins/straight.npz`). The gain is about what was
+expected (10 to 30), but 1,000 games cannot tell it from nothing. More of the same for one or two hours is not worth it; whether ten times as much is, the TPU job
+below shows (it started on 24 December at 00:41, after a day in the queue).
+
 ### The TPU machine: first try and second (2026-12-23, the plan written before it runs)
 
 **First try** (handed in on 22 December at 03:31, ran from 22:38 to 00:08): stopped early, through the job's fault, not the machine's. This machine needs 12 to
