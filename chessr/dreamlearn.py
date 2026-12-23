@@ -64,9 +64,11 @@ class Memory:
 class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
-                 decay: float = 0.01, valuer=None, answers: int = 1, rules=None):
+                 decay: float = 0.01, valuer=None, answers: int = 1, rules=None, lead: bool | None = None):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
         path of its weights (JudgeLearner.save). The moves the dream follows and the judge's state stay the old judge's.
+        lead: True, the second judge also says which moves the dream follows (step 7); the first one only lends the planner its
+        eyes: its last state, and how much the two disagree. False: as without it, but the same compiled dream (`other`).
         answers: how many moves of our own `tree` tries after every reply (step 6); the best of them counts.
         rules: None, or the path of a closer look at what is allowed on a pictured board (step 6b, scripts/train_rules.py)."""
         import jax
@@ -105,6 +107,9 @@ class DreamLearner:
                 for i, v in enumerate(self.valuer_net.variables):
                     v.assign(z[f"a{i}"])
             self.fz["valuer"] = put(self.valuer_net.variables)
+        if lead is not None:
+            assert valuer is not None
+            self.fz["lead"] = jax.device_put(np.bool_(lead), same)
         if rules is not None:
             nets["rules"] = load_rules(rules, d)
             self.fz["rules"] = put(nets["rules"].variables)
@@ -131,8 +136,13 @@ class DreamLearner:
             return m.at[jnp.arange(n)[:, None], jnp.where(ids >= 0, ids, enc.N_MOVES)].set(1.0)[:, :-1]
 
         def judged(tv, z, mask, fz=None):
-            r = judge.stateless_call(tv, [], [z, mask])[0]
-            return r["policy"], (net(fz, "valuer", [z, mask])["value"] if fz is not None and "valuer" in fz else r["value"])
+            """Which moves deserve a dream, who is winning; for the planner the first judge's last state, and by how much it likes
+            the board better than the second one."""
+            r = s = judge.stateless_call(tv, [], [z, mask])[0]
+            if fz is not None and "valuer" in fz:
+                s = net(fz, "valuer", [z, mask])
+            policy = jnp.where(fz["lead"], s["policy"], r["policy"]) if fz is not None and "lead" in fz else r["policy"]
+            return policy, s["value"], r["feat"], wp(r["value"]) - wp(s["value"])
 
         def wp(v):
             return (jax.nn.softmax(v, -1) * centers).sum(-1)
@@ -149,7 +159,7 @@ class DreamLearner:
             """As Dreamer.picture, plus: is the game over in the picture, and the picture's hash."""
             z = net(fz, "step", [z, mv])
             s, legal, in_check = rulebook(fz, z)
-            logits, v = judged(tv, z, legal.astype(jnp.float32), fz)
+            logits, v, _, _ = judged(tv, z, legal.astype(jnp.float32), fz)
             stuck = ~legal.any(-1)
             v = jnp.where(stuck, jnp.where(in_check > 0, 0.0, 0.5), wp(v))
             seen = jnp.concatenate([s["board"].argmax(-1)] + [s[k].argmax(-1)[:, None] for k in ("castling", "ep", "side")], 1)
@@ -162,7 +172,7 @@ class DreamLearner:
             n, L, R = tokens.shape[0], lines, replies
             assert answers == 1                                                               # only `tree` tries several
             z = net(fz, "encode", tokens.astype(jnp.int32))
-            logits, v0 = judged(tv, z, mask_of(legal), fz)
+            logits, v0, _, _ = judged(tv, z, mask_of(legal), fz)
             there = legal >= 0
             lp = jnp.where(there, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
             lp = jax.nn.log_softmax(lp, -1)
@@ -217,23 +227,18 @@ class DreamLearner:
             n, L, R, A = tokens.shape[0], lines, replies, answers
             assert plies == 3 and (A == 1 or not leaves)
 
-            def seen(z, mask):
-                o = judge.stateless_call(tv, [], [z, mask])[0]
-                v = net(fz, "valuer", [z, mask])["value"] if "valuer" in fz else o["value"]
-                return o["feat"], o["policy"], v, wp(o["value"]) - wp(v)
-
             def rep(x, k):
                 return jnp.repeat(x, k, 0)
 
             def see(z, mv, tw):
                 z, lg, v, over, k, h = picture(tv, fz, z, mv, tw)
-                f, _, _, doubt = look_again(z)
+                _, _, f, doubt = look_again(z)
                 return z, lg, v, over, k, h, (f, jnp.where(over, 0.0, doubt))
 
             def look_again(z):                       # the judge's last state; the compiler merges it with picture's call
-                return seen(z, rulebook(fz, z)[1].astype(jnp.float32))
+                return judged(tv, z, rulebook(fz, z)[1].astype(jnp.float32), fz)
             z = net(fz, "encode", tokens.astype(jnp.int32))
-            f0, logits, v0, d0 = seen(z, mask_of(legal))
+            logits, v0, f0, d0 = judged(tv, z, mask_of(legal), fz)
             lp = jnp.where(legal >= 0, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
             lp = jax.nn.log_softmax(lp, -1)
             top, slot = jax.lax.top_k(lp, L)
@@ -275,7 +280,7 @@ class DreamLearner:
             for i in range(BACK):
                 mv = b["before"][:, i].astype(jnp.int32)
                 z = jnp.where((mv >= 0)[:, None, None], net(fz, "step", [z, jnp.maximum(mv, 0)]), z)
-            logits, v = judged(tv, jax.lax.stop_gradient(z), mask_of(b["legal"]))
+            logits, v, _, _ = judged(tv, jax.lax.stop_gradient(z), mask_of(b["legal"]))
             there = b["legal"] >= 0
             lp = jnp.where(there, jnp.take_along_axis(logits, jnp.maximum(b["legal"], 0).astype(jnp.int32), 1), -1e9)
             lp = jax.nn.log_softmax(lp, -1)
@@ -343,6 +348,13 @@ class DreamLearner:
                     "z": r(z5), "lg": r(lg5), "tw": r(tw)}
         self._act, self._train, self.imagined, self.tree, self.extend = act, train, imagined, tree, extend
         self.net, self.mask_of, self.wp = net, mask_of, wp
+
+    def other(self, valuer, lead: bool) -> dict:
+        """The frozen parts with another second judge (its weights' path): the same compiled dream serves both. Needs `lead`."""
+        with np.load(valuer) as z:
+            w = [z[f"a{i}"] for i in range(len(z.files))]
+        assert "lead" in self.fz and [x.shape for x in w] == [x.shape for x in self.fz["valuer"]]
+        return {**self.fz, "valuer": self._jax.device_put(w, self.same), "lead": self._jax.device_put(np.bool_(lead), self.same)}
 
     def split(self, f, same: int):
         """f(`same` arguments that every device gets whole, then arrays of rows) -> arrays of rows. Compiled; each device

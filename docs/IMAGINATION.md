@@ -901,11 +901,22 @@ is whether such a lesson makes the network itself understand more.
 2. **Decides about the jump:** the same comparison between the two versions on 20,000 positions from the held-out openings. The 2,000 are too few to tell two similar
    networks apart. Neighbouring positions of a game are related, so the interval comes from drawing whole openings by lot. The jump helps if the version with it
    gives away less, whole interval above 0. The version that gives away less there goes on, and it is the one that has to reach mark 1.
-3. **Decides whether it is the new best player:** the planner relearns on the new dream as in step 6 (Stockfish's values first, then wins), then 1,000 games against the best
-   player; better if the whole interval is above 0.
+3. **Decides whether it is the new best player:** the planner relearns on the new dream as in step 6 (Stockfish's values first, then wins; changed below: wins only), then
+   1,000 games against the best player; better if the whole interval is above 0.
 
 **Where:** the values on Kaggle's free processors (five at once) when the match of step 6 has ended, the two lessons and marks 1 and 2 on the graphics cards when the
 week's hours are back (Saturday, 26 December), or on the TPU machine if it is free earlier.
+
+**Changed on 24 December, while the boards are being valued and before anything is trained** (marks 1 and 2 stay as they are):
+
+- *No lesson from Stockfish's values for the planner in mark 3.* In step 6 that lesson did harm: the planner that went onto the new dream without it was ahead in
+  all 13 rounds. So the best player's planner gets the new network as it is and learns from wins at once (`configs/practised_wins.json`).
+- *The planner keeps its eyes.* It goes on reading the last state of the network it grew up with. The new network says who is winning and which moves deserve a
+  dream (`DreamLearner(lead=True)`). Two networks look at every dreamt board already today, so a dream costs the same, and the planner meets nothing it cannot
+  read. The new network's own last state, where the jump's lesson sits, would need a lesson in reading first. That is a step for later, if this one succeeds.
+- *One job for everything on the TPU machine* (plan `tpu` in `kaggle/push_practice.py`): its 224 processors value in about half an hour what the free ones have not
+  valued yet; then both lessons, marks 1 and 2, and only if mark 1 is reached the wins and the match. If its queue has not let it in when the week's hours on the
+  graphics cards come back, the same chain starts there. The marks count for whichever gets to them first; the other one is no second try.
 
 **What to expect.** A fifth less error between moves would be about 0.055 and, by the review's estimate for the old dream, a third less given away. From the jump
 a small gain at best; that is why it has to show it on ten times as many positions.

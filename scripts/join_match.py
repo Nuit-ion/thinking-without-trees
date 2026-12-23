@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chessr import paths  # noqa: E402
 from duel_planners import verdict  # noqa: E402
 
-SAME = ("new", "old", "base", "imagination", "openings", "valuer", "dream", "rules", "same_dream", "max_plies")
+SAME = ("new", "old", "base", "imagination", "openings", "valuer", "new_judge", "dream", "rules", "same_dream", "max_plies")
 
 
 def main():

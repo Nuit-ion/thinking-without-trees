@@ -2,7 +2,7 @@
 
     python scripts/train_base.py --practice data/practice --precision mixed_float16 --minutes 150
 
-Every version starts as today's base and gets the same boards in the same order (scripts/make_practice.py: eleven per position, valued by
+Every version starts as today's base and gets the same number of steps, the slowest first, and the same boards in the same order (scripts/make_practice.py: eleven per position, valued by
 Stockfish; every other time with left and right swapped where nobody may castle). They differ only in whether the jump is one of their
 lessons, and how much it counts. Some openings are held out: how well a version does there is measured every few minutes, and the
 weights that are least wrong about the differences between the candidates are kept.
@@ -33,10 +33,11 @@ ROWS = ("tokens", "moves", "value", "over", "line", "ahead")
 
 
 def load(folder) -> dict:
-    """Everything that was valued, wherever below this folder; a position valued twice counts once, one without candidates not at all."""
+    """Everything that was valued, wherever below this folder (several: a,b); a position valued twice counts once, one without candidates
+    not at all."""
     from make_practice import below
     parts = []
-    for f in below(folder, "valued_*.npz"):
+    for f in [f for x in str(folder).split(",") for f in below(x, "valued_*.npz")]:
         with np.load(f) as z:
             parts.append({k: z[k] for k in z.files})
     if not parts:
@@ -93,7 +94,7 @@ def main():
     ap.add_argument("--rules", default=str(paths.RUNS / "fair_rules/rules.npz"))
     ap.add_argument("--judge", default=str(paths.DATA / "judge_l4/judge/judge.npz"), help="step 4's judge, for comparison")
     ap.add_argument("--precision", default="float32")
-    ap.add_argument("--versions", default="plain=0,jump=1", help="name=how much the jump counts")
+    ap.add_argument("--versions", default="jump=1,plain=0", help="name=how much the jump counts")
     ap.add_argument("--between", type=float, default=60.0)
     ap.add_argument("--policy", type=float, default=1.0)
     ap.add_argument("--lr", type=float, default=1e-4)
@@ -187,6 +188,9 @@ def main():
         over.set()
         while not ready.empty():
             ready.get()
+        if i < steps:                                             # out of time: the next version gets as many steps, not more
+            print(f"{name}: {i:,} of {steps:,} steps in {a.minutes:g} minutes", flush=True)
+        steps = min(steps, i)
         history[name] = {"jump": jump, "best": best, "log": log}
         (out / "lesson.json").write_text(json.dumps({"settings": vars(a), "positions": len(train), "boards": n_boards, "held out": len(valid), **history}, indent=1))
         print(f"{name}: kept step {best['step']:,}", flush=True)

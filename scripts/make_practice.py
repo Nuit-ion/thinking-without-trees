@@ -234,7 +234,7 @@ def label(a, out):
     mine = np.flatnonzero((d["index"] >= a.first) & (d["index"] < a.roots))[k::n]
     d = {c: x[mine] for c, x in d.items()}
     del parts
-    old = sorted(out.glob(f"valued_{k:02d}_*.npz"))            # interrupted before: go on
+    old = sorted(out.glob(f"valued_{k:02d}_*.npz")) + (below(a.known, "valued_*.npz") if a.known else [])       # interrupted before: go on
     if old:
         todo = ~np.isin(d["index"], np.concatenate([np.load(f)["index"] for f in old]))
         d = {c: x[todo] for c, x in d.items()}
@@ -336,6 +336,7 @@ def main():
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--minutes", type=float, default=60)
     ap.add_argument("--part", default="0/1", help="label: k/n takes every n-th of these roots, from the k-th")
+    ap.add_argument("--known", help="label: leave out what is already valued, wherever below this folder")
     ap.add_argument("--nodes", type=int, default=20000)
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--shard", type=int, default=10000)

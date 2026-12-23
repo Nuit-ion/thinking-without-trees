@@ -2,7 +2,8 @@
 
 Input: yousifion/chessr-practice (code archive, models, positions; places.json says where each file belongs) and what earlier jobs made.
 Runs PLAN["steps"] (kaggle/push_practice.py) one after another; {data}, {root} and {made} in their arguments stand for the data folder, the
-code and everything that was handed in. Output: /kaggle/working/data/practice/, data/runs/
+code and everything that was handed in. A step with "after" runs only if that mark was passed, one with "until" gets the hours that are left
+until then. Output: /kaggle/working/data/practice/, data/runs/, data/matches/
 """
 import glob
 import json
@@ -33,6 +34,8 @@ else:                                       # Kaggle unpacks archives itself: co
 for name, to in places.items():
     os.makedirs(os.path.dirname(f"{data}/{to}"), exist_ok=True)
     shutil.copy(f"{src}/{name}", f"{data}/{to}")
+for f in glob.glob("/kaggle/input/**/data/runs/*", recursive=True):       # networks, planners and marks of earlier jobs
+    shutil.copytree(f, f"{data}/runs/{os.path.basename(f)}", ignore=shutil.ignore_patterns("*.keras"), dirs_exist_ok=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess", "keras==3.16.0"], check=True)
 env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3", "CHESSR_DATA": data, "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.9",
        "JAX_COMPILATION_CACHE_DIR": "/tmp/jax_cache", **PLAN.get("env", {})}
@@ -55,10 +58,22 @@ if PLAN.get("needs"):
 bad = 0
 for s in PLAN["steps"]:
     args = [str(x).replace("{data}", data).replace("{root}", root).replace("{made}", "/kaggle/input") for x in s["args"]]
+    if "after" in s:
+        mark = f"{data}/{s['after']}"
+        if not (os.path.exists(mark) and json.load(open(mark)).get("passed")):
+            say("not run, its mark was not passed:", s["script"], " ".join(args))
+            continue
+    minutes = s.get("minutes", 60)
+    if "until" in s:
+        hours = s["until"] - (time.time() - T0) / 3600
+        if hours < 0.3:
+            say("not run, no time left:", s["script"], " ".join(args))
+            continue
+        args, minutes = args + ["--max-hours", f"{hours:.3f}"], 60 * hours + 15
     say("==", s["script"], " ".join(args))
     try:
         rc = subprocess.run([sys.executable, "-u", f"{root}/scripts/{s['script']}", *args], env={**env, **s.get("env", {})}, cwd=root,
-                            timeout=60 * s.get("minutes", 60)).returncode
+                            timeout=60 * minutes).returncode
     except subprocess.TimeoutExpired:
         rc = "stopped: out of time"
     say("exit", rc)

@@ -8,8 +8,10 @@ with each of the new ones, on two sets of positions that none of them learned fr
     held out   positions from openings that were kept out of the lesson. Many more, so that the two versions can be told apart. Neighbouring
                positions of a game are related: the interval comes from drawing whole openings by lot, not positions. (Positions that are as
                good as decided are rarer here than in play, see scripts/make_practice.py.)
-A new network is tried twice: "whole" (it also says which moves deserve a dream; this is what step 7 is about) and "judge only" (it only says
-who is winning, the moves stay today's). A chosen move that has no value yet gets one from Stockfish, with as many nodes as the others had.
+A new network is tried twice: as it is meant (it says who is winning and which moves deserve a dream) and "judge only" (it only says who is
+winning, the moves stay today's). A chosen move that has no value yet gets one from Stockfish, with as many nodes as the others had.
+Today's planner, which knows none of the new networks, chooses from the same dreams. That decides nothing; it says where its lesson starts.
+The version that goes on is copied to winner.npz.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ import argparse
 import json
 import multiprocessing
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -60,6 +63,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--rules", default=str(paths.RUNS / "fair_rules/rules.npz"))
     ap.add_argument("--judge", default=str(paths.DATA / "judge_l4/judge/judge.npz"))
+    ap.add_argument("--planner", default=str(paths.RUNS / "fair_wins/straight.npz"), help="today's best")
     ap.add_argument("--check", default=str(paths.EVAL / "longer"))
     ap.add_argument("--practice", default=str(paths.DATA / "practice"))
     ap.add_argument("--precision", default="float32")
@@ -71,25 +75,32 @@ def main():
     a = ap.parse_args()
     import jax
     import jax.numpy as jnp
+    import keras
 
     from chessr.dreamlearn import DreamLearner
+    from chessr.planner import Plan
     from make_practice import below, held_out
     from test_fair import load as fresh
     from train_base import load
     out = paths.RUNS / a.run
     out.mkdir(parents=True, exist_ok=True)
-    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=3, answers=3, rules=a.rules)
+    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.judge, replies=3, answers=3, rules=a.rules, lead=False)
+    if a.precision != "float32":                                             # only the dream
+        keras.config.set_dtype_policy("float32")
+    planner, z = Plan(0, replies=3, answers=3), np.load(a.planner)
+    planner.build()
+    p = jax.device_put([np.asarray(z[f"a{i}"], np.float32) for i in range(len(planner.trainable_variables))], m.same)
 
-    def choose(tv, fz, tokens, legal, twice):
-        x = m.tree(tv, fz, tokens, legal, twice)
-        return x["move"][jnp.arange(len(tokens)), jnp.where(x["ok"], x["q"] + 0.02 * x["logp"], -jnp.inf).argmax(-1)], x["move"]
-    choose, today = m.split(choose, 2), m.fz["valuer"]                       # one program for every player: only the weights change
-    players = {"today": (m.tv, today)}
-    for v in a.versions.split(","):
-        z = np.load(below(a.weights or out, f"{v}.npz")[0])
-        w = jax.device_put([z[f"a{i}"] for i in range(len(z.files))], m.same)
-        assert [x.shape for x in w] == [x.shape for x in m.tv]
-        players |= {v: (w, w), f"{v}, judge only": (m.tv, w)}
+    def choose(p, tv, fz, tokens, legal, twice):
+        """The rule's move, the planner's move, the four candidates."""
+        x, row = m.tree(tv, fz, tokens, legal, twice), jnp.arange(len(tokens))
+        rule = jnp.where(x["ok"], x["q"] + 0.02 * x["logp"], -jnp.inf)
+        return x["move"][row, rule.argmax(-1)], x["move"][row, planner.stateless_call(p, [], x)[0][0].argmax(-1)], x["move"]
+    choose = m.split(choose, 3)                                              # one program for every player: only the weights change
+    names, players = a.versions.split(","), {"today": m.fz}
+    files = {v: below(a.weights or out, f"{v}.npz")[0] for v in names}
+    for v in names:
+        players |= {v: m.other(files[v], True), f"{v}, judge only": m.other(files[v], False)}
 
     # ---------------------------------------------------------------- positions, and what is known about their moves
     T, bs, sf, tokens, legal, twice = fresh(a.check, a.n)
@@ -109,12 +120,12 @@ def main():
     rng, result = np.random.default_rng(0), {}
     for where, (bs, rows, known, nodes, group) in sets.items():
         n, chosen, tried = len(bs), {}, {}
-        for who, (tv, judge) in players.items():
+        for who, fz in players.items():
             t, got = time.time(), []
             for k in range(0, n, a.batch):
                 part = [np.concatenate([x[k:k + a.batch], np.repeat(x[:1], a.batch - len(x[k:k + a.batch]), 0)]) for x in rows]
-                got.append(jax.device_get(choose(tv, {**m.fz, "valuer": judge}, *part)))
-            chosen[who], tried[who] = (np.concatenate([g[c] for g in got])[:n].astype(np.int64) for c in (0, 1))
+                got.append(jax.device_get(choose(p, m.tv, fz, *part)))
+            chosen[who], chosen[f"{who} + planner"], tried[who] = (np.concatenate([g[c] for g in got])[:n].astype(np.int64) for c in range(3))
             print(f"  {where}: {who} chose {n:,} moves, {time.time() - t:.0f}s", flush=True)
         new = sorted({(i, int(mv[i])) for mv in chosen.values() for i in range(n) if int(mv[i]) not in known[i]})
         t = time.time()
@@ -131,8 +142,8 @@ def main():
             g = away[x] - away[y]
             b = drawn @ np.bincount(group, g) / (drawn @ size)
             return [float(g.mean()), *np.percentile(b, [2.5, 97.5]).tolist()]
-        names = a.versions.split(",")
         pairs = [("today", v) for v in players if v != "today"] + ([(names[0], names[1]), (f"{names[0]}, judge only", f"{names[1]}, judge only")] if len(names) > 1 else [])
+        pairs += [("today + planner", f"{v} + planner") for v in names]
         r = result[where] = {"positions": n, "openings": int(groups), "gives away": {k: float(v.mean()) for k, v in away.items()},
                              "new moves tried": {k: float(np.mean([(~np.isin(x, y)).sum() for x, y in zip(tried[k], tried["today"])])) for k in players},
                              "less": {f"{y} than {x}": less(x, y) for x, y in pairs}}
@@ -140,15 +151,15 @@ def main():
         for k, v in r["less"].items():
             print(f"  {k}: {v[0]:+.2f} less [{v[1]:+.2f}, {v[2]:+.2f}]", flush=True)
     pool.terminate()
+    result["goes on"] = best = min(names, key=lambda v: result.get("held out", result["fresh"])["gives away"][v])
+    shutil.copy(files[best], out / "winner.npz")
     if a.n < 2000:
         print(f"TRIAL RUN: the program works; {a.n} positions are too few to say anything about the mark", flush=True)
     else:
-        for v in a.versions.split(","):
+        for v in names:
             r = result["fresh"]["less"][f"{v} than today"]
             result[f"{v} passed"] = bool(r[0] >= a.least and r[1] > 0)
             print(f"MARK, {v} (at least {a.least} less than today, whole interval above 0): {'PASSED' if result[f'{v} passed'] else 'FAILED'}", flush=True)
-        names = a.versions.split(",")
-        result["goes on"] = best = min(names, key=lambda v: result.get("held out", result["fresh"])["gives away"][v])
         result["passed"] = result[f"{best} passed"]
         if len(names) == 2 and "held out" in result:
             r = result["held out"]["less"][f"{names[1]} than {names[0]}"]

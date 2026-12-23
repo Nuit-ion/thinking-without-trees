@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 KAGGLE = str(Path(sys.executable).with_name("kaggle.exe" if sys.platform == "win32" else "kaggle"))
 SET, ME = "yousifion/chessr-practice", "yousifion/chessr-practice-"
 D = ROOT / "data"
-FILES = ["runs/rl_long/last.keras", *(f"runs/imagine_gpu/winner/{f}" for f in ("config.json", "step.weights.h5", "read.weights.h5", "check.weights.h5")),
+BEST = "runs/fair_wins/straight.npz"                          # the planner of today's best player: it goes on, and it is the one to beat
+FILES = [BEST, "rl/starts_tactics.epd", "eval/book_10ply.epd", "runs/rl_long/last.keras", *(f"runs/imagine_gpu/winner/{f}" for f in ("config.json", "step.weights.h5", "read.weights.h5", "check.weights.h5")),
          "judge_l4/judge/judge.npz", "runs/fair_rules/rules.npz", "eval/longer/positions.json", "eval/longer/labels.json", "practice/roots.npz"]
 
 
@@ -31,12 +32,30 @@ VALUED = [ME + f"{w}-{k}-5" for w in ("label", "more") for k in range(5)]       
 HALF = {"gpu": "mixed_float16", "tpu": "mixed_bfloat16"}
 
 
-def learn(machine, versions, minutes):
-    return step("train_base.py", "--practice", "{made}", "--versions", versions, "--precision", HALF[machine], "--minutes", minutes, minutes=2 * minutes + 60, must=True)
+def learn(machine, versions, minutes, practice="{made}"):
+    return step("train_base.py", "--practice", practice, "--versions", versions, "--precision", HALF[machine], "--minutes", minutes, minutes=2 * minutes + 60, must=True)
 
 
-def mark(machine, *more):
-    return step("test_base.py", "--practice", "{made}", "--precision", HALF[machine], *more, minutes=150)
+def mark(machine, *more, practice="{made}"):
+    return step("test_base.py", "--practice", practice, "--precision", HALF[machine], *more, minutes=150)
+
+
+def play(machine, until, wins, match, **when):
+    """Mark 3: the planner of today's best player gets the new network and learns from wins, then 1,000 games against that player. If it did
+    not get to learn, it plays as it is."""
+    dream = ["--rules", "{data}/runs/fair_rules/rules.npz", "--fixed", "--precision", HALF[machine]]
+    return [step("train_plan_wins.py", "--config", "{root}/configs/practised_wins.json", "--run", "practised_wins", *dream, *wins, **when, until=until),
+            step("duel_planners.py", "--name", "practised_vs_best", "--new", "none={data}/runs/practised_wins/best.npz", "--old", "none={data}/" + BEST,
+                 "--dream", "3,3", "--same-dream", "--valuer", "{data}/judge_l4/judge/judge.npz", "--new-judge", "{data}/runs/practised/winner.npz",
+                 *dream, *match, **when, minutes=75)]
+
+
+BOTH = "{made},{data}/practice"                               # what was valued before, and what this job values itself
+MARK = {"after": "runs/practised/mark.json"}
+CARDS = ["--workers", 4, "--group", 32, "--max-groups", 4]
+CHIPS = ["--group", 8, "--max-groups", 64]
+TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
+EIGHT = {"XLA_FLAGS": "--xla_force_host_platform_device_count=8", "JAX_PLATFORMS": "cpu"}                 # like the TPU machine's eight chips
 
 
 PLANS = {   # machine, hard limit in minutes, what it does
@@ -48,11 +67,23 @@ PLANS = {   # machine, hard limit in minutes, what it does
         step("make_practice.py", "label", "--grown", "{made}", "--roots", NAMED, "--part", f"{k}/5", "--minutes", 690, minutes=712)]}) for k in range(5)},
     **{f"more-{k}-5": ("cpu", 720, {"steps": [
         step("make_practice.py", "label", "--grown", "{data}/practice/grown", "--first", NAMED, "--part", f"{k}/5", "--minutes", 690, minutes=712)]}) for k in range(5)},
-    # both lessons and marks 1 and 2: on the graphics cards one job for each version (both at once), then one for the marks; on the TPU machine one for all
+    # both lessons and the marks: on the graphics cards one job for each version (both at once), then the marks, then planner and match. On the TPU
+    # machine, whose queue takes a day, one job for all; with its 224 processors it also values, in half an hour, what is not valued yet
     "learn-plain": ("gpu", 480, {"needs": "Cuda", "stockfish": False, "from": VALUED, "steps": [learn("gpu", "plain=0", 400)]}),
     "learn-jump": ("gpu", 480, {"needs": "Cuda", "stockfish": False, "from": VALUED, "steps": [learn("gpu", "jump=1", 400)]}),
     "mark": ("gpu", 150, {"needs": "Cuda", "from": VALUED + [ME + "learn-plain", ME + "learn-jump"], "steps": [mark("gpu", "--weights", "{made}")]}),
-    "tpu": ("tpu", 530, {"needs": "TpuDevice", "from": VALUED, "steps": [learn("tpu", "plain=0,jump=1", 150), mark("tpu")]}),
+    "wins": ("gpu", 400, {"needs": "Cuda", "from": [ME + "mark"], "steps": play("gpu", 5.2, CARDS, CARDS, **MARK)}),
+    "tpu": ("tpu", 530, {"needs": "TpuDevice", "from": [ME + "grow", *VALUED], "steps": [
+        step("make_practice.py", "label", "--grown", "{made}", "--known", "{made}", "--minutes", 50, minutes=60),
+        learn("tpu", "jump=1,plain=0", 100, BOTH), mark("tpu", "--batch", 256, practice=BOTH),
+        *play("tpu", 7.5, [*CHIPS, "--workers", 64, "--lessons", 100000, "--batch", 64, "--keep-every", 20], [*CHIPS, "--workers", 48], **MARK)]}),
+    # the whole chain in miniature, on a free machine with eight make-believe chips; its marks say nothing, so nothing waits for them
+    "rehearse": ("cpu", 170, {"env": EIGHT, "from": [ME + "grow", *VALUED], "steps": [
+        step("make_practice.py", "label", "--grown", "{made}", "--known", "{made}", "--minutes", 2, minutes=10),
+        step("train_base.py", "--practice", BOTH, "--versions", "jump=1,plain=0", "--precision", "mixed_bfloat16", "--minutes", 4, "--batch", 16, "--checks", 2,
+             "--n-valid", 64, minutes=50, must=True),
+        step("test_base.py", "--practice", BOTH, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=40),
+        *play("tpu", 2.2, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4])]}),
 }
 
 

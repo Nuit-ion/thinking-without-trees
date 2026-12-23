@@ -224,6 +224,34 @@ def test_a_closer_look_starts_without_corrections(tmp_path):
             assert np.allclose(np.asarray(res[0][k], np.float64), np.asarray(r[k], np.float64), atol=1e-4), k
 
 
+@needs_model
+def test_the_second_judge_may_name_the_moves(tmp_path):
+    """Step 7: with `lead` the dream is the one a network with the second judge's weights would have, but the planner's eyes stay the
+    first judge's. The same compiled dream serves both sides of a match."""
+    import jax
+    t, l = (np.stack(x) for x in zip(*(row(b) for b in boards(1))))
+    twice, old, rng = np.zeros((len(t), 8, 2), np.uint32), DreamLearner(BASE, RUN, replies=2, answers=2), np.random.default_rng(3)
+    other = [np.asarray(x) * (1 + 0.03 * rng.normal(size=x.shape)).astype(np.float32) for x in old.tv]            # another network
+    np.savez(tmp_path / "other.npz", **{f"a{i}": x for i, x in enumerate(other)})
+    was = jax.device_get(jax.jit(old.tree)(old.tv, old.fz, t, l, twice))
+    alone = jax.device_get(jax.jit(old.tree)(other, old.fz, t, l, twice))
+    m = DreamLearner(BASE, RUN, replies=2, answers=2, valuer="copy", lead=False)
+    dream = jax.jit(m.tree)
+    same, led, judged = (jax.device_get(dream(m.tv, fz, t, l, twice)) for fz in (m.fz, m.other(tmp_path / "other.npz", True), m.other(tmp_path / "other.npz", False)))
+    assert dream._cache_size() == 1
+
+    def close(a, b, *keys):
+        for k in keys:
+            np.testing.assert_allclose(np.asarray(a[k], np.float64), np.asarray(b[k], np.float64), atol=2e-3, err_msg=k)
+    close(same, was, *was)                                               # a second judge that is a copy of the first changes nothing
+    close(led, alone, "move", "logp", "q", "value", "there", "over", "ok", "after", "replies", "best")
+    assert not np.allclose(led["value"], was["value"], atol=2e-3) and not np.allclose(led["logp"], was["logp"], atol=2e-3)
+    np.testing.assert_allclose(led["feat"][:, 0], was["feat"][:, 0], atol=2e-3)          # the board on the table, seen with the old eyes
+    assert not np.allclose(led["feat"][:, 0], alone["feat"][:, 0], atol=2e-2)
+    close(judged, was, "move", "logp", "after", "replies", "best")                       # judge only: it follows the old one's moves
+    np.testing.assert_allclose(judged["value"][:, 0], alone["value"][:, 0], atol=2e-3)
+
+
 def test_a_correction_for_a_promotion_moves_that_promotion_only():
     from chessr.imagine import build_rules
     net, z = build_rules(256, 1), np.random.default_rng(0).normal(size=(2, 68, 256)).astype(np.float32)

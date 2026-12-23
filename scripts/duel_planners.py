@@ -5,8 +5,8 @@
 Step 6: --dream 3,3 gives the new side dreams with 3 replies and 3 answers of ours; the old side keeps today's (2 and 1),
 unless --same-dream: then both sides choose from the same dreams, and only the planners differ.
 
-Step 7: --new-base gives the new side a network of its own, which also judges its dreams. The shape of the dream, the imagination and the
-closer look are the same for both; the old side keeps --base and --valuer.
+Step 7: --new-judge gives the new side a second judge of its own, which also names the moves its dream follows. Everything else is the same
+for both sides, and the old one keeps --valuer. One compiled dream serves both.
 
 --part 3/10 plays only the openings 3, 13, 23, ... (3,4/10: also 4, 14, ...) and says no result: ten machines can share a match
 (scripts/join_match.py). On a machine without a graphics card: --exact --group 1.
@@ -56,13 +56,13 @@ def main():
     ap.add_argument("--new", required=True)
     ap.add_argument("--old", required=True)
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
-    ap.add_argument("--new-base", help="the new side's own network: a whole checkpoint with the first blocks of --base (step 7)")
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--openings", default=str(paths.EVAL / "book_10ply.epd"))
     ap.add_argument("--n-openings", type=int, default=500)
     ap.add_argument("--part", help="k/n: only every n-th opening, starting with number k (from 0); several: 3,4/10")
     ap.add_argument("--mark", type=float, default=0.0)
     ap.add_argument("--valuer", help="weights of a second judge for the new side's dreams (step 4); the old side keeps the old one")
+    ap.add_argument("--new-judge", help="the new side's own second judge, which also names the moves (step 7); with --valuer for the old side")
     ap.add_argument("--dream", help="replies and answers of ours in the new side's dreams, for example 3,3 (step 6)")
     ap.add_argument("--rules", help="the new side's closer look at what is allowed on a pictured board (step 6b)")
     ap.add_argument("--same-dream", action="store_true", help="the old side has the new side's dream, second judge and closer look too")
@@ -77,15 +77,17 @@ def main():
     kind = {"none": (0, False), "kept": (8, True)}
     arms = {n: (*kind[x.split("=", 1)[0]], x.split("=", 1)[1]) for n, x in (("new", a.new), ("old", a.old))}
     memory, notes = Memory(), {}
-    shape, two = dict(zip(("replies", "answers"), map(int, a.dream.split(",")))) if a.dream else {}, bool(a.dream) and not a.same_dream
-    if a.new_base:
-        assert a.same_dream and shape, "both sides dream in the same shape (--dream, --same-dream), each with its own network"
-        two = True
-    if two:                                                           # two shapes of dream or two networks: every side has its own
-        sides = [PlanLearner(a.new_base or a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=None if a.new_base else a.valuer, rules=a.rules, **shape),
-                 PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision, **(dict(valuer=a.valuer, rules=a.rules, **shape) if a.new_base else {}))]
+    shape, sides = dict(zip(("replies", "answers"), map(int, a.dream.split(",")))) if a.dream else {}, []
+    assert a.valuer and a.same_dream or not a.new_judge
+    if a.dream and not a.same_dream:                                  # two shapes of dream: each side has its own
+        sides = [(PlanLearner(a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=a.valuer, rules=a.rules, **shape), 0, None),
+                 (PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision), 0, None)]
+    elif a.new_judge:                                                 # the same dream with other weights for each side
+        L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, lead=False, **shape)
+        sides = [(L, 0, L.m.other(a.new_judge, True)), (L, 1, None)]
+    if sides:
         assert not any(k for k, _, _ in arms.values())                # without scratchpads
-        step = 8 * sides[0].m.n_dev
+        step = 8 * sides[0][0].m.n_dev
         size = -(-5 * a.group * a.max_groups // (8 * step)) * step    # each side moves in about half of the games
     else:
         assert a.same_dream or not a.rules
@@ -111,14 +113,14 @@ def main():
         twice = np.zeros((len(uid), N_TWICE, 2), np.uint32)
         twice[first] = memory.look(uid[first], tokens[first])
         arm = ((tokens[:, 67] & 1) != (uid & 1)).astype(np.int32)     # even number: the new one (0) is White
-        if two:
+        if sides:
             move = np.zeros(len(uid), np.int16)
-            for k, side in enumerate(sides):
+            for k, (side, who, fz) in enumerate(sides):
                 rows = first[arm[first] == k]
                 for s in range(0, len(rows), size):
                     r = rows[s:s + size]
                     i = np.concatenate([r, np.repeat(r[:1], size - len(r))])
-                    move[r] = side.act(tokens[i], legal[i], twice[i], np.zeros((size, 0, 256), np.float32), np.zeros(size, np.int32), greedy=True)[0][:len(r)]
+                    move[r] = side.act(tokens[i], legal[i], twice[i], np.zeros((size, 0, 256), np.float32), np.full(size, who, np.int32), greedy=True, fz=fz)[0][:len(r)]
             return move
         mine = np.stack([notes.get((int(u), int(k)), start[k]) for u, k in zip(uid, arm)])
         move, _, _, _, new, _, _, _ = L.act(tokens, legal, twice, mine, arm, greedy=True)

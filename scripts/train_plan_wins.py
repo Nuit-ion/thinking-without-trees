@@ -8,6 +8,7 @@ against Stockfish that round; its moves are drawn, not always the best, so it un
 
 Step 6: "replies" and "answers" in the config set the shape of the dream (configs/fair_wins.json); one planner alone plays itself.
 best.npz: with two planners the one that is ahead in their games against each other over the last 6 rounds.
+Step 7: "valuer" is the network that practised, and with "lead" it also names the moves the dream follows (configs/practised_wins.json).
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ LADDER = {100: 0, 300: 151, 1000: 476, 3000: 906, 10000: 1200}
 DEFAULTS = dict(arms={"A": [0, False, "planner/none.npz"], "C": [8, True, "planner/kept.npz"]}, rounds=1000, lessons=60_000, window=8,
                 batch=64, epochs=2, lr=1e-4, temperature=0.25, lam=0.97, clip=0.2, max_kl=0.02, critic_weight=0.25, critic_rounds=1,
                 duels=0.5, starts="rl/starts_tactics.epd", sf_scores={"300": 0.75, "1000": 0.5, "3000": 0.2, "10000": 0.08},
-                base="rl_long/last.keras", imagination="imagine_gpu/winner", seed=0, valuer=None, replies=2, answers=1, rules=None)
+                base="rl_long/last.keras", imagination="imagine_gpu/winner", seed=0, valuer=None, lead=None, replies=2, answers=1, rules=None)
 
 
 class Table:
@@ -104,6 +105,8 @@ def main():
     elif (run / "log.csv").exists():
         sys.exit(f"{run} already holds a run: use --resume or another name")
     (run / "config.json").write_text(json.dumps(cfg, indent=2))
+    if not (run / "best.npz").exists():
+        shutil.copy(weights[names[0]], run / "best.npz")                  # so that a match can be played even if no round is finished
     rng = np.random.default_rng([cfg["seed"], state["round"]])
     rows = (paths.DATA / cfg["starts"]).read_text().splitlines()
     starts = [[" ".join(x.split()[:4]) for x in rows if f'"{kind}"' in x] for kind in ("opening", "position")]
@@ -112,7 +115,7 @@ def main():
     L = PlanLearner(paths.RUNS / cfg["base"], paths.RUNS / cfg["imagination"], {n: (*cfg["arms"][n][:2], weights[n]) for n in names},
                     a.precision, cfg["temperature"], cfg["lr"], cfg["clip"], cfg["critic_weight"], seed=cfg["seed"] + state["round"],
                     valuer=cfg["valuer"] and str(paths.DATA / cfg["valuer"]), replies=cfg["replies"], answers=cfg["answers"],
-                    rules=a.rules or cfg["rules"] and str(paths.RUNS / cfg["rules"]))
+                    rules=a.rules or cfg["rules"] and str(paths.RUNS / cfg["rules"]), lead=cfg["lead"])
     tree = L._jax.tree
     if a.resume and (run / "optimizer.npz").exists():
         z, (flat, shape) = np.load(run / "optimizer.npz"), tree.flatten(L.opt)
