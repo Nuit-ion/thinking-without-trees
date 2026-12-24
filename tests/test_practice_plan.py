@@ -1,4 +1,4 @@
-"""The TPU job of step 7 takes the right way through its steps, whatever the marks say (kaggle/practice/practice_kernel.py)."""
+"""The jobs of step 7 (kaggle/push_practice.py): every option exists, and the TPU job takes the right way through its steps, whatever the marks say."""
 import glob
 import json
 import os
@@ -11,6 +11,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "kaggle"))
+import push_practice  # noqa: E402
+from push_practice import PLANS  # noqa: E402
+
 NEW, OLD_ON = ["practised_wins", "practised_vs_best"], ["fair_wins4", "fair4_vs_best"]
 
 
@@ -22,7 +25,6 @@ NEW, OLD_ON = ["practised_wins", "practised_vs_best"], ["fair_wins4", "fair4_vs_
     (True, 0, 7.8, NEW[1:]),             # no time to learn: the planner plays as it is
 ])
 def test_way_through(tmp_path, passed, lesson, hours, want):
-    from push_practice import PLANS
     code = (ROOT / "kaggle/practice/practice_kernel.py").read_text(encoding="utf-8")
     loop = code[code.index("bad, stopped = 0, False"):code.index('for d in ("code", "sf"):')]
     mark, ran = tmp_path / "runs/practised/mark.json", []
@@ -54,3 +56,17 @@ def test_way_through(tmp_path, passed, lesson, hours, want):
             assert 0 < float(cmd[cmd.index("--max-hours") + 1]) <= 7.9 - hours + 1e-3
         if script == "duel_planners.py":
             assert ("--new-judge" in cmd) == ("practised_vs_best" in cmd) and cmd[cmd.index("--old") + 1].endswith("fair_wins3/best.npz")
+
+
+@pytest.mark.parametrize("plan", list(PLANS))
+def test_every_option_exists(plan, monkeypatch):
+    """A misspelt option would only show after a day in the queue."""
+    monkeypatch.setattr(push_practice, "exists", lambda kernel: kernel.endswith("learn-jump-small"))
+    small = push_practice.in_small(plan)
+    for machine, limit, p in (PLANS[plan], small):
+        for s in p["steps"]:
+            source = (ROOT / "scripts" / s["script"]).read_text(encoding="utf-8")
+            assert [x for x in s["args"] if str(x).startswith("--") and f'"{x}"' not in source] == []
+            assert s.get("until", 0) < limit / 60
+    assert small[0] == "cpu" and not small[2]["needs"] and not any("after" in s or "unless" in s for s in small[2]["steps"])
+    assert [k for k in small[2]["from"] if k.endswith("-small")] == ([push_practice.ME + "learn-jump-small"] if plan == "mark" else [])

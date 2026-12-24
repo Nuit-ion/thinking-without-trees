@@ -2,6 +2,7 @@
 
     python kaggle/push_practice.py data                        (new version of) the private dataset
     python kaggle/push_practice.py run grow|label-0-5|...      see PLANS
+    python kaggle/push_practice.py run <plan> small            the same in miniature, on a free processor (see in_small)
 """
 import json
 import re
@@ -55,9 +56,7 @@ BOTH = "{made},{data}/practice"                               # what was valued 
 MARK, MISS = {"after": "runs/practised/mark.json"}, {"unless": "runs/practised/mark.json"}
 CARDS = ["--workers", 4, "--group", 32, "--max-groups", 4]
 CHIPS = [["--group", 8, "--max-groups", 64, "--workers", 64, "--lessons", 100000, "--batch", 64, "--keep-every", 20], ["--group", 8, "--max-groups", 32, "--workers", 48]]
-TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
 SAY = {"JAX_LOG_COMPILES": "1", "JAX_EXPLAIN_CACHE_MISSES": "1"}      # how long the TPU compiles (16 to 27 minutes for a dream), and whether it finds a program again
-EIGHT = {"XLA_FLAGS": "--xla_force_host_platform_device_count=8", "JAX_PLATFORMS": "cpu"}                 # like the TPU machine's eight chips
 
 
 PLANS = {   # machine, hard limit in minutes, what it does
@@ -74,23 +73,21 @@ PLANS = {   # machine, hard limit in minutes, what it does
         step("make_practice.py", "label", "--grown", "{data}/practice/grown", "--first", NAMED, "--part", f"{k}/5", "--minutes", 690, minutes=712)]}) for k in range(5)},
     # both lessons and the marks: on the graphics cards one job for each version (both at once), then the marks, then planner and match. On the TPU
     # machine, whose queue takes a day, one job for all; with its 224 processors it also values, in half an hour, what is not valued yet. If the
-    # new network misses mark 1, the hours that are left go to the best player, which learns on from wins as it is
-    "learn-plain": ("gpu", 480, {"needs": "Cuda", "stockfish": False, "from": VALUED, "steps": [learn("gpu", "plain=0", 400)]}),
-    "learn-jump": ("gpu", 480, {"needs": "Cuda", "stockfish": False, "from": VALUED, "steps": [learn("gpu", "jump=1", 400)]}),
+    # new network misses mark 1, the hours that are left go to the best player, which learns on from wins as it is. (Three passes should take the
+    # cards 4.5 hours, with the jump 5.6. The clock must not end a lesson: then one version would have learned for longer than the other)
+    "learn-plain": ("gpu", 540, {"needs": "Cuda", "stockfish": False, "from": VALUED, "steps": [learn("gpu", "plain=0", 460)]}),
+    "learn-jump": ("gpu", 540, {"needs": "Cuda", "stockfish": False, "from": VALUED, "steps": [learn("gpu", "jump=1", 460)]}),
     "mark": ("gpu", 150, {"needs": "Cuda", "from": VALUED + [ME + "learn-plain", ME + "learn-jump"], "steps": [mark("gpu", "--weights", "{made}")]}),
     "wins": ("gpu", 400, {"needs": "Cuda", "from": [ME + "mark"], "steps": play("gpu", 5.2, CARDS, CARDS, **MARK)}),
     "tpu": ("tpu", 530, {"needs": "TpuDevice", "env": SAY, "from": [ME + "grow", *VALUED], "steps": [
         step("make_practice.py", "label", "--grown", "{made}", "--known", "{made}", "--minutes", 50, minutes=60),
         learn("tpu", "jump=1,plain=0", 65, BOTH, passes=5), mark("tpu", "--batch", 256, practice=BOTH),
         *play("tpu", 7.9, *CHIPS, minutes=45, **MARK), *play("tpu", 7.9, *CHIPS, run="fair_wins4", minutes=45, **MISS)]}),
-    # the whole chain in miniature, on a free machine with eight make-believe chips; its marks say nothing, so nothing waits for them
-    "rehearse": ("cpu", 170, {"env": EIGHT, "from": [ME + "grow", *VALUED], "steps": [
-        step("make_practice.py", "label", "--grown", "{made}", "--known", "{made}", "--minutes", 2, minutes=10),
-        step("train_base.py", "--practice", BOTH, "--versions", "jump=1,plain=0", "--precision", "mixed_bfloat16", "--minutes", 4, "--batch", 16, "--checks", 2,
-             "--n-valid", 64, minutes=50, must=True),
-        step("test_base.py", "--practice", BOTH, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=40),
-        *play("tpu", 2.2, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4])]}),
 }
+TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
+SMALL = {"make_practice.py": ["--minutes", 2], "train_base.py": ["--minutes", 4, "--batch", 16, "--checks", 2, "--n-valid", 64],
+         "test_base.py": ["--n", 16, "--n-held-out", 32, "--batch", 16], "train_plan_wins.py": [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1],
+         "duel_planners.py": [*TINY, "--n-openings", 4]}
 
 
 def kaggle(*args):
@@ -128,9 +125,20 @@ def exists(kernel):
     return "KernelWorkerStatus" in r.stdout + r.stderr
 
 
-def run(plan):
-    machine, limit, p = PLANS[plan]
-    title = f"chessr practice {plan}"
+def in_small(plan):
+    """A plan as it is, with everything handed over as in earnest, but so little to do that a free processor gets through it. It pretends to have the
+    two cards or eight chips. The marks say nothing here, so nothing waits for them."""
+    machine, _, p = PLANS[plan]
+    devices, until = {"gpu": (2, 1.0), "tpu": (8, 2.2), "cpu": (1, 1.0)}[machine]
+    steps = [{k: v for k, v in s.items() if k != "after"} for s in p["steps"] if "unless" not in s]
+    steps = [{**s, "args": [*s["args"], *SMALL[s["script"]], "--precision", "mixed_bfloat16"], **({"until": until} if "until" in s else {})} for s in steps]
+    return "cpu", 240, {**p, "needs": None, "env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": f"--xla_force_host_platform_device_count={devices}"}, "steps": steps,
+                        "from": [k + "-small" if exists(k + "-small") else k for k in p.get("from", [])]}
+
+
+def run(plan, small=False):
+    machine, limit, p = in_small(plan) if small else PLANS[plan]
+    title = f"chessr practice {plan}" + " small" * small
     p = {**p, "from": [k for k in p.get("from", []) if exists(k)]}                                       # a round that was not played is not asked for
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -146,4 +154,4 @@ def run(plan):
 
 
 if __name__ == "__main__":
-    data() if sys.argv[1] == "data" else sys.exit(run(sys.argv[2]))
+    data() if sys.argv[1] == "data" else sys.exit(run(sys.argv[2], "small" in sys.argv[3:]))
