@@ -62,6 +62,9 @@ PLANS = {   # machine, hard limit in minutes, what it does
     # the last ten minutes of the week's GPU hours: the dream names the moves it likes in as many positions as it can
     "grow": ("gpu", 10, {"needs": "Cuda", "stockfish": False, "steps": [
         step("make_practice.py", "grow", "--minutes", 6.8, "--precision", "mixed_float16", "--batch", 4096, minutes=8.2)]}),
+    # the free Lightning machine names the moves of the others; a free processor here takes the last six files, so that both are ready sooner
+    "grow-last": ("cpu", 300, {"stockfish": False, "steps": [
+        step("make_practice.py", "grow", "--first", 70 * 20480, "--minutes", 270, minutes=290)]}),
     # Stockfish values their boards, on five free processors at once; then the same for the roots whose moves the free Lightning machine named
     **{f"label-{k}-5": ("cpu", 720, {"from": [ME + "grow"], "steps": [
         step("make_practice.py", "label", "--grown", "{made}", "--roots", NAMED, "--part", f"{k}/5", "--minutes", 690, minutes=712)]}) for k in range(5)},
