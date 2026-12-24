@@ -943,8 +943,12 @@ week's hours are back (Saturday, 26 December), or on the TPU machine if it is fr
   learning from wins. It is the one that goes onto the new network, and mark 3's match is against it.
 - *Five passes over the material instead of three, if the TPU machine gives the lessons* (at most 65 minutes for each version; both the same number of steps). It should be
   several times as fast as the graphics cards the three were meant for. Step 4's judge began to learn its 390,646 boards by heart after 2.6 passes; our first
-  network, of the same size and with 19.8 million positions, went on improving on new ones for about 8. Here there are about 14 million boards, and every other
+  network, of the same size and with 19.8 million positions, went on improving on new ones for about 8. Here there are 12.8 million boards, and every other
   time they are mirrored. The held-out openings still say which weights are kept.
+- *The material is complete* (added in the afternoon): 14,033,269 values, every one of the 1,554,920 positions once. 262,610 positions that are as good as decided have only
+  their own value and are left out. Without them and without the held-out openings, 1,205,576 positions with 12,824,565 boards remain to learn from.
+- *The way over the graphics cards*, four jobs that hand their results on, was tried in miniature on free processors (`python kaggle/push_practice.py run <plan> small`). Its
+  lessons get at most 460 minutes instead of 400, so that the three passes end them and never the clock: otherwise one version might learn for longer than the other.
 - *A second way through the job.* If the new network misses mark 1, the hours that are left would expire unused. Then the best player learns on from wins as it is, with
   today's network (`configs/fair_wins4.json`), and plays 1,000 games against the planner it started as: better if the whole interval is above 0. Its practice
   rating had nearly stopped rising, so not much is expected of it.
