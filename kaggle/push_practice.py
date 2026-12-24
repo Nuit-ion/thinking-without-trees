@@ -32,8 +32,9 @@ VALUED = [ME + f"{w}-{k}-5" for w in ("label", "more") for k in range(5)]       
 HALF = {"gpu": "mixed_float16", "tpu": "mixed_bfloat16"}
 
 
-def learn(machine, versions, minutes, practice="{made}"):
-    return step("train_base.py", "--practice", practice, "--versions", versions, "--precision", HALF[machine], "--minutes", minutes, minutes=2 * minutes + 60, must=True)
+def learn(machine, versions, minutes, practice="{made}", passes=3):
+    return step("train_base.py", "--practice", practice, "--versions", versions, "--precision", HALF[machine], "--minutes", minutes, "--passes", passes,
+                minutes=2 * minutes + 60, must=True)
 
 
 def mark(machine, *more, practice="{made}"):
@@ -80,7 +81,7 @@ PLANS = {   # machine, hard limit in minutes, what it does
     "wins": ("gpu", 400, {"needs": "Cuda", "from": [ME + "mark"], "steps": play("gpu", 5.2, CARDS, CARDS, **MARK)}),
     "tpu": ("tpu", 530, {"needs": "TpuDevice", "env": SAY, "from": [ME + "grow", *VALUED], "steps": [
         step("make_practice.py", "label", "--grown", "{made}", "--known", "{made}", "--minutes", 50, minutes=60),
-        learn("tpu", "jump=1,plain=0", 100, BOTH), mark("tpu", "--batch", 256, practice=BOTH),
+        learn("tpu", "jump=1,plain=0", 65, BOTH, passes=5), mark("tpu", "--batch", 256, practice=BOTH),
         *play("tpu", 7.9, *CHIPS, minutes=45, **MARK), *play("tpu", 7.9, *CHIPS, run="fair_wins4", minutes=45, **MISS)]}),
     # the whole chain in miniature, on a free machine with eight make-believe chips; its marks say nothing, so nothing waits for them
     "rehearse": ("cpu", 170, {"env": EIGHT, "from": [ME + "grow", *VALUED], "steps": [
