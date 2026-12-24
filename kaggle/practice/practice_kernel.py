@@ -2,8 +2,8 @@
 
 Input: yousifion/chessr-practice (code archive, models, positions; places.json says where each file belongs) and what earlier jobs made.
 Runs PLAN["steps"] (kaggle/push_practice.py) one after another; {data}, {root} and {made} in their arguments stand for the data folder, the
-code and everything that was handed in. A step with "after" runs only if that mark was passed, one with "until" gets the hours that are left
-until then. Output: /kaggle/working/data/practice/, data/runs/, data/matches/
+code and everything that was handed in. A step with "after" runs only if that mark was passed, one with "unless" only if it was not (or never
+measured), one with "until" gets the hours that are left until then. Output: /kaggle/working/data/practice/, data/runs/, data/matches/
 """
 import glob
 import json
@@ -55,13 +55,16 @@ if PLAN.get("needs"):
     say(r.stdout.strip()[:120], "...", r.stdout.strip()[-60:], r.stderr.strip()[-300:])
     if PLAN["needs"] not in r.stdout:
         sys.exit(f"no {PLAN['needs']} here: stopping, so that no free hours are wasted")
-bad = 0
+bad, stopped = 0, False
 for s in PLAN["steps"]:
     args = [str(x).replace("{data}", data).replace("{root}", root).replace("{made}", "/kaggle/input") for x in s["args"]]
-    if "after" in s:
-        mark = f"{data}/{s['after']}"
-        if not (os.path.exists(mark) and json.load(open(mark)).get("passed")):
-            say("not run, its mark was not passed:", s["script"], " ".join(args))
+    if stopped and "unless" not in s:
+        continue
+    if "after" in s or "unless" in s:
+        mark = f"{data}/{s.get('after') or s['unless']}"
+        passed = os.path.exists(mark) and bool(json.load(open(mark)).get("passed"))
+        if passed != ("after" in s):
+            say(f"not run, its mark was {'' if passed else 'not '}passed:", s["script"], " ".join(args))
             continue
     minutes = s.get("minutes", 60)
     if "until" in s:
@@ -76,11 +79,12 @@ for s in PLAN["steps"]:
                             timeout=60 * minutes).returncode
     except subprocess.TimeoutExpired:
         rc = "stopped: out of time"
-    say("exit", rc)
+    kept = [os.path.getsize(f) for f in glob.glob("/tmp/jax_cache/*")]
+    say("exit", rc, f"({len(kept)} compiled programs kept, {sum(kept) / 1e6:.0f} MB)")
     bad += bool(rc)
     if rc and s.get("must"):
-        say("stopping here")
-        break
+        say("stopping here, but for what does not need it")
+        stopped = True
 for d in ("code", "sf"):
     shutil.rmtree(f"/kaggle/working/{d}", ignore_errors=True)
 for to in places.values():                  # only what this job made goes out

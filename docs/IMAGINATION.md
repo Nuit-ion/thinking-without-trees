@@ -850,6 +850,28 @@ exception: if step 3 shows no gain, learning from wins on this dream is finished
 
 Expected: unknown. If learning from wins has already reached what this dream can give, ten times more of it will show that too.
 
+**Result (2026-12-24): passed, +36 [+20, +54].** The job ran from 00:41 to 08:10, and every step came to its end.
+
+| | won | drawn | score | Elo |
+|---|---|---|---|---|
+| 1. "learning on" (395,079 moves) against the planner it started as, once more, on this machine | 36.7% | 30.7% | 52.1% | +14 [-2, +30] |
+| 3. after 10.9 million more moves, against the planner of step 1 | 37.6% | 35.2% | 55.2% | **+36 [+20, +54]** |
+
+- **By the rule above it is better, and it is the best player from now on:** `rl_long` + the imagination + the fair dream + the planner `data/runs/fair_wins3/best.npz`.
+- *Against the best player before it* there was no match. The two steps add up to about +49 [+26, +71], as far as ratings add up. The short lesson before it stays
+  a small gain at best: its two matches (free CPUs and here, the same 500 openings) say +13 [-1, +27] together.
+- *The lesson:* 119,370 games in 108 rounds, half against itself, half against Stockfish with 300 to 10,000 nodes. 36,639 learning steps, the eight copies of the planner the
+  same after every round. In 26 of the first 41 rounds it had to stop early because the planner was changing too fast, later never.
+- *Its practice rating against Stockfish* (300 nodes = 151, 1,000 = 476, 3,000 = 906; its moves are partly drawn by lot, so this understates it):
+
+  | rounds | 1-5 | 6-15 | 16-30 | 31-45 | 46-60 | 61-75 | 76-90 | 91-108 |
+  |---|---|---|---|---|---|---|---|---|
+  | practice Elo | 516 | 538 | 562 | 570 | 583 | 591 | 605 | 608 |
+
+  It is still rising, but ever more slowly. In these practice games it now scores 63% against Stockfish with 1,000 nodes.
+- *Time:* this machine compiled one dream for 27, 26 and 16 minutes, 70 of the 449 in all. JAX itself needs 12 seconds of that, the rest is the TPU's compiler. The last
+  match could have used the program stored by the first one, and probably did not; the next job says what happens there (`JAX_EXPLAIN_CACHE_MISSES`).
+
 ## Step 7: the base practises on the moves that tempt it, with and without a jump (plan, 2026-12-23, written before any training; the author said yes)
 
 Why: docs/REVIEW.md, cause 2. A move is decided by how wrong the network is about the *differences* between the moves of one position: 0.075 of win
@@ -917,6 +939,11 @@ week's hours are back (Saturday, 26 December), or on the TPU machine if it is fr
 - *One job for everything on the TPU machine* (plan `tpu` in `kaggle/push_practice.py`): its 224 processors value in about half an hour what the free ones have not
   valued yet; then both lessons, marks 1 and 2, and only if mark 1 is reached the wins and the match. If its queue has not let it in when the week's hours on the
   graphics cards come back, the same chain starts there. The marks count for whichever gets to them first; the other one is no second try.
+- *The player to beat is a new one* (added at 08:30, when the TPU job of step 6 had ended, still before anything is trained): the planner after 10.9 million more moves of
+  learning from wins. It is the one that goes onto the new network, and mark 3's match is against it.
+- *A second way through the job.* If the new network misses mark 1, the hours that are left would expire unused. Then the best player learns on from wins as it is, with
+  today's network (`configs/fair_wins4.json`), and plays 1,000 games against the planner it started as: better if the whole interval is above 0. Its practice
+  rating had nearly stopped rising, so not much is expected of it.
 
 **What to expect.** A fifth less error between moves would be about 0.055 and, by the review's estimate for the old dream, a third less given away. From the jump
 a small gain at best; that is why it has to show it on ten times as many positions.

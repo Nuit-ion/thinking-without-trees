@@ -34,6 +34,9 @@ The best player is still `rl_long` + the imagination + planner A of step 3c.
 *Added later:* step 6, built after this review, gave **+77 [+60, +95]** (1,000 games, 2026-12-22). The best player is now `rl_long` + the imagination
 + the fair dream + the planner that learned from wins on it. Details: "Step 6, mark 3" in docs/IMAGINATION.md.
 
+*Added on 2026-12-24:* the same planner after 10.9 million more moves of learning from wins, on the TPU machine: **+36 [+20, +54]** against the version it started as
+(1,000 games). It is the best player now. Details: "The TPU machine" in docs/IMAGINATION.md.
+
 ## Checks made for this review
 
 All on the 2,000 positions of step 3d: one own move from each of 2,000 games, with Stockfish's value of the 4 candidate moves.

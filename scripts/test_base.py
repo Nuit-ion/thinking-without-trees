@@ -63,7 +63,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--rules", default=str(paths.RUNS / "fair_rules/rules.npz"))
     ap.add_argument("--judge", default=str(paths.DATA / "judge_l4/judge/judge.npz"))
-    ap.add_argument("--planner", default=str(paths.RUNS / "fair_wins/straight.npz"), help="today's best")
+    ap.add_argument("--planner", default=str(paths.RUNS / "fair_wins3/best.npz"), help="today's best")
     ap.add_argument("--check", default=str(paths.EVAL / "longer"))
     ap.add_argument("--practice", default=str(paths.DATA / "practice"))
     ap.add_argument("--precision", default="float32")
