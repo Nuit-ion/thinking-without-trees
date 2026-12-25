@@ -970,3 +970,37 @@ a small gain at best; that is why it has to show it on ten times as many positio
   board) and leans slightly towards that of the moves (+0.02 and +0.10). So no conflict, and no promise either.
 - 804 of Stockfish's lines played out on a real board without a mistake. Lessons, marks and saving rehearsed in half precision on two make-believe devices; two
   devices learn the same as one (`tests/test_baselearn.py`).
+
+### Step 7, result (2026-12-25, one job on the TPU machine, 478 minutes): passed, +80 Elo
+
+| Given away per 100 moves, simple rule | today's network | *plain* | *with the jump* |
+|---|---|---|---|
+| the 2,000 positions | 1.55 | 1.31 | 1.31 |
+| less than today | | **0.23 [0.03, 0.44]** | 0.24 [0.03, 0.45] |
+| 20,000 positions of held-out openings | 1.44 | 1.24 | 1.29 |
+| less than today | | 0.20 [0.14, 0.25] | 0.14 [0.09, 0.20] |
+| there, if the new network only judges and today's names the moves | | 1.40 | 1.41 |
+| there, today's planner, not retrained | 1.36 | 1.23 | 1.27 |
+
+- *Mark 1, reached*, though narrowly: 0.23 less where 0.2 was asked, whole interval above 0.
+- *Mark 2, the jump did not help:* with it the network gives away 0.05 more [0.00, 0.11] on the held-out openings. About the differences between the candidates both are equally
+  wrong. It did learn something about the future: of the board after 2, 4 and 8 half-moves of best play it gets 21%, 18% and 23% fewer squares wrong than if it said that
+  nothing changes. Knowing that does not make it choose better. So *plain* went on. (One training run of each: this says that the jump is no help here, not that it does harm.)
+- *Mark 3, passed:* the planner learned from wins on the new network (95,361 games, 8.5 million moves), then played 1,000 games against the best player: 43.3% won, 35.9% drawn,
+  **+80 [+62, +97]**. Replayed from the raw games: every move allowed, every opening with both colours, every result right.
+- **The best player from now on:** the dream and the planner's eyes as before (`rl_long`, the imagination, 4 candidates, 3 replies, 3 answers, the closer look), the network that
+  practised as the one that judges and names the moves (`data/runs/practised/winner.npz`), the planner `data/runs/practised_wins/best.npz`.
+
+**What it teaches:**
+
+- *The gain is in which moves get a dream, hardly in how they are judged.* As a judge alone the new network is worth 0.04 less given away [0.00, 0.07], naming the moves as well
+  0.20. On average 0.65 of the 4 candidates are others than before.
+- *A network of this size has learned what this lesson can teach.* Its error about the differences between the candidates (held-out openings) fell from 0.075 to 0.064 in the first
+  pass and to 0.063 in the next four. On the boards it learned from it went on falling, to 0.053. More of the same boards would bring little.
+- *Two yardsticks.* Today's network gives away 1.55 here and 1.42 in step 6b with the same rule on the same positions. There the measure was the best of its own 4 candidates;
+  here also what the new networks found beside them, and some of that is better. The differences between two players do not depend on it.
+- *Practice games against Stockfish* (moves partly drawn by lot, so this understates both): 71% against 1,000 nodes, 29% against 3,000, 8% against 10,000. The best player before
+  it: 63%, 22% and 6%. Its practice rating rose from 583 to 677 and hardly any more in the last 25 rounds.
+- *The TPU seems to compile everything twice.* After the compiler has reported the end (11 minutes for a dream) nothing happens for another 15 minutes, and then the first result
+  comes; for the lessons it was 4 and 5 minutes. Together nearly an hour of this job. The next one will try it without the folder for stored programs, the likely cause: nothing was
+  ever read back from it.

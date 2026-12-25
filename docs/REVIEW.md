@@ -35,7 +35,10 @@ The best player is still `rl_long` + the imagination + planner A of step 3c.
 + the fair dream + the planner that learned from wins on it. Details: "Step 6, mark 3" in docs/IMAGINATION.md.
 
 *Added on 2026-12-24:* the same planner after 10.9 million more moves of learning from wins, on the TPU machine: **+36 [+20, +54]** against the version it started as
-(1,000 games). It is the best player now. Details: "The TPU machine" in docs/IMAGINATION.md.
+(1,000 games). Details: "The TPU machine" in docs/IMAGINATION.md.
+
+*Added on 2026-12-25:* step 7, the practice for the base described below, gave **+80 [+62, +97]** (1,000 games). The network that practised now judges the dreams and names the moves;
+that is the best player now. Its extra lesson, the jump, did not help. Details: "Step 7, result" in docs/IMAGINATION.md.
 
 ## Checks made for this review
 
