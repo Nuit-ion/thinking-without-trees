@@ -264,3 +264,59 @@ def test_a_correction_for_a_promotion_moves_that_promotion_only():
         got = np.flatnonzero(np.abs(np.asarray(net(z)["legal"])[0]) > 1)
         moves = [enc.index_to_move(int(i), chess.WHITE) for i in got]
         assert x in moves and all(y.promotion == x.promotion and y.to_square - y.from_square == x.to_square - x.from_square for y in moves)
+
+
+def test_a_chorus_is_the_average_of_its_judges():
+    import keras
+    from chessr.dreamlearn import chorus
+
+    def judge():
+        z, legal = keras.Input((68, 8)), keras.Input((enc.N_MOVES,))
+        x = keras.layers.Dense(8)(z)
+        h = keras.layers.GlobalAveragePooling1D()(x)
+        j = keras.Model([z, legal], {"feat": x, "value": keras.layers.Dense(64)(h), "policy": keras.layers.Dense(enc.N_MOVES)(h)}, name="judge")
+        j.trainable = False
+        return j
+    a, b = judge(), judge()
+    x = [np.random.default_rng(0).normal(size=(5, 68, 8)).astype(np.float32), np.ones((5, enc.N_MOVES), np.float32)]
+    ra, rb = ({k: np.asarray(v) for k, v in j(x).items()} for j in (a, b))
+    c = chorus([a, b])
+    rc = {k: np.asarray(v) for k, v in c.stateless_call([], [v.value for v in c.non_trainable_variables], x)[0].items()}
+
+    def chance(r):
+        e = np.exp(r["value"] - r["value"].max(-1, keepdims=True))
+        return e / e.sum(-1, keepdims=True)
+    np.testing.assert_allclose(chance(rc), (chance(ra) + chance(rb)) / 2, atol=1e-5)
+    np.testing.assert_allclose(rc["policy"], (ra["policy"] + rb["policy"]) / 2, atol=1e-5)
+    np.testing.assert_allclose(rc["feat"], ra["feat"], atol=1e-6)
+    assert len(c.variables) == len(a.variables) + len(b.variables) and not np.allclose(ra["value"], rb["value"])
+
+
+def test_a_big_dream_contains_every_smaller_one():
+    import sys
+    sys.path.insert(0, str(paths.ROOT / "scripts"))
+    from test_shapes import boards as size, inside
+    rng, big, n = np.random.default_rng(5), (5, 4, 3), 40
+    L, R, A = big
+    cut = [1, 1 + L, 1 + L + L * R, size(big)]
+    x = {"value": rng.random((n, cut[3])), "there": np.ones((n, cut[3]), bool), "over": rng.random((n, cut[3])) < 0.1}
+    level = [np.arange(cut[0], cut[1]), np.arange(cut[1], cut[2]).reshape(L, R), np.arange(cut[2], cut[3]).reshape(L, R, A)]
+    n_replies, n_answers = rng.integers(1, R + 1, (n, L)), rng.integers(1, A + 1, (n, L, R))
+    for i in range(n):
+        for l in range(L):
+            for r in range(R):
+                x["there"][i, level[1][l, r]] = alive = r < n_replies[i, l] and not x["over"][i, level[0][l]]
+                for a in range(A):
+                    x["there"][i, level[2][l, r, a]] = alive and a < n_answers[i, l, r] and not x["over"][i, level[1][l, r]]
+    for small in (big, (4, 3, 3), (3, 4, 1), (5, 1, 2)):
+        got = inside(x, big, small)
+        assert got.shape == (n, small[0])
+        for i in range(n):
+            v, there, over = x["value"][i], x["there"][i], x["over"][i]
+            for l in range(small[0]):
+                if over[level[0][l]]:
+                    want = v[level[0][l]]
+                else:
+                    want = min(v[j] if over[j] else max(v[k] for k in level[2][l, r, :small[2]] if there[k])
+                               for r, j in enumerate(level[1][l, :small[1]]) if there[j])
+                assert got[i, l] == want

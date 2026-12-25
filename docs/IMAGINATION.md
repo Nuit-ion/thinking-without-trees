@@ -1004,3 +1004,19 @@ a small gain at best; that is why it has to show it on ten times as many positio
 - *The TPU seems to compile everything twice.* After the compiler has reported the end (11 minutes for a dream) nothing happens for another 15 minutes, and then the first result
   comes; for the lessons it was 4 and 5 minutes. Together nearly an hour of this job. The next one will try it without the folder for stored programs, the likely cause: nothing was
   ever read back from it.
+
+## Before step 8: which dream suits the new network? (2026-12-26, a measurement, nothing is trained)
+
+In step 7 almost all of the gain came from *which* moves get a dream. So there are two ways on, and they cost very different amounts: give more moves a dream, or make
+the network better. One hour on the graphics cards says how much there is in each (`scripts/test_shapes.py`), with the simple rule, on step 7's 2,000 fresh and 20,000 held-out
+positions:
+
+1. **More moves, more replies, more answers.** One big dream (8 candidates, 4 replies, 4 answers: 169 boards) contains every smaller one, so one pass answers for all of them.
+   Stockfish values every candidate, so any other rule can be tried on the same dreams later.
+2. **A better judge.** The two networks of step 7 answer with one voice. They are wrong equally often, in different places.
+3. **Looking where it matters.** First a short look at 8 candidates, then a closer one at the best 2 to 4 of them. The boards for that lie inside the big dream too. If this
+   finds as much as the big dream with half the boards, a dream that chooses for itself where to look next (the author's loops of step 5) is worth a second try,
+   this time with a fair dream under it.
+
+How it will be read, written before the numbers are there: a shape is worth a step of its own if it gives away at least 0.10 less than today's on the held-out positions, with the
+whole interval above 0 (step 7's 0.20 were worth 80 Elo). What is chosen here is only the plan; a match decides, as always.

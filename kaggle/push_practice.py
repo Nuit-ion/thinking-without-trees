@@ -83,10 +83,14 @@ PLANS = {   # machine, hard limit in minutes, what it does
         step("make_practice.py", "label", "--grown", "{made}", "--known", "{made}", "--minutes", 50, minutes=60),
         learn("tpu", "jump=1,plain=0", 65, BOTH, passes=5), mark("tpu", "--batch", 256, practice=BOTH),
         *play("tpu", 7.9, *CHIPS, minutes=45, **MARK), *play("tpu", 7.9, *CHIPS, run="fair_wins4", minutes=45, **MISS)]}),
+    # before step 8, nothing is trained: which shape of dream gets the most out of the new network?
+    "shapes": ("gpu", 150, {"needs": "Cuda", "from": VALUED + [ME + "tpu"], "steps": [
+        step("test_shapes.py", "--practice", "{made}", "--precision", HALF["gpu"], minutes=140)]}),
 }
 TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
 SMALL = {"make_practice.py": ["--minutes", 2], "train_base.py": ["--minutes", 4, "--batch", 16, "--checks", 2, "--n-valid", 64],
-         "test_base.py": ["--n", 16, "--n-held-out", 32, "--batch", 16], "train_plan_wins.py": [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1],
+         "test_base.py": ["--n", 16, "--n-held-out", 32, "--batch", 16], "test_shapes.py": ["--n", 16, "--n-held-out", 32, "--batch", 16],
+         "train_plan_wins.py": [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1],
          "duel_planners.py": [*TINY, "--n-openings", 4]}
 
 

@@ -61,12 +61,27 @@ class Memory:
         self.last.pop(uid, None)
 
 
+def chorus(judges: list):
+    """Several judges as one: the average of their win chances and of the logarithms of their move chances."""
+    import keras
+    from keras import layers, ops
+    x = judges[0].input
+    for i, j in enumerate(judges):
+        j.name = f"judge_{i}"                                         # they come with the same one
+    said = [j(x) for j in judges]
+    chance = layers.Average(dtype="float32")([layers.Softmax(dtype="float32")(s["value"]) for s in said])
+    moves = layers.Average(dtype="float32")([s["policy"] for s in said])
+    value = layers.Lambda(lambda v: ops.log(ops.maximum(v, 1e-12)), dtype="float32", name="as_logits")(chance)
+    return keras.Model(x, {"value": value, "policy": moves, "feat": said[0]["feat"]})
+
+
 class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
                  decay: float = 0.01, valuer=None, answers: int = 1, rules=None, lead: bool | None = None):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
-        path of its weights (JudgeLearner.save). The moves the dream follows and the judge's state stay the old judge's.
+        path of its weights (JudgeLearner.save), or several paths: judges that answer with one voice (`chorus`). The moves the
+        dream follows and the judge's state stay the old judge's.
         lead: True, the second judge also says which moves the dream follows (step 7); the first one only lends the planner its
         eyes: its last state, and how much the two disagree. False: as without it, but the same compiled dream (`other`).
         answers: how many moves of our own `tree` tries after every reply (step 6); the best of them counts.
@@ -100,12 +115,15 @@ class DreamLearner:
         self.tv = put(judge.trainable_variables)
         nets = {"encode": encode, "step": step, "read": read, "check": check}
         if valuer is not None:
-            nets["valuer"] = self.valuer_net = split(load_for_rl(base, precision), cfg["cut"])[1]
-            if valuer != "copy":
-                z = np.load(valuer)
-                assert len(z.files) == len(self.valuer_net.variables)
-                for i, v in enumerate(self.valuer_net.variables):
-                    v.assign(z[f"a{i}"])
+            judges = []
+            for path in valuer if isinstance(valuer, (list, tuple)) else [valuer]:
+                judges.append(split(load_for_rl(base, precision), cfg["cut"])[1])
+                if path != "copy":
+                    z = np.load(path)
+                    assert len(z.files) == len(judges[-1].variables)
+                    for i, v in enumerate(judges[-1].variables):
+                        v.assign(z[f"a{i}"])
+            nets["valuer"] = self.valuer_net = judges[0] if len(judges) == 1 else chorus(judges)
             self.fz["valuer"] = put(self.valuer_net.variables)
         if lead is not None:
             assert valuer is not None
