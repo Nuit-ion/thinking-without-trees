@@ -1020,3 +1020,51 @@ positions:
 
 How it will be read, written before the numbers are there: a shape is worth a step of its own if it gives away at least 0.10 less than today's on the held-out positions, with the
 whole interval above 0 (step 7's 0.20 were worth 80 Elo). What is chosen here is only the plan; a match decides, as always.
+
+### Result (2026-12-26, Kaggle 2 x T4, 73 minutes): no shape reaches the mark; what holds the player back is how it judges
+
+Given away per 100 moves on the 20,000 held-out positions, simple rule; in brackets how much less than on today's dream, with 95% interval:
+
+| Dream: candidates, replies, answers | Boards | One network | Two networks with one voice |
+|---|---|---|---|
+| 4, 3, 3 (today's) | 53 | 1.53 | 1.51 (0.01 [-0.02, 0.05]) |
+| 4, 4, 4 | 85 | 1.50 (0.03 [0.01, 0.05]) | 1.48 (0.04 [0.00, 0.08]) |
+| 8, 3, 3 | 105 | 1.48 (0.04 [0.02, 0.07]) | 1.46 (0.07 [0.03, 0.10]) |
+| 8, 4, 4 | 169 | **1.44 (0.09 [0.06, 0.12])** | **1.43 (0.10 [0.06, 0.14])** |
+| 8, 2, 2, then 4, 4 for the best 3 of them | 99 | 1.45 (0.08 [0.05, 0.11]) | 1.43 (0.10 [0.06, 0.14]) |
+
+- *More of everything brings little.* Three times the boards give away 0.09 less; asked for were 0.10. With two networks it is 0.0996: missed by a hair, with six times the work. (On the 2,000 fresh
+  positions the biggest dream gives away 0.19 less [0.06, 0.32]. That fits both.)
+- *Looking where it matters saves boards, but finds nothing more.* A short look at 8 candidates and a closer one at the best 3 brings at least nine tenths of what the biggest dream brings, with 99
+  boards instead of 169. So the loops would make thinking cheaper. What they could reach at best is the biggest dream's 0.09.
+- *The good moves are there.* The best of today's 4 candidates would give away 0.32, the best of 8 only 0.02, and what none of them named costs another 0.02 (Stockfish's own move is among
+  the first 4 in 85% of the positions, among the first 8 in 95%). But the rule makes 1.53 and 1.44 of them.
+- *So it is the judging.* If the errors in what the candidates are worth were smaller by so much, today's dream would give away:
+
+  | as it is | 5% | 10% | 20% | 30% | 50% |
+  |---|---|---|---|---|---|
+  | 1.53 | 1.42 | 1.32 | 1.14 | 0.98 | 0.70 |
+
+  Being 5% less wrong is worth more than three times the boards, 10% as much as all of step 7 (0.20 less, +80 Elo).
+- *And the better it judges, the more a wider dream is worth.* Eight candidates instead of four bring 0.04 today, 0.10 with errors a fifth smaller, 0.18 with half the errors. So first the
+  network, then the wider dream and the loops.
+- *Two networks with one voice* are no better than one on today's dream. They come from the same start and the same boards and turned out to be wrong in the same places, not in different ones as
+  assumed above. That says nothing about what a better network would bring.
+
+**Is there room for a better network of this size? Yes.** One look at the board after each move, the same moves of the 2,000 positions for all (what is right or wrong about all moves of a position is taken out):
+
+| | Error between moves | Gives away |
+|---|---|---|
+| `rl_long`, the base | 0.075 | 2.38 |
+| step 4's judge | 0.068 | 1.91 |
+| the network of step 7 | 0.066 | 1.81 |
+| DeepMind's network of the same size | **0.058** | **1.37** |
+
+DeepMind's is 12% less wrong than ours [8, 16]. Step 7's result says that a network of this size has learned what this lesson can teach. That holds for *these* boards: on those it learned from its
+error fell to 0.053, on new ones it stayed at 0.063, so it began to learn them by heart. What it lacks first is not size but *different* boards: DeepMind's saw 41 billion, ours about 0.3 billion in all
+its lessons together.
+
+**What follows:** the next step is a much bigger school for the network, not a bigger dream.
+
+Checked: today's dream found inside the big one is the same dream (the same candidates everywhere, their worth differs by 0.0001 on average), and a second program that shares no code with the first
+gives the same numbers. `python scripts/read_shapes.py <folder with dreams_*.npz> --practice data/kaggle` prints everything here that the job's own log does not.

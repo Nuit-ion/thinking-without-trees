@@ -40,6 +40,9 @@ The best player is still `rl_long` + the imagination + planner A of step 3c.
 *Added on 2026-12-25:* step 7, the practice for the base described below, gave **+80 [+62, +97]** (1,000 games). The network that practised now judges the dreams and names the moves;
 that is the best player now. Its extra lesson, the jump, did not help. Details: "Step 7, result" in docs/IMAGINATION.md.
 
+*Added on 2026-12-26:* cause 2 still holds. The network of step 7 is less wrong about the moves of one position (0.066) than step 4's judge (0.068), DeepMind's of the same size less than both
+(0.058). A dream three times as big would give away 0.09 less per 100 moves, a network that is 5% less wrong 0.10 less. Details: "Before step 8" in docs/IMAGINATION.md.
+
 ## Checks made for this review
 
 All on the 2,000 positions of step 3d: one own move from each of 2,000 games, with Stockfish's value of the 4 candidate moves.
