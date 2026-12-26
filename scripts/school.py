@@ -116,7 +116,7 @@ class Library:
         ctx, rng = mp.get_context("spawn"), np.random.default_rng(8)
         self.singles, self.roots, self.wait, self.held, self.count = data.Stream(), [], {}, [], {}
         self.families, self.old, self.had = data.Shelf(a.room, 1), data.Shelf(2_000_000, 2), np.zeros(0, np.int64)
-        self.new, self.names = data.Shelf(a.room_new, 3, often=a.often), []
+        self.new, self.valued = data.Shelf(a.room_new, 3, often=a.often, fresh=True), 0
         self.folder, self.ahead, self.known = Path(a.folder), a.ahead, set()
         practice = [("practice", str(f), 0) for x in a.practice.split(",") for f in below(x, "valued_*.npz")]
         shards = [("families", str(f), 0) for x in a.shards.split(",") for f in below(x, a.shard_files)]
@@ -200,6 +200,8 @@ class Library:
             for f in sorted(self.folder.glob("tempted_*.npz")):
                 if f.name not in self.known:
                     self.known.add(f.name)
+                    with np.load(f) as z:
+                        self.valued += len(z["index"])
                     x = practice_rows(f)
                     self.new.add({k: x[k] for k in ROWS})
             time.sleep(5)
@@ -217,9 +219,9 @@ class Library:
         return {k: np.concatenate([o[k] for o in out]) for k in out[0]} if out else None
 
     def batch(self, shape, rng) -> dict | None:
-        """Rows for one step: practice, families, singles."""
+        """Rows for one step: practice (one in eight from step 7, the others new), families, singles."""
         k, nf, ns = shape
-        new = self.new.draw(k - k // 4)
+        new = self.new.draw(k - k // 8)
         old = self.old.draw(k - len(new["tokens"]) if new else k)
         parts = {"p": {c: np.concatenate([new[c], old[c]]) for c in ROWS} if new and old else old, "f": self.families.draw(nf), "s": self.singles.draw(ns)}
         if parts["s"] is None and not self.wait.get("singles"):  # DeepMind's files cannot be had: single moves of our own positions
@@ -298,6 +300,7 @@ def learn(a):
     end, check, history, best, stockfish = T0 + 60 * a.until, None, [], None, None
     recent, i, checks, named, last_named, t, said, steps_said = [], 0, 0, len(list(Path(a.folder).glob("grown_*.npz"))), 0.0, None, time.time(), 0
     seen, checked, earlier = 0, 0, out / "lesson.json"
+    given = sum(len(np.load(f)["index"]) for f in Path(a.folder).glob("grown_*.npz"))                       # positions that went to Stockfish
     if Path(a.start).name == "last.npz" and earlier.exists():     # a second attempt: what was best stays until something is better, and a shorter lesson learns more slowly
         d = json.loads(earlier.read_text())
         history, best, seen = d["log"], d["best"], d["log"][-1]["boards"]
@@ -320,7 +323,7 @@ def learn(a):
              **report(check, *L.look("grade", (check["tokens"], check["moves"], check["best"]), look["grade"]))}
         better = best is None or r["between candidates"] < best["between candidates"]
         history.append(r)
-        say(f"== held out, {len(check['tokens']):,} positions, after {i:,} steps: {told(r)}{'  kept' if better else ''}" + (f"  COPIES APART {r['apart']:.1e}" if r["apart"] > 1e-5 else ""))
+        say(f"== held out, {len(check['tokens']):,} positions, after {i:,} steps: {told(r)}{'  kept' if better else ''}" + (f"  COPIES APART {r['apart']:.1e}" if r["apart"] > 1e-3 else ""))
         L.save(out / "last.npz")
         if better:
             best = r
@@ -369,7 +372,8 @@ def learn(a):
             if not np.isfinite(m["value"]):
                 sys.exit("the lesson is not a number any more")
             recent, said, steps_said = [], time.time(), i
-        if "name" in L._ready and lib.roots and done < 0.97 and time.time() - last_named > 60 * a.name_every:
+        wait = time.time() - last_named                           # new names every now and then, and sooner if Stockfish would run out of work
+        if "name" in L._ready and lib.roots and done < 0.97 and (wait > 60 * a.name_every or wait > 120 and given - lib.valued < a.name // 4 <= sum(len(x["tokens"]) for x in lib.roots)):
             x, s = lib.some_roots(a.name), time.time()
             moves, chance = L.look("name", (x["tokens"], x["legal"], np.random.default_rng((8, named)).random((len(x["tokens"]), 2), np.float32)), look["name"])
             keep = (chance > 0.03) & (chance < 0.97) | (np.random.default_rng((9, named)).random(len(chance)) < 0.25)    # few that are as good as decided
@@ -377,7 +381,7 @@ def learn(a):
             np.savez(f.with_name("growing.npz"), tokens=x["tokens"][keep], moves=moves[keep], index=(named + 1) * 10 ** 8 + np.flatnonzero(keep))
             os.replace(f.with_name("growing.npz"), f)
             say(f"named the moves that tempt it in {len(keep):,} positions, {time.time() - s:.0f}s; {keep.sum():,} of them go to Stockfish")
-            named, last_named = named + 1, time.time()
+            named, last_named, given = named + 1, time.time(), given + int(keep.sum())
             alive()
             if stockfish is None:
                 stockfish = subprocess.Popen([sys.executable, "-u", __file__, "value", "--folder", str(a.folder), "--workers", str(a.workers), "--nodes", str(a.nodes),
@@ -410,7 +414,7 @@ def learn(a):
 def _start(nodes):
     import make_practice
     lower_priority(10)
-    make_practice._start(nodes)
+    make_practice._start(nodes, 1, False)                         # a small memory is enough for so few nodes, and nobody asks for the later boards
 
 
 def value(a):
@@ -449,14 +453,14 @@ def value(a):
         nonlocal rows, shard
         if rows:
             x = {k: np.concatenate([r[k] for r in rows]) for k in rows[0]}
-            np.savez(folder / "writing.npz", **x)
+            np.savez_compressed(folder / "writing.npz", **x)
             os.replace(folder / "writing.npz", folder / f"tempted_{shard:04d}.npz")                # not valued_*.npz: the checks look for held-out positions in those
             rows, shard = [], shard + 1
     with mp.get_context("spawn").Pool(a.workers, _start, (a.nodes,)) as pool:
         for i, (v, over, line, _) in pool.imap_unordered(_value, noted()):
             free.release()
             _, tokens, moves = given.pop(int(i[0]))
-            rows.append({"index": i, "tokens": tokens, "moves": moves, "value": v, "over": over, "line": line,
+            rows.append({"index": i, "tokens": tokens, "moves": moves, "value": v, "over": over, "line": line[..., :1],
                          "opening": np.full(len(i), 99, np.uint32), "own": np.zeros(len(i), bool)})           # 99: of no opening that is held out
             done, boards = done + len(i), boards + int((np.isfinite(v) & ~over).sum())
             if len(rows) * per >= a.shard:
@@ -488,7 +492,7 @@ def main():
     ap.add_argument("--check", default=str(paths.EVAL / "longer/positions.json"))
     ap.add_argument("--folder", default=str(paths.DATA / "practice8"), help="named positions and what Stockfish says")
     ap.add_argument("--precision", default="float32")
-    ap.add_argument("--shape", default="6,18,338", help="rows per device and step: practice (11 boards each), families (6), singles")
+    ap.add_argument("--shape", default="14,18,250", help="rows per device and step: practice (11 boards each), families (6), singles")
     ap.add_argument("--lr", type=float, default=2.8e-4)
     ap.add_argument("--warmup", type=int, default=1000)
     ap.add_argument("--between", type=float, default=60.0)
@@ -503,15 +507,15 @@ def main():
     ap.add_argument("--say-every", type=float, default=3)
     ap.add_argument("--readers", type=int, default=20)
     ap.add_argument("--part", type=int, default=1_000_000, help="rows handed over at once")
-    ap.add_argument("--ahead", type=float, default=3e8, help="singles read before they are needed")
+    ap.add_argument("--ahead", type=float, default=1.5e8, help="singles read before they are needed")
     ap.add_argument("--room", type=int, default=42_000_000, help="families, at most")
-    ap.add_argument("--room-new", type=int, default=12_000_000)
+    ap.add_argument("--room-new", type=int, default=36_000_000)
     ap.add_argument("--often", type=float, default=2.5, help="how often a new tempting position is shown, on average, at most")
-    ap.add_argument("--root-share", type=float, default=0.03)
-    ap.add_argument("--name", type=int, default=1_700_000, help="positions in which it names moves at a time")
-    ap.add_argument("--name-every", type=float, default=65, help="minutes")
+    ap.add_argument("--root-share", type=float, default=0.06)
+    ap.add_argument("--name", type=int, default=2_200_000, help="positions in which it names moves at a time")
+    ap.add_argument("--name-every", type=float, default=35, help="minutes; sooner if Stockfish would run out of work")
     ap.add_argument("--workers", type=int, default=0, help="processors for Stockfish (0: no new boards)")
-    ap.add_argument("--nodes", type=int, default=20000)
+    ap.add_argument("--nodes", type=int, default=5000, help="Stockfish's, for a new board (scripts/check_labels.py)")
     ap.add_argument("--shard", type=int, default=40000)
     a = ap.parse_args()
     try:

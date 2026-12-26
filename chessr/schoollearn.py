@@ -21,6 +21,17 @@ from .imagine import judge_arrays, save_judge
 from .schooldata import KIDS
 
 
+def first_copy(mapped):
+    """A program that gives all devices the first one's copy of a state. mapped: DreamLearner.mapped."""
+    import jax
+    import jax.numpy as jnp
+
+    def agree(state):
+        first = jax.lax.axis_index("b") == 0
+        return jax.tree.map(lambda x: jax.lax.psum(jnp.where(first, x, jnp.zeros_like(x)), "b"), state)
+    return jax.jit(mapped(agree, 1, 0, whole=True))
+
+
 class SchoolLearner:
     def __init__(self, base, imagination, start, rules, precision: str = "float32", related: bool = True, between: float = 60.0, policy: float = 1.0,
                  decay: float = 0.01):
@@ -179,6 +190,7 @@ class SchoolLearner:
                     lot.append(which)
                     z = net(fz, "step", [z, jnp.maximum(played, 0)])
             return jnp.concatenate([*out, jnp.stack(lot, 1)], 1).astype(jnp.int16), chance
+        self._agree, self.updates = first_copy(m.mapped) if m.n_dev > 1 else None, 0
         self._train, self._pictures = jax.jit(train), pictures
         self._programs = {"grade": (grade, 3), "name": (name, 3)}
         self._ready = {}
@@ -190,6 +202,9 @@ class SchoolLearner:
 
     def update(self, b: dict, rate: float) -> dict:
         """One step. The numbers of the lessons come back as they are on the device: reading them waits for the step to end."""
+        if self._agree and self.updates % 100 == 0:                     # graphics cards add up the relations' gradients in any order: the rounding differs, and it would add up
+            self.p, self.opt = self._agree((self.p, self.opt))
+        self.updates += 1
         self.p, self.opt, log = self._train(self.p, self.opt, self.m.fz, b, np.float32(rate))
         return log
 
@@ -212,7 +227,7 @@ class SchoolLearner:
 
     # ------------------------------------------------------------------ keeping
     def apart(self) -> float:
-        """The largest difference between the devices' copies of the weights. Has to be 0, or rounding."""
+        """The largest difference between the devices' copies of the weights. Has to be 0, or what a hundred steps make of rounding."""
         return max((float(np.abs(np.asarray(c.data) - np.asarray(w.addressable_shards[0].data)).max()) for w in self.p for c in w.addressable_shards[1:]), default=0.0)
 
     def save(self, path):

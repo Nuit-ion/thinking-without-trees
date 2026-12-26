@@ -137,6 +137,34 @@ def test_it_learns_grades_and_names(tmp_path):
     assert all(np.array_equal(x, y) for x, y in zip(judge_arrays(L.m.judge_net, tmp_path / "x.npz"), new))
 
 
+AGREE = """
+import numpy as np, jax
+from types import SimpleNamespace
+from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
+from chessr.dreamlearn import DreamLearner
+from chessr.schoollearn import first_copy
+m = SimpleNamespace(mesh=Mesh(np.array(jax.devices()), ("b",)))
+every = NamedSharding(m.mesh, P())
+
+
+def differing(x):
+    return jax.make_array_from_single_device_arrays(x.shape, every, [jax.device_put((x + k).astype(x.dtype), d) for k, d in enumerate(jax.devices())])
+
+
+mine = [np.arange(6, dtype=np.float32).reshape(2, 3), np.int32(7), np.linspace(0, 1, 5, dtype=np.float32)]
+state = ([differing(mine[0])], (differing(np.asarray(mine[1])), differing(mine[2])))
+copies = lambda s: [[np.asarray(c.data) for c in x.addressable_shards] for x in jax.tree.leaves(s)]
+assert len(jax.devices()) == 8 and all(abs(c[7] - c[0] - 7).max() < 1e-5 for c in copies(state))
+for x, c in zip(mine, copies(first_copy(lambda *a, **k: DreamLearner.mapped(m, *a, **k))(state))):
+    assert len(c) == 8 and all((y == x).all() and y.dtype == np.asarray(x).dtype for y in c)
+"""
+
+
+def test_copies_that_drifted_apart_are_made_equal():
+    env = {**os.environ, "XLA_FLAGS": "--xla_force_host_platform_device_count=8", "JAX_PLATFORMS": "cpu", "PYTHONPATH": str(paths.ROOT), "KERAS_BACKEND": "jax"}
+    subprocess.run([sys.executable, "-c", AGREE], env=env, check=True, stdin=subprocess.DEVNULL, timeout=100)
+
+
 @needs_model
 def test_two_devices_learn_the_same_as_one(tmp_path):
     here, res, run = os.path.dirname(os.path.abspath(__file__)), [], []

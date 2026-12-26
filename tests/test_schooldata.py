@@ -112,6 +112,16 @@ def test_shelf_and_stream():
     assert all(np.array_equal(y, [2 * x, 2 * x + 1]) if x < 30 else not y.any() for x, y in zip(r["x"], r["y"]))
     s.add({"x": np.arange(200), "y": np.zeros((200, 2), int)})
     assert s.n == 100                                                        # no more room
+    s, seen = Shelf(1000, often=2.5, fresh=True), []                         # what comes in is shown before anything is shown again
+    for k in range(10):
+        s.add({"x": np.arange(30 * k, 30 * k + 30)})
+        seen.append(np.concatenate([s.draw(12)["x"] for _ in range(4)]))
+        assert set(range(30 * k, 30 * k + 30)) <= set(seen[-1]) and seen[-1].max() < 30 * k + 30
+    count = np.bincount(np.concatenate(seen))
+    assert count.min() >= 1 and count.sum() == 480 and s.first == s.n == 300
+    while (x := s.draw(12)) is not None:
+        assert len(x["x"]) == 12
+    assert s.shown == 744                                                    # one more step would be more than 2.5 times 300
     f = Stream()
     assert f.draw(3) is None
     f.add({"tokens": np.arange(5)})
@@ -151,5 +161,5 @@ def test_a_step_is_put_together_from_all_sources_or_from_what_there_is():
     b = lib.batch((8, 6, 20), rng)
     assert {k.split("_")[0] for k in b} == {"p", "f", "s"} and (b["s_value"] == 0.25).all() and (b["p_tokens"][:, 0] == 1).all()
     assert b["p_tokens"].shape == (8, 68) and b["f_moves"].shape == (6, KIDS) and all(f"p_{c}" in b for c in (*ROWS, "flip"))
-    lib.new.add(practice(9, 3))                                                              # new practice: three quarters of the practice, each at most twice on average
-    assert [int((lib.batch((8, 6, 20), rng)["p_tokens"][:, 0] == 3).sum()) for _ in range(4)] == [6, 6, 6, 0]
+    lib.new.add(practice(9, 3))                                                              # new practice: seven in eight of the practice, each at most twice on average
+    assert [int((lib.batch((8, 6, 20), rng)["p_tokens"][:, 0] == 3).sum()) for _ in range(4)] == [7, 7, 0, 0]

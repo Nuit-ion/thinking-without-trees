@@ -204,10 +204,12 @@ def without(rows: dict, apart) -> dict:
 # ------------------------------------------------------------------ handing them out
 class Shelf:
     """Rows that can be shown again and again, in a new random order every time. More can be added while it is in use, up to `room` rows.
-    often: how often a row may be shown on average before no more are handed out (None comes back then)."""
+    often: how often a row may be shown on average before no more are handed out (None comes back then). fresh: rows that were never shown come first, as
+    they came; for rows that go on coming in, of which the last ones would otherwise wait for their turn until the lesson is over."""
 
-    def __init__(self, room: int, seed: int = 0, often: float | None = None):
+    def __init__(self, room: int, seed: int = 0, often: float | None = None, fresh: bool = False):
         self.room, self.often, self.rng, self.lock = room, often, np.random.default_rng(seed), threading.Lock()
+        self.fresh, self.first = fresh, 0                       # the first row that was never shown
         self.rows, self.n, self.shown, self.order = None, 0, 0, np.zeros(0, np.int64)
 
     def add(self, rows: dict):
@@ -225,9 +227,11 @@ class Shelf:
         with self.lock:
             if not self.n or self.often is not None and self.shown + n > self.often * self.n:
                 return None
-            while len(self.order) < n:
-                self.order = np.concatenate([self.order, self.rng.permutation(self.n)])
-            i, self.order = np.sort(self.order[:n]), self.order[n:]
+            k = min(n, self.n - self.first) if self.fresh else 0
+            new, self.first = np.arange(self.first, self.first + k), self.first + k
+            while len(self.order) < n - k:
+                self.order = np.concatenate([self.order, self.rng.permutation(self.first if self.fresh else self.n)])
+            i, self.order = np.concatenate([np.sort(self.order[:n - k]), new]), self.order[n - k:]
             self.shown += n
             return {k: v[i] for k, v in self.rows.items()}
 

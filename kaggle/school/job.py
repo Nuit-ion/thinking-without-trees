@@ -48,10 +48,12 @@ LITTLE = ["--precision", "mixed_bfloat16", "--until", 45, "--workers", 2, "--sha
           "--part", 100_000, "--root-share", 0.002, "--look", 16, "--n-valid", 64, "--checks", 3, "--name", 256, "--shard", 64, "--say-every", 1, "--warmup", 5]
 PLANS = {
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
-    "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "6,18,338", "--lr", 2.8e-4,
+    "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "14,18,250", "--lr", 2.8e-4,
                                                      minutes=528, again=True)]},
     # is DeepMind's data what we take it for, and on the same scale as ours?
     "data": {"steps": [step("check_school_data.py", "--shards", given, "--file", 1327, "--seed", 1, "--n", 2000, "--n-values", 8000, minutes=35)]},
+    # how long should Stockfish look at a new board?
+    "labels": {"steps": [step("check_labels.py", "--practice", given, "--workers", 4, minutes=30)]},
     # the same in miniature on a free processor that pretends to be eight chips
     "small": {**EIGHT, "steps": [learn("--steps", 60, "--name-every", 5, *LITTLE, minutes=60, again=True)]},
     "small-again": {**EIGHT, "steps": [learn("--steps", 24, "--name-every", 3, "--crash-at", 10, *LITTLE, minutes=60, again=True)]},                       # with a crash on purpose

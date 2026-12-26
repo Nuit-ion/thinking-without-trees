@@ -24,6 +24,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "data": ("cpu", 40, {"sets": [OLD, SHARDS[1]]}),
     **{p: ("cpu", 75, {"sets": [OLD, *SHARDS], "from": VALUED}) for p in ("small", "small-again", "small-stuck")},
     **{f"trial-{name}": ("gpu", 250, {"sets": [OLD, *SHARDS], "from": VALUED}) for name in ("related", "plain")},
+    "labels": ("cpu", 35, {"sets": [OLD], "from": VALUED}),
     "trial-mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "trial-related", ME + "trial-plain"]}),
     "mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
     "wins": ("tpu", 535, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}),

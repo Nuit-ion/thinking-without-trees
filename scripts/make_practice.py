@@ -183,9 +183,10 @@ def boards_of(tokens, moves) -> list:
     return out
 
 
-def value_root(tokens, moves, nodes: int, all_boards: bool = False):
+def value_root(tokens, moves, nodes: int, all_boards: bool = False, later: bool = True):
+    """later: also the boards 2, 4 and 8 half-moves later (only the jump of step 7 needed them)."""
     value, over = np.full(BOARDS, np.nan, np.float32), np.zeros(BOARDS, bool)
-    line, ahead = np.full((BOARDS, LINE), -1, np.int16), np.zeros((BOARDS, len(AHEAD), 68), np.uint8)
+    line, ahead = np.full((BOARDS, LINE), -1, np.int16), np.zeros((BOARDS, len(AHEAD) * later, 68), np.uint8)
     ENGINE.say("ucinewgame")
     for i, b in enumerate(boards_of(tokens, moves)):
         if b is None:
@@ -198,6 +199,8 @@ def value_root(tokens, moves, nodes: int, all_boards: bool = False):
         for p, u in enumerate(pv[:LINE]):
             m = chess.Move.from_uci(u)
             line[i, p] = enc.move_to_index(m, c.turn)
+            if not later:                                      # the best move is all that is asked for
+                break
             c.push(m)
             if p + 1 in AHEAD:
                 ahead[i, AHEAD.index(p + 1)] = enc.encode_board(c)
@@ -206,24 +209,23 @@ def value_root(tokens, moves, nodes: int, all_boards: bool = False):
     return value, over, line, ahead
 
 
-def _start(nodes):
-    global ENGINE, NODES
+def _start(nodes, hash_mb: int = 4, later: bool = True):
+    global ENGINE, SETTINGS
     from chessr.arena import Uci
-    ENGINE, NODES = Uci(str(paths.stockfish_path()), 4), nodes
+    ENGINE, SETTINGS = Uci(str(paths.stockfish_path()), hash_mb), (nodes, hash_mb, later)
 
 
 def _value(job):
-    global ENGINE
     i, tokens, moves = job
-    out = []
+    out, (nodes, _, later) = [], SETTINGS
     for t, m in zip(tokens, moves):
         try:
-            out.append(value_root(t, m, NODES))
+            out.append(value_root(t, m, nodes, later=later))
         except Exception as e:                                 # one position must not end twelve hours of work
             print("left out:", enc.decode_board(t).fen(), repr(e)[:80], flush=True)
-            _start(NODES)
+            _start(*SETTINGS)
             out.append((np.full(BOARDS, np.nan, np.float32), np.zeros(BOARDS, bool), np.full((BOARDS, LINE), -1, np.int16),
-                        np.zeros((BOARDS, len(AHEAD), 68), np.uint8)))
+                        np.zeros((BOARDS, len(AHEAD) * later, 68), np.uint8)))
     return i, tuple(np.stack(x) for x in zip(*out))
 
 

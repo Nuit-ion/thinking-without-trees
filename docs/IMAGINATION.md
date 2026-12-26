@@ -1111,6 +1111,49 @@ in one piece; after the first check the free memory of a card was no longer in o
 the other. And a lesson that begins anew would have taken steps of the same size, and failed at the same place each time. Now a step is half as big (the learning rate falls with its square root), half as big again
 after every failure, and a clock ends a lesson that has not moved for twenty minutes. All of it was rehearsed.
 
+**What the lesson without relations said** (26 December, 2 x T4, 2 hours, 20.5 million boards). As soon as the learning rate was up, the error between the candidates of the held-out positions rose
+from 0.0630 to 0.0667, and when the rate had fallen again it was back at 0.0636. A short lesson brings nothing; that alone would not be news. But it also shows what these boards teach: at the end the network
+was 6% less wrong about new families and 2% about new singles, and not at all about the moves that tempt it. In step 7 the first pass over 10.6 million boards *of that kind* took the same error from 0.075 to
+0.064, and four more passes over the same boards only to 0.063. What counts is new boards of that kind, and as planned above they would have been one in eight.
+
+**So the mix changes, before anything is trained on the TPU machine** (the marks stay as they are):
+
+- *Stockfish looks at a new board for 5,000 nodes instead of 20,000.* Measured on step 7's practice (`scripts/check_labels.py`, a free processor): the time on 480 positions, and on 160 of them the error
+  between the moves of a position against a look of 200,000 nodes:
+
+  | nodes | time per board | error between moves |
+  |---|---|---|
+  | 20,000 | 68 ms | 0.027 |
+  | 10,000 | 36 ms | 0.032 |
+  | **5,000** | **19 ms** | **0.036** |
+  | 2,500 | 10 ms | 0.043 |
+
+  The network itself is wrong by 0.063, so these values are still far better than its own, and there are 3.6 times as many. Every check goes on using the 20,000-node values.
+- *Practice becomes 30% of the boards* (from 13%), singles 49% (from 66%), families stay at 21%. Seven in eight of the practice positions are new ones.
+- *Every new position is shown once before any is shown again.* So far they would have been handed out in the order of a list that was only renewed when it was used up: what came in late, up to half of
+  them, would never have had its turn.
+- *New moves are named every 35 minutes, and sooner if Stockfish would run out of work.*
+
+If the machine's processors are as fast as in step 7, this gives about 1,000 new positions a second, 25 to 30 million in all: some twenty times what step 7 had.
+
+**With or without relations** (26 December, both lessons whole: 20,001 steps, 20.5 million boards, the same number from every source):
+
+| million boards | error between candidates, with relations | without |
+|---|---|---|
+| 0 | 0.0630 | 0.0630 |
+| 2.6 | 0.0659 | 0.0667 |
+| 7.7 | 0.0647 | 0.0656 |
+| 12.8 | 0.0639 | 0.0646 |
+| 17.9 | 0.0634 | 0.0636 |
+| **20.5** | **0.0632** | **0.0636** |
+
+The network with relations is ahead at seven of the eight checks, the last one included, which is the one the rule above goes by. It is a small lead, from one run each. **The relations go to the TPU machine.** They cost
+speed: 2,300 boards a second on two T4 instead of 2,975. For the boards that count most it does not matter, because there Stockfish sets the pace, not the network.
+
+*The copies drifted.* With relations the two cards' copies of the network differed by up to 0.001 in single weights at the end, without them not at all. Graphics cards add up the gradient of the relations in
+any order, so each card rounds in its own way, and over 20,000 steps that adds up. It did no visible harm here, but the lesson now gives all devices the first one's copy every 100 steps
+(`first_copy` in `chessr/schoollearn.py`; the test starts from copies that differ on purpose).
+
 **Marks:**
 1. The simple rule on today's dream, on the 20,000 held-out positions: at least 0.20 less given away per 100 moves than with the network of step 7, the whole interval above 0, and not more on the 2,000 fresh ones.
    (0.20 less was +80 Elo in step 7.) If it is less than 0.20 but at least 0.10 with the whole interval above 0, the match is played all the same, and only mark 2 counts. Below that: no match, first the cause.
