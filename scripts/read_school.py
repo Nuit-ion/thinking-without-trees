@@ -20,10 +20,10 @@ import numpy as np  # noqa: E402
 
 def lesson(folder):
     d = json.loads((Path(folder) / "lesson.json").read_text())
-    print(f"{Path(folder).name}: {d['boards a step']:,} boards a step, kept step {d['best']['step']:,}")
+    print(f"{Path(folder).name}: {d['boards a step']:,} boards a step, kept: after {d['best'].get('boards', d['best']['step'] * d['boards a step']) / 1e6:,.1f} million boards")
     print("    minutes  million boards   error  candidates  replies  answers  gives away  move among first 4  same move")
     for r in d["log"]:
-        print(f"    {r['minutes']:7.0f}  {r['step'] * d['boards a step'] / 1e6:14.1f}  {r['error']:.4f}      {r['between candidates']:.4f}   {r['between replies']:.4f}   {r['between answers']:.4f}"
+        print(f"    {r['minutes']:7.0f}  {r.get('boards', r['step'] * d['boards a step']) / 1e6:14.1f}  {r['error']:.4f}      {r['between candidates']:.4f}   {r['between replies']:.4f}   {r['between answers']:.4f}"
               f"  {r['gives away']:10.2f}  {r['best move among 4']:17.1f}%  {r['same move']:8.1f}%")
     print("    shown, millions:", {k: round(v / 1e6, 2) for k, v in d["shown"].items()}, "there:", {k: round(v / 1e6, 2) for k, v in d["there"].items()})
 

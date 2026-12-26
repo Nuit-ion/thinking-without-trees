@@ -297,19 +297,26 @@ def learn(a):
     threading.Thread(target=feed, daemon=True).start()
     end, check, history, best, stockfish = T0 + 60 * a.until, None, [], None, None
     recent, i, checks, named, last_named, t, said, steps_said = [], 0, 0, len(list(Path(a.folder).glob("grown_*.npz"))), 0.0, None, time.time(), 0
+    seen, checked, earlier = 0, 0, out / "lesson.json"
+    if Path(a.start).name == "last.npz" and earlier.exists():     # a second attempt: what was best stays until something is better, and a shorter lesson learns more slowly
+        d = json.loads(earlier.read_text())
+        history, best, seen = d["log"], d["best"], d["log"][-1]["boards"]
+        a.lr *= max(1 - history[-1]["done"], 0.05) ** 0.5
+        say(f"it goes on after {seen / 1e6:,.1f} million boards, best so far {best['between candidates']:.4f} between candidates; learning rate {a.lr:.1e}")
 
     def memory() -> str:
         use = jax.local_devices()[0].memory_stats() or {}
         return f"memory of a device: {use.get('peak_bytes_in_use', 0) / 1e9:.1f} of {use.get('bytes_limit', 0) / 1e9:.1f} GB"
 
     def measure(done):
-        nonlocal best, check
+        nonlocal best, check, checked
         if check is None:
             rows = {k: np.concatenate([x[k] for x in lib.held]) for k in lib.held[0]}
             order = np.unique(rows["index"], return_index=True)[1]                                          # the same ones every time
             order = np.random.default_rng(3).permutation(order)[:a.n_valid]
             check = {k: v[order] for k, v in rows.items()}
-        r = {"step": i, "minutes": round((time.time() - T0) / 60, 1), "done": done, "apart": L.apart(),
+        checked = i
+        r = {"step": i, "boards": seen + i * per_step, "minutes": round((time.time() - T0) / 60, 1), "done": done, "apart": L.apart(),
              **report(check, *L.look("grade", (check["tokens"], check["moves"], check["best"]), look["grade"]))}
         better = best is None or r["between candidates"] < best["between candidates"]
         history.append(r)
@@ -383,11 +390,11 @@ def learn(a):
             break
     over.set()
     alive()
-    last["grade"].join(0 if history else 600)
-    if "grade" not in L._ready:
-        L.save(out / "school.npz")                                # better than nothing: the marks will tell
-    elif not history or history[-1]["step"] != i:
+    last["grade"].join(0 if checked else 600)
+    if "grade" in L._ready and checked != i:
         measure(1.0)
+    elif not checked:
+        L.save(out / "school.npz")                                # better than nothing: the marks will tell
     if stockfish:
         try:
             stockfish.wait(120)                                   # it writes what it has
@@ -395,7 +402,7 @@ def learn(a):
             stockfish.kill()
     for p in lib.readers:
         p.terminate()
-    say(f"the lesson is over: {i:,} steps, {i * per_step / 1e6:,.0f} million boards; kept: step {best['step'] if best else i:,}")
+    say(f"the lesson is over: {i:,} steps, {(seen + i * per_step) / 1e6:,.0f} million boards in all; kept: what it was after {(best['boards'] if best else seen + i * per_step) / 1e6:,.1f} million")
     os._exit(0)                                                   # readers and threads have nothing left to do
 
 
