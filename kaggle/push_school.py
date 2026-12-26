@@ -22,7 +22,7 @@ SHARDS = ["yousifion/chessr-shards-v0", "yousifion/chessr-shards-v1"]           
 PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in kaggle/school/job.py, so that they can still change while it waits
     "lesson": ("tpu", 535, {"sets": [OLD, *SHARDS], "from": VALUED}),
     "data": ("cpu", 40, {"sets": [OLD, SHARDS[1]]}),
-    **{p: ("cpu", 75, {"sets": [OLD, *SHARDS], "from": VALUED}) for p in ("small", "small-again")},
+    **{p: ("cpu", 75, {"sets": [OLD, *SHARDS], "from": VALUED}) for p in ("small", "small-again", "small-stuck")},
     **{f"trial-{name}": ("gpu", 250, {"sets": [OLD, *SHARDS], "from": VALUED}) for name in ("related", "plain")},
     "trial-mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "trial-related", ME + "trial-plain"]}),
     "mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),

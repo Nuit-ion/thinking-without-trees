@@ -15,6 +15,7 @@ Writes data/runs/<run>/: school.npz (the judge, for DreamLearner(valuer=...)), l
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import multiprocessing as mp
 import os
@@ -67,14 +68,16 @@ def kept_apart(roots, check) -> np.ndarray:
     return np.unique(np.concatenate(keys))
 
 
-def read(jobs, made, apart, part: int, share: float):
+def read(jobs, made, apart, part: int, share: float, note: str):
     """A reader: takes files from `jobs`, puts rows into `made`. share: for how many of DeepMind's positions the list of allowed moves is written down
-    too, so that the network can name moves there."""
+    too, so that the network can name moves there. note: the list of what was downloaded."""
     lower_priority(5)
     while (job := jobs.get()) is not None:
-        kind, path = job
+        kind, path, n = job
         try:
             if kind == "singles":
+                with open(note, "a") as f:
+                    f.write(f"{path} {n}\n")
                 raw = data.fetch(path)
                 rows, size = data.without(data.bag_rows(raw), apart), len(raw)
                 del raw
@@ -115,26 +118,28 @@ class Library:
         self.families, self.old, self.had = data.Shelf(a.room, 1), data.Shelf(2_000_000, 2), np.zeros(0, np.int64)
         self.new, self.names = data.Shelf(a.room_new, 3, often=a.often), []
         self.folder, self.ahead, self.known = Path(a.folder), a.ahead, set()
-        practice = [("practice", str(f)) for x in a.practice.split(",") for f in below(x, "valued_*.npz")]
-        shards = [("families", str(f)) for x in a.shards.split(",") for f in below(x, a.shard_files)]
+        practice = [("practice", str(f), 0) for x in a.practice.split(",") for f in below(x, "valued_*.npz")]
+        shards = [("families", str(f), 0) for x in a.shards.split(",") for f in below(x, a.shard_files)]
         shards = [shards[i] for i in rng.permutation(len(shards))[:a.n_shards or None]]
-        files, total = [], 0
+        note = self.folder / "fetched.txt"                      # a second attempt takes other files, and both together stay within --gigabytes
+        had = dict(x.split() for x in note.read_text().splitlines()) if note.exists() else {}
+        files, total, before = [], 0, sum(map(int, had.values()))
         for i, n in self.sizes(rng.permutation(data.N_FILES)):
-            if n <= a.largest * 1e6 and total + n <= a.gigabytes * 1e9 and len(files) < (a.n_files or 10 ** 9):
-                files, total = files + [("singles", data.URL.format(i))], total + n
-        say(f"{len(practice)} files of practice, {len(shards)} of our own positions, {len(files)} of DeepMind's ({total / 1e9:.1f} GB)")
+            if n <= a.largest * 1e6 and before + total + n <= a.gigabytes * 1e9 and len(files) < (a.n_files or 10 ** 9) and data.URL.format(i) not in had:
+                files, total = files + [("singles", data.URL.format(i), n)], total + n
+        say(f"{len(practice)} files of practice, {len(shards)} of our own positions, {len(files)} of DeepMind's ({total / 1e9:.2f} GB" + (f", after {before / 1e9:.2f} GB in an earlier attempt)" if had else ")"))
         if not practice or not shards:
             sys.exit("something is missing")
         first, k = [], max(1, len(shards) // max(len(files), 1))                             # a bit of everything at once, so that the lesson can begin
         for i in range(max(len(files), len(shards) // k + 1)):
             first += files[i:i + 1] + shards[i * k:(i + 1) * k]
         self.jobs, self.made = ctx.Queue(), ctx.Queue(maxsize=24)
-        for kind, path in practice + first:
-            self.wait[kind] = self.wait.get(kind, 0) + 1
-            self.jobs.put((kind, path))
+        for job in practice + first:
+            self.wait[job[0]] = self.wait.get(job[0], 0) + 1
+            self.jobs.put(job)
         for _ in range(a.readers):
             self.jobs.put(None)
-        self.readers = [ctx.Process(target=read, args=(self.jobs, self.made, apart, a.part, a.root_share), daemon=True) for _ in range(a.readers)]
+        self.readers = [ctx.Process(target=read, args=(self.jobs, self.made, apart, a.part, a.root_share, str(note)), daemon=True) for _ in range(a.readers)]
         was = os.environ.get("JAX_PLATFORMS")
         os.environ["JAX_PLATFORMS"] = "cpu"                     # a reader must never reach for the devices the lesson runs on
         for p in self.readers:
@@ -293,6 +298,10 @@ def learn(a):
     end, check, history, best, stockfish = T0 + 60 * a.until, None, [], None, None
     recent, i, checks, named, last_named, t, said, steps_said = [], 0, 0, len(list(Path(a.folder).glob("grown_*.npz"))), 0.0, None, time.time(), 0
 
+    def memory() -> str:
+        use = jax.local_devices()[0].memory_stats() or {}
+        return f"memory of a device: {use.get('peak_bytes_in_use', 0) / 1e9:.1f} of {use.get('bytes_limit', 0) / 1e9:.1f} GB"
+
     def measure(done):
         nonlocal best, check
         if check is None:
@@ -313,33 +322,43 @@ def learn(a):
                                                      "shown": {k: getattr(lib, k).shown for k in ("singles", "families", "old", "new")},
                                                      "there": {k: getattr(lib, k).n for k in ("singles", "families", "old", "new")}, "read": lib.count}, indent=1))
 
+    def alive():
+        """Ends the lesson if this is not called again in time. A device that runs out of memory can leave the others waiting for it for ever, without an
+        error; this clock does not need Python to go on running."""
+        faulthandler.dump_traceback_later(60 * a.patience, exit=True)
+
+    alive()
     while True:
         try:
-            b = ready.get(timeout=1500)
+            b = ready.get(timeout=50 * a.patience)
         except queue.Empty:                                       # better to begin anew than to wait for the end of the job
-            sys.exit(f"nothing to learn from for 25 minutes; still to be read: {lib.wait}, there: singles {lib.singles.n}, families {lib.families.n}, practice {lib.old.n}")
+            sys.exit(f"nothing to learn from for {50 * a.patience / 60:.0f} minutes; still to be read: {lib.wait}, there: singles {lib.singles.n}, families {lib.families.n}, practice {lib.old.n}")
         if isinstance(b, Exception):
             raise b
         now = time.time()
         done = 0.0 if t is None else min(1.0, max(i / a.steps if a.steps else 0, (now - t) / max(end - t, 1)))
         recent.append(L.update(b, a.lr * min(1.0, (i + 1) / a.warmup) * 0.5 * (1 + np.cos(np.pi * done))))
         i += 1
-        if i == a.crash_at and Path(a.start).name != "last.npz":
+        if a.crash_at and i == abs(a.crash_at) and Path(a.start).name != "last.npz":
+            if a.crash_at < 0:
+                threading.Event().wait()                          # as if a device did not answer any more
             raise RuntimeError("a crash on purpose")
         if t is None:
             jax.block_until_ready(recent[-1])
             t = said = time.time()
             steps_said = i
-            use = jax.local_devices()[0].memory_stats() or {}
-            say(f"the first step is done; memory of a device: {use.get('peak_bytes_in_use', 0) / 1e9:.1f} of {use.get('bytes_limit', 0) / 1e9:.1f} GB")
-        if i % 20 == 0:
-            jax.block_until_ready(recent[-1])
+            alive()
+            say(f"the first step is done; {memory()}")
+        if i % 5 == 0 and len(recent) > 5:                        # never more than ten steps ahead of the devices
+            jax.block_until_ready(recent[-6])
+            alive()
         if time.time() - said > 60 * a.say_every or done >= 1:
-            m = {k: float(np.mean([x[k] for x in jax.device_get(recent)])) for k in recent[0]}
+            some = jax.device_get(recent[len(recent) % (len(recent) // 200 + 1)::len(recent) // 200 + 1])      # not all: thousands of single numbers take their time
+            m = {k: float(np.mean([x[k] for x in some])) for k in some[0]}
             s = (i - steps_said) * per_step / (time.time() - said)
             say(f"step {i:,}, {i * per_step / 1e6:,.0f} million boards, {s:,.0f} a second: " + ", ".join(f"{k} {v:.4f}" for k, v in m.items()) +
                 f" | shown/there in millions: singles {lib.singles.shown / 1e6:.1f}/{lib.singles.n / 1e6:.1f}, families {lib.families.shown / 1e6:.2f}/{lib.families.n / 1e6:.2f}, "
-                f"step 7's {lib.old.shown / 1e6:.2f}/{lib.old.n / 1e6:.2f}, new {lib.new.shown / 1e6:.3f}/{lib.new.n / 1e6:.3f}")
+                f"step 7's {lib.old.shown / 1e6:.2f}/{lib.old.n / 1e6:.2f}, new {lib.new.shown / 1e6:.3f}/{lib.new.n / 1e6:.3f} | {memory()}")
             if not np.isfinite(m["value"]):
                 sys.exit("the lesson is not a number any more")
             recent, said, steps_said = [], time.time(), i
@@ -352,15 +371,18 @@ def learn(a):
             os.replace(f.with_name("growing.npz"), f)
             say(f"named the moves that tempt it in {len(keep):,} positions, {time.time() - s:.0f}s; {keep.sum():,} of them go to Stockfish")
             named, last_named = named + 1, time.time()
+            alive()
             if stockfish is None:
                 stockfish = subprocess.Popen([sys.executable, "-u", __file__, "value", "--folder", str(a.folder), "--workers", str(a.workers), "--nodes", str(a.nodes),
                                               "--shard", str(a.shard), "--until", str(a.until)], stdin=subprocess.DEVNULL, env={**os.environ, "SCHOOL_T0": str(T0), "JAX_PLATFORMS": "cpu"})
         if "grade" in L._ready and not lib.wait["practice"] and done >= checks / a.checks:
             measure(done)
+            alive()
             checks = int(done * a.checks) + 1
         if done >= 1:
             break
     over.set()
+    alive()
     last["grade"].join(0 if history else 600)
     if "grade" not in L._ready:
         L.save(out / "school.npz")                                # better than nothing: the marks will tell
@@ -452,21 +474,22 @@ def main():
     ap.add_argument("--shards", default=str(paths.DATA / "shards_v1"), help="where our own positions are, any depth below; several: a,b")
     ap.add_argument("--shard-files", default="train-*.tfrecord*")
     ap.add_argument("--n-shards", type=int, default=0, help="only so many of them (0: all)")
-    ap.add_argument("--gigabytes", type=float, default=78, help="of DeepMind's files, at most")
+    ap.add_argument("--gigabytes", type=float, default=78, help="of DeepMind's files, at most, all attempts of a job together")
     ap.add_argument("--largest", type=float, default=1e4, help="only files up to so many megabytes")
     ap.add_argument("--n-files", type=int, default=0)
     ap.add_argument("--roots", default=str(paths.DATA / "practice/roots.npz"))
     ap.add_argument("--check", default=str(paths.EVAL / "longer/positions.json"))
     ap.add_argument("--folder", default=str(paths.DATA / "practice8"), help="named positions and what Stockfish says")
     ap.add_argument("--precision", default="float32")
-    ap.add_argument("--shape", default="12,36,676", help="rows per device and step: practice (11 boards each), families (6), singles")
-    ap.add_argument("--lr", type=float, default=4e-4)
+    ap.add_argument("--shape", default="6,18,338", help="rows per device and step: practice (11 boards each), families (6), singles")
+    ap.add_argument("--lr", type=float, default=2.8e-4)
     ap.add_argument("--warmup", type=int, default=1000)
     ap.add_argument("--between", type=float, default=60.0)
     ap.add_argument("--policy", type=float, default=1.0)
     ap.add_argument("--until", type=float, default=520, help="minutes after the job began; the learning rate falls to zero by then")
     ap.add_argument("--steps", type=int, default=0, help="end after so many steps, if that is sooner")
-    ap.add_argument("--crash-at", type=int, default=0, help="end with an error after so many steps, unless it begins from last.npz: to rehearse a second attempt")
+    ap.add_argument("--crash-at", type=int, default=0, help="end with an error after so many steps, unless it begins from last.npz: to rehearse a second attempt (-n: stop answering after n steps)")
+    ap.add_argument("--patience", type=float, default=20, help="minutes after which a lesson that does not go on is ended")
     ap.add_argument("--checks", type=int, default=16)
     ap.add_argument("--n-valid", type=int, default=12288)
     ap.add_argument("--look", type=int, default=2048, help="positions at a time, all devices together, when it is graded; eight times as many when it names moves")

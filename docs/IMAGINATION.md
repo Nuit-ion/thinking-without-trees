@@ -1085,7 +1085,7 @@ network of step 7. They add 1.9 million weights to the 10 million (`chessr/model
 
 | | Boards in a step | What they are |
 |---|---|---|
-| singles | 66% | a position from a human game, any legal move, Stockfish's value of the board after it. [DeepMind's public data](https://github.com/google-deepmind/searchless_chess) (Ruoss et al. 2024, CC-BY 4.0), up to 74 GB of its 1.1 TB, a billion boards, read by Kaggle's machine while the lesson runs |
+| singles | 66% | a position from a human game, any legal move, Stockfish's value of the board after it. [DeepMind's public data](https://github.com/google-deepmind/searchless_chess) (Ruoss et al. 2024, CC-BY 4.0), up to 72 GB of its 1.1 TB, 0.9 billion boards, read by Kaggle's machine while the lesson runs |
 | families | 21% | our own positions with three to five moves valued side by side (about 37 of the 99 million) |
 | practice | 13% | the eleven boards of step 7: moves that tempt the network, replies, answers. Step 7's 1.2 million positions, and new ones |
 
@@ -1093,8 +1093,8 @@ The new practice is made during the lesson: about once an hour the network, as i
 200 idle processors (about 3,000 boards a second, 20,000 nodes each). What tempts it now is what it learns next. This time the true list of allowed moves counts in the position itself; in step 7 up to 2.8% of the
 candidates were forbidden moves.
 
-Lessons as in step 7: who is winning (every board), how the moves of one position compare (families and practice, times 60), Stockfish's move (families and practice). The learning rate rises to 0.0004 and
-falls to zero with the clock.
+Lessons as in step 7: who is winning (every board), how the moves of one position compare (families and practice, times 60), Stockfish's move (families and practice). A step is 4,096 boards, the learning rate rises to
+0.00028 and falls to zero with the clock.
 
 **One scale for all three** (checked before any training, `scripts/check_school_data.py`). Our reader and python-chess agree on all of 20,000 of DeepMind's records: the board, the move, the value. But the
 values are not on one scale. DeepMind's come from Stockfish 16, our own from many versions, and the practice, like every check here, from Stockfish 19. Asked about the same 10,000 boards, Stockfish 19 says 55
@@ -1103,8 +1103,13 @@ values are then 0.017 of win chance away from it on average, before it was 0.032
 
 **Kept apart:** the 2,000 positions of step 3d and all 93,000 of step 7's held-out openings. A position of the new material that is one of them is thrown out, whatever its clock says.
 
-**First, while the TPU job waits in its queue:** two short lessons on the graphics cards (27 million boards each), with and without the relations. The one that is less wrong about the differences
+**First, while the TPU job waits in its queue:** two short lessons on the graphics cards (20 million boards each), with and without the relations. The one that is less wrong about the differences
 between the candidates of the held-out positions is the one that goes to the TPU; if they are level, the one with relations. This also shows whether the lesson works at all before the big one starts.
+
+**The first try of these two** ended at their second step, and showed three mistakes before they could cost the big lesson its day. A step had twice as many boards then (1,024 for each chip) and needed 9.3 GB
+in one piece; after the first check the free memory of a card was no longer in one piece. One lesson ended with that message. The other one hung for four hours without a word, because one card waited for
+the other. And a lesson that begins anew would have taken steps of the same size, and failed at the same place each time. Now a step is half as big (the learning rate falls with its square root), half as big again
+after every failure, and a clock ends a lesson that has not moved for twenty minutes. All of it was rehearsed.
 
 **Marks:**
 1. The simple rule on today's dream, on the 20,000 held-out positions: at least 0.20 less given away per 100 moves than with the network of step 7, the whole interval above 0, and not more on the 2,000 fresh ones.

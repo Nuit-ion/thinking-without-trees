@@ -42,21 +42,22 @@ def play(precision, until, wins, match, games=60):
 
 CARDS = ["--workers", 4, "--group", 32, "--max-groups", 4]
 TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
-SMALLER = ["8,24,452", "5,16,300", "3,8,128"]                                  # rows per chip and step, if the usual number does not work
-FEW = ["--readers", 3, "--n-shards", 12, "--largest", 130, "--n-files", 24, "--gigabytes", 1.4, "--room", 3_000_000, "--ahead", 1.2e7, "--part", 400_000, "--root-share", 0, "--look", 512, "--checks", 8]
+FEW = ["--readers", 3, "--n-shards", 12, "--largest", 130, "--n-files", 24, "--gigabytes", 1.3, "--room", 3_000_000, "--ahead", 1.2e7, "--part", 400_000, "--root-share", 0, "--look", 512, "--checks", 8]
 EIGHT = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=8"}}
 LITTLE = ["--precision", "mixed_bfloat16", "--until", 45, "--workers", 2, "--shape", "1,1,2", "--readers", 2, "--n-shards", 3, "--largest", 70, "--n-files", 2, "--room", 600_000, "--room-new", 5000,
           "--part", 100_000, "--root-share", 0.002, "--look", 16, "--n-valid", 64, "--checks", 3, "--name", 256, "--shard", 64, "--say-every", 1, "--warmup", 5]
 PLANS = {
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
-    "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 74, "--workers", max(CORES - 24, 1), minutes=528, again=True)]},
+    "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "6,18,338", "--lr", 2.8e-4,
+                                                     minutes=528, again=True)]},
     # is DeepMind's data what we take it for, and on the same scale as ours?
     "data": {"steps": [step("check_school_data.py", "--shards", given, "--file", 1327, "--seed", 1, "--n", 2000, "--n-values", 8000, minutes=35)]},
     # the same in miniature on a free processor that pretends to be eight chips
     "small": {**EIGHT, "steps": [learn("--steps", 60, "--name-every", 5, *LITTLE, minutes=60, again=True)]},
     "small-again": {**EIGHT, "steps": [learn("--steps", 24, "--name-every", 3, "--crash-at", 10, *LITTLE, minutes=60, again=True)]},                       # with a crash on purpose
+    "small-stuck": {**EIGHT, "steps": [learn("--steps", 24, "--name-every", 3, "--crash-at", -10, "--patience", 4, *LITTLE, minutes=60, again=True)]},     # or it stops answering
     # two short lessons on the graphics cards, to compare: with and without relations between squares
-    **{f"trial-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--until", 230, "--steps", 13000, "--lr", 2e-4, "--shape", "12,36,676", "--run", f"trial_{name}", *FEW, *more, minutes=240)]}
+    **{f"trial-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--until", 230, "--steps", 20000, "--lr", 1.4e-4, "--shape", "6,18,338", "--run", f"trial_{name}", *FEW, *more, minutes=240, again=True)]}
        for name, more in (("related", []), ("plain", ["--plain"]))},
     # what they choose on the held-out positions
     "trial-mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", ",".join(f"{x}={data}/runs/trial_{x}/school.npz" for x in ("related", "plain")), "--run", "trial_mark",
@@ -108,6 +109,14 @@ def prepare(plan):
     return env, brought
 
 
+def smaller(args, times) -> list:
+    """The same lesson with half as many rows a step, `times` times over: the usual cause of a failure is a step too big for the memory."""
+    def last(name):
+        return str(args[len(args) - args[::-1].index(name)])
+    shape = [max(1, int(x) // 2 ** times) for x in last("--shape").split(",")]
+    return ["--shape", ",".join(map(str, shape))] + (["--lr", f"{float(last('--lr')) * 0.5 ** (times / 2):.2e}"] if "--lr" in args else [])
+
+
 def run(s, env, more=()):
     args = [*s["args"], *map(str, more)]
     left = s["minutes"] - (time.time() - T0) / 60
@@ -129,17 +138,12 @@ def main():
     env, brought = prepare(plan)
     bad, alone = 0, [] if "STOCKFISH" in env else ["--workers", 0]
     for s in plan["steps"]:
-        shape, start = [], []
         rc = run(s, env, alone if s["script"] == "school.py" else [])
         while rc and s.get("again") and s["minutes"] - (time.time() - T0) / 60 > 45 and bad < 3:           # something went wrong: go on from the last weights
             bad += 1
             last = [f for f in (f"{data}/runs/school/last.npz", f"{data}/runs/school/school.npz") if os.path.exists(f)]
-            if last:
-                start = ["--start", last[0]]
-            else:                                                           # it did not even get to the first check: a step may have been too big for the memory
-                shape = ["--shape", SMALLER[bad - 1]]
             time.sleep(20)
-            rc = run(s, env, [*alone, *shape, *start])
+            rc = run(s, env, [*alone, *smaller(s["args"], bad), *(["--start", last[0]] if last else [])])
         bad += bool(rc)
     for f, t in brought.items():                                            # only what this job made goes out
         if os.path.exists(f) and os.stat(f).st_mtime_ns == t:
