@@ -1,0 +1,152 @@
+"""Step 8: the school's boards are the ones that were valued, all three kinds teach, and several devices learn what one does."""
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from chessr import encoding as enc, paths
+from chessr.baselearn import BOARDS, FLIP, FLIP_MOVE
+from chessr.schooldata import KIDS, legal_bits
+
+sys.path.insert(0, str(paths.ROOT / "scripts") if hasattr(paths, "ROOT") else "scripts")
+BASE, IMAGINE, RULES, START = paths.RUNS / "rl_long/last.keras", paths.RUNS / "imagine_gpu/winner", paths.RUNS / "fair_rules/rules.npz", paths.RUNS / "practised/winner.npz"
+needs_model = pytest.mark.skipif(not (RULES.exists() and START.exists()), reason="needs the trained networks")
+
+
+def worth(b):
+    """A made-up value: counting men."""
+    men = sum({1: 1, 2: 3, 3: 3, 4: 5, 5: 9, 6: 0}[p.piece_type] * (1 if p.color == b.turn else -1) for p in b.piece_map().values())
+    return 1 / (1 + 10 ** (-men / 4))
+
+
+def batch(rng, ns, nf, k):
+    """Rows of all three kinds, and the boards they stand for in the order the network sees them (None: no such board)."""
+    from make_practice import boards_of
+    from test_baselearn import practice, somewhere
+    b, boards = {c: [] for c in ("s_tokens", "s_move", "s_value", "f_tokens", "f_legal", "f_moves", "f_value")}, []
+
+    def after(x, m):
+        c = x.copy()
+        c.push(m)
+        return c
+    for _ in range(ns):
+        x = somewhere(rng, int(rng.integers(4, 90)))
+        m = list(x.legal_moves)[0]
+        boards.append(after(x, m))
+        for c, v in zip(("s_tokens", "s_move", "s_value"), (enc.encode_board(x), enc.move_to_index(m, x.turn), worth(boards[-1]))):
+            b[c].append(v)
+    for _ in range(nf):
+        x = somewhere(rng, int(rng.integers(4, 90)))
+        ms = [list(x.legal_moves)[i] for i in rng.permutation(x.legal_moves.count())[:KIDS]]
+        mine = [x] + [after(x, m) for m in ms] + [None] * (KIDS - len(ms))
+        boards += mine
+        for c, v in zip(("f_tokens", "f_legal", "f_moves", "f_value"), (enc.encode_board(x), legal_bits([enc.legal_move_indices(x)])[0],
+                                                                        [enc.move_to_index(m, x.turn) for m in ms] + [-1] * (KIDS - len(ms)),
+                                                                        [np.nan if c is None else worth(c) for c in mine])):
+            b[c].append(v)
+    p = practice(rng, k)
+    for i in range(k):
+        boards += boards_of(p["tokens"][i], p["moves"][i])
+    b = {c: np.stack(v) for c, v in b.items()} | {f"p_{c}": p[c] for c in ("tokens", "moves", "value", "over")} | {"p_best": p["line"][..., 0]}
+    b = {c: v.astype(np.float32) if v.dtype == np.float64 else v.astype(np.int16) if v.dtype == np.int64 else v for c, v in b.items()}
+    return b | {f"{c}_flip": np.zeros(len(b[f"{c}_tokens"]), bool) for c in "sfp"}, boards
+
+
+LEARN = """
+import sys
+sys.path[:0] = [r"{scripts}", r"{tests}"]
+import numpy as np, jax
+from chessr.schoollearn import SchoolLearner
+import test_schoollearn as T
+b, _ = T.batch(np.random.default_rng(3), 4, 2, 2)
+for c in "sfp":
+    b[c + "_flip"] = b[c + "_tokens"][:, 64] == 0
+L = SchoolLearner(T.BASE, T.IMAGINE, T.START, T.RULES)
+log = [L.update(L.spread(b), 3e-4) for _ in range(2)]
+np.savez(r"{out}", n=len(jax.devices()), apart=L.apart(), **{{k: np.float32([float(x[k]) for x in log]) for k in log[0]}},
+         **{{f"w{{i}}": np.asarray(x) for i, x in enumerate(L.p) if i % 17 == 0 or i > 175}})
+"""
+
+
+@needs_model
+def test_the_network_sees_the_boards_that_were_valued():
+    import jax
+    from chessr.schoollearn import SchoolLearner
+    L = SchoolLearner(BASE, IMAGINE, START, RULES)
+    b, boards = batch(np.random.default_rng(2), 5, 4, 3)
+    see = jax.jit(lambda fz, b: (*(x := L._pictures(fz, b)), L.m.net(fz, "read", x[0])["board"].argmax(-1)))
+    for flips in (False, True):
+        for c in "sfp":
+            b[c + "_flip"] = flips & (b[c + "_tokens"][:, 64] == 0)
+        flipped = np.r_[b["s_flip"], np.repeat(b["f_flip"], 1 + KIDS), np.repeat(b["p_flip"], BOARDS)]
+        z, legal, t, ok, where, best, known, now = (np.asarray(x) for x in see(L.m.fz, b))
+        assert len(now) == len(boards) and np.array_equal(where, np.r_[5 + 6 * np.arange(4), 29 + np.arange(33)])
+        for i, (x, f) in enumerate(zip(boards, flipped)):
+            if x is None:
+                assert not ok[i]
+                continue
+            want = enc.encode_board(x)[:64]
+            assert np.array_equal(now[i], want[FLIP[:64]] if f else want)
+            assert ok[i] == (any(x.legal_moves) or i < 29) and (not ok[i] or abs(t[i] - worth(x)) < 1e-6)
+        for i, m, k in zip(where, best, known):
+            if boards[i] is not None and k:
+                ids = enc.legal_move_indices(boards[i])
+                assert m in (FLIP_MOVE[ids] if flipped[i] else ids)
+                if i < 29:                                                     # in the positions of the families the true list counts
+                    assert set(np.flatnonzero(legal[i])) == set((FLIP_MOVE[ids] if flipped[i] else ids).tolist())
+        assert known.mean() > 0.9 and not legal[:5].any()
+
+
+@needs_model
+def test_it_learns_grades_and_names(tmp_path):
+    import jax
+    from chessr.baselearn import BaseLearner
+    from chessr.imagine import judge_arrays
+    from chessr.schoollearn import SchoolLearner
+    from test_baselearn import practice
+    L, rng = SchoolLearner(BASE, IMAGINE, START, RULES), np.random.default_rng(5)
+    p = practice(rng, 6)
+    rows = (p["tokens"], p["moves"], p["line"][..., 0])
+    L.prepare("grade", *(r[:4] for r in rows))
+    win, rank = L.look("grade", rows, 4)
+    old = BaseLearner(BASE, IMAGINE, RULES)
+    had = old.grade({**p, "flip": np.zeros(6, bool)}, judge_arrays(old.m.judge_net, START))
+    np.testing.assert_allclose(win, had["win"], atol=2e-5)                       # with nothing learned it is step 7's network
+    np.testing.assert_array_equal(rank, had["rank"])
+    del old
+    b, _ = batch(rng, 6, 4, 2)
+    legal, lots = b["f_legal"], rng.random((4, 2)).astype(np.float32)
+    L.prepare("name", b["f_tokens"], legal, lots)
+    moves, chance = L.look("name", (b["f_tokens"], legal, lots), 4)
+    from make_practice import boards_of
+    for i in range(4):
+        x, ids = enc.decode_board(b["f_tokens"][i]), np.flatnonzero(np.unpackbits(legal[i]))
+        assert set(moves[i, :4][moves[i, :4] >= 0]) <= set(ids) and (moves[i, :4] >= 0).sum() == min(4, len(ids)) and 0 <= chance[i] <= 1
+        assert sum(c is not None for c in boards_of(b["f_tokens"][i], moves[i])) == 1 + (moves[i, :10] >= 0).sum()
+    first = {k: float(v) for k, v in L.update(L.spread(b), 3e-4).items()}
+    for _ in range(20):
+        last = L.update(L.spread(b), 3e-4)
+    last = {k: float(v) for k, v in last.items()}
+    print(first, last)
+    assert all(last[k] < 0.8 * first[k] for k in ("between", "policy", "error singles", "error families", "error practice")) and last["value"] < first["value"]
+    new = jax.device_get(L.p)
+    assert sum(v.name == "relations" and np.abs(x).max() > 1e-4 for v, x in zip(L.m.judge_net.variables, new)) == 10
+    L.save(tmp_path / "x.npz")
+    assert all(np.array_equal(x, y) for x, y in zip(judge_arrays(L.m.judge_net, tmp_path / "x.npz"), new))
+
+
+@needs_model
+def test_two_devices_learn_the_same_as_one(tmp_path):
+    here, res, run = os.path.dirname(os.path.abspath(__file__)), [], []
+    for n in (1, 2):
+        code = LEARN.format(scripts=os.path.join(os.path.dirname(here), "scripts"), tests=here, out=tmp_path / f"{n}.npz")
+        env = {**os.environ, "XLA_FLAGS": f"--xla_force_host_platform_device_count={n}", "JAX_PLATFORMS": "cpu", "PYTHONPATH": os.path.dirname(here), "KERAS_BACKEND": "jax"}
+        run.append(subprocess.run([sys.executable, "-c", code], env=env, check=True, stdin=subprocess.DEVNULL))
+        res.append(dict(np.load(tmp_path / f"{n}.npz")))
+    one, two = res
+    assert int(one["n"]) == 1 and int(two["n"]) == 2 and float(two["apart"]) < 1e-6
+    for k in one:
+        if k not in ("n", "apart"):
+            np.testing.assert_allclose(one[k], two[k], atol=2e-4, rtol=2e-3, err_msg=k)

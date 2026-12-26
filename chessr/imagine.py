@@ -17,7 +17,7 @@ import numpy as np
 from keras import layers, ops
 
 from . import encoding as enc
-from .model import PolicyHead, TransformerBlock
+from .model import PolicyHead, RelatedBlock, TransformerBlock
 
 _PKG = "chessr"
 MIRROR = np.array([s ^ 56 for s in range(64)] + [64, 65, 66, 67], np.int32)
@@ -128,8 +128,36 @@ def load_rules(path, d: int = 256) -> keras.Model:
     return net
 
 
-def split(model: keras.Model, cut: int):
-    """The frozen halves of a k-input retrofit model at one look: encode, judge."""
+def judge_arrays(net: keras.Model, path) -> list[np.ndarray]:
+    """The weights of a judge from its file, in the order of net.variables. a0, a1, ...: what every judge has; r0, r1, ...: the relations between
+    squares, a block each (step 8). A judge without them, in a net that has them, gets zeros: it stays the judge it is."""
+    with np.load(path) as z:
+        a, r = ([z[f"{c}{i}"] for i in range(sum(k[0] == c for k in z.files))] for c in "ar")
+    mine = [v.name == "relations" for v in net.variables]
+    if r and sum(mine) != len(r) or len(a) != len(mine) - sum(mine):
+        raise ValueError(f"{path}: {len(a)} arrays and {len(r)} of relations, the net has {len(mine) - sum(mine)} and {sum(mine)}")
+    a, r = iter(a), iter(r or [np.zeros(v.shape, np.float32) for v, x in zip(net.variables, mine) if x])
+    out = [next(r if x else a) for x in mine]
+    assert [x.shape for x in out] == [tuple(v.shape) for v in net.variables], path
+    return out
+
+
+def save_judge(net: keras.Model, arrays, path):
+    """The file judge_arrays reads."""
+    mine = [v.name == "relations" for v in net.variables]
+    assert len(mine) == len(arrays)
+    a, r = ([np.asarray(x, np.float32) for x, m in zip(arrays, mine) if m == want] for want in (False, True))
+    np.savez(path, **{f"a{i}": x for i, x in enumerate(a)}, **{f"r{i}": x for i, x in enumerate(r)})
+
+
+def has_relations(path) -> bool:
+    with np.load(path) as z:
+        return "r0" in z.files
+
+
+def split(model: keras.Model, cut: int, related: bool = False):
+    """The frozen halves of a k-input retrofit model at one look: encode, judge. related: the judge's blocks get relations between squares, all zero
+    (its layers are its own then, not the model's)."""
     names = [l.name for l in model.layers]
 
     def part(p):
@@ -142,9 +170,15 @@ def split(model: keras.Model, cut: int):
         x = b(x)
     encode = keras.Model(tokens, x, name="encode")
     z, legal = keras.Input((68, d), name="z"), keras.Input((enc.N_MOVES,), name="legal")
-    x = z
+    x, plain = z, blocks[cut:]
+    if related:
+        blocks = blocks[:cut] + [RelatedBlock(**{**b.get_config(), "name": b.name}) for b in plain]
     for b in blocks[cut:]:
         x = b(x)
+    for b, old in zip(blocks[cut:], plain if related else []):
+        for v, w in zip([v for v in b.variables if v.name != "relations"], old.variables):
+            assert v.shape == w.shape
+            v.assign(w)
     x = model.get_layer("final_ln")(x)
     judge = keras.Model([z, legal], {"feat": x, "value": layers.Identity(name="value", dtype="float32")(model.get_layer("value_head")(x)),
                                      "policy": layers.Identity(name="policy", dtype="float32")(model.get_layer("policy_head")(x[:, :64], legal))},

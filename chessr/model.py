@@ -85,6 +85,41 @@ class TransformerBlock(layers.Layer):
                 "ffn_mult": self.ffn_mult, "dropout": self.dropout, "gelu_approximate": self.gelu_approximate}
 
 
+def relations_of_tokens() -> np.ndarray:
+    """(68, 68): what token j is to token i. For two squares: how many ranks and files further j stands (15 x 15 ways); if one of the two
+    is not a square, which of the four others it is."""
+    i, j = np.meshgrid(np.arange(enc.N_TOKENS), np.arange(enc.N_TOKENS), indexing="ij")
+    far = (j // 8 - i // 8 + 7) * 15 + j % 8 - i % 8 + 7
+    far = np.where(j >= 64, 225 + j - 64, far)
+    far = np.where(i >= 64, 229 + i - 64, far)
+    return np.where((i >= 64) & (j >= 64), 233 + 4 * (i - 64) + j - 64, far).astype(np.int32)
+
+
+N_RELATIONS = 249
+
+
+@keras.saving.register_keras_serializable(_PKG)
+class RelatedBlock(TransformerBlock):
+    """A TransformerBlock whose attention also knows how two tokens lie to each other: the same diagonal, a knight's jump away
+    (docs/IMAGINATION.md, step 8). Every relation has, for every head, a vector that is added to the query, one for the key and one for
+    the value (Shaw et al. 2018, on the chess board as in Chessformer, Monroe et al. 2024). They start at zero: then it is the plain block."""
+
+    def build(self, x_shape):
+        super().build(x_shape)
+        self.relations = self.add_weight(shape=(3, N_RELATIONS, self.n_heads, self.d_model // self.n_heads), initializer="zeros", name="relations")
+
+    def call(self, x, training=None):
+        h = self.ln1(x)
+        q, k, v = self.attn._query_dense(h), self.attn._key_dense(h), self.attn._value_dense(h)                      # (B, 68, heads, d)
+        near = ops.take(ops.cast(self.relations, q.dtype), relations_of_tokens(), axis=1)                           # (3, 68, 68, heads, d)
+        rq, rk, rv = near[0], near[1], near[2]
+        a = ops.einsum("bihd,bjhd->bhij", q, k) + ops.einsum("bihd,ijhd->bhij", q, rk) + ops.einsum("ijhd,bjhd->bhij", rq, k)
+        a = ops.cast(a + ops.einsum("ijhd,ijhd->hij", rq, rk), "float32") / math.sqrt(self.d_model // self.n_heads)
+        a = ops.cast(ops.softmax(a, axis=-1), q.dtype)
+        x = x + self.attn._output_dense(ops.einsum("bhij,bjhd->bihd", a, v) + ops.einsum("bhij,ijhd->bihd", a, rv))
+        return x + self.ff2(self.ff1(self.ln2(x)))
+
+
 @keras.saving.register_keras_serializable(_PKG)
 class PolicyHead(layers.Layer):
     """Attention-style policy: logit(from, to) = <q_from, k_to>, plus a per-destination

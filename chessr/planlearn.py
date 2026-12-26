@@ -24,15 +24,16 @@ KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")         # what a pl
 class PlanLearner:
     def __init__(self, base, imagination, arms: dict, precision: str = "float32", temperature: float = 0.25, lr: float = 1e-4,
                  clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, valuer=None, replies: int = 2,
-                 answers: int = 1, rules=None, share: bool = True, lead: bool | None = None):
+                 answers: int = 1, rules=None, share: bool = True, lead: bool | None = None, related: bool | None = None):
         """arms: name -> (number of notes, kept?, path of its weights). replies, answers: the shape of the dream; rules: its
-        closer look at what is allowed (step 6b); lead: does the second judge name the moves too (step 7)? share=False: every device does all of a learning step on its own, only to
+        closer look at what is allowed (step 6b); lead: does the second judge name the moves too (step 7)? related: does it know how squares lie to
+        each other (step 8; None: as its file says)? share=False: every device does all of a learning step on its own, only to
         show what that does (scripts/check_copies.py)."""
         import jax
         import jax.numpy as jnp
         import keras
         self._jax, self.arms, self.names = jax, arms, list(arms)
-        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer, replies=replies, answers=answers, rules=rules, lead=lead)
+        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer, replies=replies, answers=answers, rules=rules, lead=lead, related=related)
         if precision != "float32":                                    # only the dream: learning in half precision loses small gradients
             keras.config.set_dtype_policy("float32")
         keys = KEYS + (("line",) if answers > 1 else ())

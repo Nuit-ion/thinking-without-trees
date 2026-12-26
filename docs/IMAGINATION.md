@@ -1068,3 +1068,48 @@ its lessons together.
 
 Checked: today's dream found inside the big one is the same dream (the same candidates everywhere, their worth differs by 0.0001 on average), and a second program that shares no code with the first
 gives the same numbers. `python scripts/read_shapes.py <folder with dreams_*.npz> --practice data/kaggle` prints everything here that the job's own log does not.
+
+## Step 8: a much bigger school for the network (plan, 2026-12-26, written before any training; the author said yes)
+
+The measurement above says where the player loses: the good moves are in its dream, it misjudges which of them is best. And there is room: DeepMind's network of the same size is 12% less wrong
+about the same moves, after 41 billion boards. Ours has seen about 0.3 billion, and began to learn the boards of step 7 by heart. So the network goes to school, for one whole job on
+the TPU machine (nearly nine hours), and sees more than a billion boards, most of them once.
+
+**The network** stays the network of step 7: 12 blocks, the first two frozen, so that the imagination and the planner's eyes keep working. One thing is new: *relations between squares*. So far it knows
+every square by a name, and had to find out from examples that c1 and g5 share a diagonal, and again for d1 and h5. Now every head of the ten blocks that learn has a vector for each way in which one
+square can lie to another (15 x 15 of them, and 24 for the four tokens that are not squares), added to its queries, keys and values ([Shaw et al. 2018](https://arxiv.org/abs/1803.02155)). In
+[Chessformer](https://arxiv.org/abs/2409.12272) this gave a network of 6 million weights 1.83 points more right moves, and doubling its size about 1.5. The vectors start at zero, so before the first lesson it is exactly the
+network of step 7. They add 1.9 million weights to the 10 million (`chessr/model.py`, RelatedBlock).
+
+**The school** (`scripts/school.py`, `chessr/schoollearn.py`, `chessr/schooldata.py`). Every step has rows of three kinds, and all boards are seen as the dream pictures them, as in step 7:
+
+| | Boards in a step | What they are |
+|---|---|---|
+| singles | 66% | a position from a human game, any legal move, Stockfish's value of the board after it. [DeepMind's public data](https://github.com/google-deepmind/searchless_chess) (Ruoss et al. 2024, CC-BY 4.0), up to 74 GB of its 1.1 TB, a billion boards, read by Kaggle's machine while the lesson runs |
+| families | 21% | our own positions with three to five moves valued side by side (about 37 of the 99 million) |
+| practice | 13% | the eleven boards of step 7: moves that tempt the network, replies, answers. Step 7's 1.2 million positions, and new ones |
+
+The new practice is made during the lesson: about once an hour the network, as it is by then, names the moves that tempt it in 1.7 million positions, and Stockfish values these boards on the machine's
+200 idle processors (about 3,000 boards a second, 20,000 nodes each). What tempts it now is what it learns next. This time the true list of allowed moves counts in the position itself; in step 7 up to 2.8% of the
+candidates were forbidden moves.
+
+Lessons as in step 7: who is winning (every board), how the moves of one position compare (families and practice, times 60), Stockfish's move (families and practice). The learning rate rises to 0.0004 and
+falls to zero with the clock.
+
+**One scale for all three** (checked before any training, `scripts/check_school_data.py`). Our reader and python-chess agree on all of 20,000 of DeepMind's records: the board, the move, the value. But the
+values are not on one scale. DeepMind's come from Stockfish 16, our own from many versions, and the practice, like every check here, from Stockfish 19. Asked about the same 10,000 boards, Stockfish 19 says 55
+centipawns where Stockfish 16 says 60, and 470 where it says 325. The network would have got contradictory answers. A small table bends the two others to Stockfish 19's scale (`scripts/fit_curves.py`): DeepMind's
+values are then 0.017 of win chance away from it on average, before it was 0.032.
+
+**Kept apart:** the 2,000 positions of step 3d and all 93,000 of step 7's held-out openings. A position of the new material that is one of them is thrown out, whatever its clock says.
+
+**First, while the TPU job waits in its queue:** two short lessons on the graphics cards (27 million boards each), with and without the relations. The one that is less wrong about the differences
+between the candidates of the held-out positions is the one that goes to the TPU; if they are level, the one with relations. This also shows whether the lesson works at all before the big one starts.
+
+**Marks:**
+1. The simple rule on today's dream, on the 20,000 held-out positions: at least 0.20 less given away per 100 moves than with the network of step 7, the whole interval above 0, and not more on the 2,000 fresh ones.
+   (0.20 less was +80 Elo in step 7.) If it is less than 0.20 but at least 0.10 with the whole interval above 0, the match is played all the same, and only mark 2 counts. Below that: no match, first the cause.
+2. The planner learns from wins on the new network (second TPU job, as in step 7), then 1,000 games against today's best player. Better only if the whole 95% interval is above 0.
+
+What I expect, a guess: DeepMind's level at this size would be 12% less wrong, about 0.25 less given away. The risk: 16 million boards more of the *old* lesson once changed nothing. This is another lesson and
+sixty times as much, but it is not certain that it carries over to the positions our player gets into.

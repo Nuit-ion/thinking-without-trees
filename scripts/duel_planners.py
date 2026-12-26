@@ -6,7 +6,7 @@ Step 6: --dream 3,3 gives the new side dreams with 3 replies and 3 answers of ou
 unless --same-dream: then both sides choose from the same dreams, and only the planners differ.
 
 Step 7: --new-judge gives the new side a second judge of its own, which also names the moves its dream follows. Everything else is the same
-for both sides, and the old one keeps --valuer. One compiled dream serves both.
+for both sides, and the old one keeps --valuer. One compiled dream serves both. Step 8: with --old-leads the old side's judge names its moves too.
 
 --part 3/10 plays only the openings 3, 13, 23, ... (3,4/10: also 4, 14, ...) and says no result: ten machines can share a match
 (scripts/join_match.py). On a machine without a graphics card: --exact --group 1.
@@ -50,6 +50,7 @@ def verdict(out: Path, name: str, mark: float):
 def main():
     from chessr.arena import play_match
     from chessr.dreamlearn import N_TWICE, Memory
+    from chessr.imagine import has_relations
     from chessr.planlearn import PlanLearner
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
@@ -63,6 +64,7 @@ def main():
     ap.add_argument("--mark", type=float, default=0.0)
     ap.add_argument("--valuer", help="weights of a second judge for the new side's dreams (step 4); the old side keeps the old one")
     ap.add_argument("--new-judge", help="the new side's own second judge, which also names the moves (step 7); with --valuer for the old side")
+    ap.add_argument("--old-leads", action="store_true", help="with --new-judge: --valuer names the moves of the old side, too (step 8)")
     ap.add_argument("--dream", help="replies and answers of ours in the new side's dreams, for example 3,3 (step 6)")
     ap.add_argument("--rules", help="the new side's closer look at what is allowed on a pictured board (step 6b)")
     ap.add_argument("--same-dream", action="store_true", help="the old side has the new side's dream, second judge and closer look too")
@@ -83,7 +85,8 @@ def main():
         sides = [(PlanLearner(a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=a.valuer, rules=a.rules, **shape), 0, None),
                  (PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision), 0, None)]
     elif a.new_judge:                                                 # the same dream with other weights for each side
-        L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, lead=False, **shape)
+        L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, lead=a.old_leads,
+                        related=has_relations(a.valuer) or has_relations(a.new_judge), **shape)
         sides = [(L, 0, L.m.other(a.new_judge, True)), (L, 1, None)]
     if sides:
         assert not any(k for k, _, _ in arms.values())                # without scratchpads

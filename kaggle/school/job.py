@@ -1,0 +1,150 @@
+"""Step 8 on Kaggle (docs/IMAGINATION.md): sets the machine up and runs one of the PLANS. Started by kaggle/school/school_kernel.py, from the code it found.
+
+Input: yousifion/chessr-practice (networks and test positions; places.json says where each file belongs), our own positions, and what step 7's jobs made.
+Output: /kaggle/working/data/runs/, data/practice8/ (new boards with Stockfish's values), data/matches/
+"""
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+T0 = float(os.environ.setdefault("SCHOOL_T0", str(time.time())))
+root, data, given = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "/kaggle/working/data", "/kaggle/input"
+CORES = os.cpu_count() or 1
+
+
+def say(*a):
+    print(time.strftime("[%H:%M:%S]"), f"{(time.time() - T0) / 60:.1f} min:", *a, flush=True)
+
+
+def learn(*args, minutes, **more):
+    return dict(script="school.py", args=["learn", "--practice", given, "--shards", given, "--folder", f"{data}/practice8", *map(str, args)], minutes=minutes, **more)
+
+
+def step(script, *args, minutes, **more):
+    return dict(script=script, args=list(map(str, args)), minutes=minutes, **more)
+
+
+NEW, BEST = f"{data}/runs/school/school.npz", f"{data}/runs/practised/winner.npz"            # the network of step 8, and the one of today's best player
+PLANNER = f"{data}/runs/practised_wins/best.npz"
+DREAM = ["--rules", f"{data}/runs/fair_rules/rules.npz", "--fixed"]
+
+
+def play(precision, until, wins, match):
+    """Mark 2: today's planner gets the new network and learns from wins, then 1,000 games against today's best player."""
+    return [step("train_plan_wins.py", "--config", f"{root}/configs/school_wins.json", "--run", "school_wins", *DREAM, "--precision", precision, *wins, minutes=until + 15, hours_until=until / 60),
+            step("duel_planners.py", "--name", "school_vs_best", "--new", f"none={data}/runs/school_wins/best.npz", "--old", f"none={PLANNER}", "--dream", "3,3", "--same-dream",
+                 "--valuer", BEST, "--old-leads", "--new-judge", NEW, *DREAM, "--precision", precision, *match, minutes=until + 60)]
+
+
+TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
+SMALLER = ["8,24,452", "5,16,300", "3,8,128"]                                  # rows per chip and step, if the usual number does not work
+FEW = ["--readers", 3, "--n-shards", 12, "--largest", 130, "--n-files", 24, "--gigabytes", 1.4, "--room", 3_000_000, "--ahead", 1.2e7, "--part", 400_000, "--root-share", 0, "--look", 512, "--checks", 8]
+PLANS = {
+    # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
+    "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 74, "--workers", max(CORES - 24, 1), minutes=528, again=True)]},
+    # is DeepMind's data what we take it for, and on the same scale as ours?
+    "data": {"steps": [step("check_school_data.py", "--shards", given, "--file", 1327, "--seed", 1, "--n", 2000, "--n-values", 8000, minutes=35)]},
+    # the same in miniature on a free processor that pretends to be eight chips
+    "small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=8"}, "steps": [
+        learn("--precision", "mixed_bfloat16", "--until", 45, "--steps", 60, "--workers", 2, "--shape", "1,1,2", "--readers", 2, "--n-shards", 3, "--largest", 70, "--n-files", 2, "--room", 600_000,
+              "--room-new", 5000, "--part", 100_000, "--root-share", 0.002, "--look", 16, "--n-valid", 64, "--checks", 3, "--name", 256, "--name-every", 5, "--shard", 64, "--say-every", 1, "--warmup", 5,
+              minutes=60, again=True)]},
+    # two short lessons on the graphics cards, to compare: with and without relations between squares
+    **{f"trial-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--until", 230, "--steps", 13000, "--lr", 2e-4, "--shape", "12,36,676", "--run", f"trial_{name}", *FEW, *more, minutes=240)]}
+       for name, more in (("related", []), ("plain", ["--plain"]))},
+    # what they choose on the held-out positions
+    "trial-mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", ",".join(f"{x}={data}/runs/trial_{x}/school.npz" for x in ("related", "plain")), "--run", "trial_mark",
+                                                   "--practice", given, "--precision", "mixed_float16", minutes=150)]},
+    # mark 1, on the graphics cards; then mark 2 on the TPU machine
+    "mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", f"school={NEW}", "--practice", given, "--precision", "mixed_float16", minutes=150)]},
+    "wins": {"needs": "TpuDevice", "steps": play("mixed_bfloat16", 460, ["--group", 8, "--max-groups", 64, "--workers", 64, "--lessons", 100000, "--batch", 64, "--keep-every", 20],
+                                                 ["--group", 8, "--max-groups", 32, "--workers", 48])},
+    "later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
+        step("test_school.py", "--new", f"school={NEW}", "--practice", given, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=90),
+        *play("mixed_bfloat16", 80, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4])]},
+}
+
+
+def prepare(plan):
+    say("cores", CORES, "memory", os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2 ** 30, "GB",
+        subprocess.run("df -h /kaggle/working /tmp /dev/shm | awk '{print $4, $6}' | tr '\\n' ' '", shell=True, capture_output=True, text=True).stdout)
+    places = glob.glob(f"{given}/**/places.json", recursive=True)[0]
+    src = os.path.dirname(places)
+    places = json.load(open(places))
+    for name, to in places.items():
+        os.makedirs(os.path.dirname(f"{data}/{to}"), exist_ok=True)
+        shutil.copy(f"{src}/{name}", f"{data}/{to}")
+    for f in glob.glob(f"{given}/**/data/runs/*", recursive=True):          # networks, planners and marks of earlier jobs
+        shutil.copytree(f, f"{data}/runs/{os.path.basename(f)}", ignore=shutil.ignore_patterns("*.keras"), dirs_exist_ok=True)
+    brought = {f: os.stat(f).st_mtime_ns for f in glob.glob(f"{data}/**/*", recursive=True) if os.path.isfile(f)}
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess", "keras==3.16.0"], check=True)
+    # no JAX_COMPILATION_CACHE_DIR: with it every program was silent for as long again as it took to compile (step 7)
+    env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3", "CHESSR_DATA": data, "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.92", **plan.get("env", {})}
+    sf = "/tmp/sf"
+    for _ in range(6):                                                      # a hiccup of the download must not end the job
+        if not subprocess.run(f"mkdir -p {sf} && cd {sf} && wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_19/"
+                              "stockfish-linux-x86-64-universal.tar.gz -O sf.tgz && tar xzf sf.tgz && rm sf.tgz", shell=True).returncode:
+            break
+        time.sleep(30)
+    engine = [p for p in glob.glob(f"{sf}/**/stockfish*", recursive=True) if os.path.isfile(p) and os.path.getsize(p) > 1e6]
+    if engine:
+        os.chmod(engine[0], 0o755)
+        env["STOCKFISH"] = engine[0]
+    else:
+        say("no Stockfish: the lesson has to do without new boards")
+    if plan.get("needs"):
+        r = subprocess.run([sys.executable, "-c", "import jax, keras; print('jax', jax.__version__, 'keras', keras.__version__, jax.devices())"], env=env, capture_output=True, text=True)
+        say(r.stdout.strip()[:120], "...", r.stdout.strip()[-60:], r.stderr.strip()[-300:])
+        if plan["needs"] not in r.stdout:
+            sys.exit(f"no {plan['needs']} here: stopping, so that no free hours are wasted")
+    return env, brought
+
+
+def run(s, env, more=()):
+    args = [*s["args"], *map(str, more)]
+    left = s["minutes"] - (time.time() - T0) / 60
+    if "hours_until" in s:
+        args += ["--max-hours", f"{s['hours_until'] - (time.time() - T0) / 3600:.3f}"]
+    say("==", s["script"], " ".join(args))
+    p = subprocess.Popen([sys.executable, "-u", f"{root}/scripts/{s['script']}", *args], env=env, cwd=root, stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        rc = p.wait(60 * left)
+    except subprocess.TimeoutExpired:
+        rc = "stopped: out of time"
+    subprocess.run(["pkill", "-9", "-s", str(p.pid)])                       # whatever it left behind
+    say("exit", rc)
+    return rc
+
+
+def main():
+    plan = PLANS[sys.argv[1]]
+    env, brought = prepare(plan)
+    bad, alone = 0, [] if "STOCKFISH" in env else ["--workers", 0]
+    for s in plan["steps"]:
+        shape, start = [], []
+        rc = run(s, env, alone if s["script"] == "school.py" else [])
+        while rc and s.get("again") and s["minutes"] - (time.time() - T0) / 60 > 45 and bad < 3:           # something went wrong: go on from the last weights
+            bad += 1
+            last = [f for f in (f"{data}/runs/school/last.npz", f"{data}/runs/school/school.npz") if os.path.exists(f)]
+            if last:
+                start = ["--start", last[0]]
+            else:                                                           # it did not even get to the first check: a step may have been too big for the memory
+                shape = ["--shape", SMALLER[bad - 1]]
+            time.sleep(20)
+            rc = run(s, env, [*alone, *shape, *start])
+        bad += bool(rc)
+    for f, t in brought.items():                                            # only what this job made goes out
+        if os.path.exists(f) and os.stat(f).st_mtime_ns == t:
+            os.remove(f)
+    for f in glob.glob(f"{data}/practice8/grown_*.npz"):
+        os.remove(f)
+    shutil.rmtree("/kaggle/working/code", ignore_errors=True)
+    say("done" if not bad else f"done, but {bad} times something went wrong")
+
+
+if __name__ == "__main__":
+    main()

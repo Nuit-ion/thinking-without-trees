@@ -1,0 +1,68 @@
+"""Start the jobs of step 8 on Kaggle (docs/IMAGINATION.md, step 8).
+
+    python kaggle/push_school.py run <plan>            see PLANS; the job brings today's code along
+    python kaggle/push_school.py early <plan>          handed in before the code is ready: it takes the branch kaggle-ready when it starts
+    python kaggle/push_school.py ready                 the code of the last commit is what a waiting job shall take
+"""
+import base64
+import io
+import json
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+KAGGLE = str(Path(sys.executable).with_name("kaggle.exe" if sys.platform == "win32" else "kaggle"))
+ME, OLD = "yousifion/chessr-school-", "yousifion/chessr-practice"
+VALUED = [f"{OLD}-{w}-{k}-5" for w in ("label", "more") for k in range(5)] + [f"{OLD}-tpu"]             # step 7's material and its networks
+SHARDS = ["yousifion/chessr-shards-v0", "yousifion/chessr-shards-v1"]                                   # our own 99 million positions
+
+PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in kaggle/school/job.py, so that they can still change while it waits
+    "lesson": ("tpu", 535, {"sets": [OLD, *SHARDS], "from": VALUED}),
+    "data": ("cpu", 40, {"sets": [OLD, SHARDS[1]]}),
+    "small": ("cpu", 75, {"sets": [OLD, *SHARDS], "from": VALUED}),
+    **{f"trial-{name}": ("gpu", 250, {"sets": [OLD, *SHARDS], "from": VALUED}) for name in ("related", "plain")},
+    "trial-mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "trial-related", ME + "trial-plain"]}),
+    "mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
+    "wins": ("tpu", 535, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}),
+    "later-small": ("cpu", 200, {"sets": [OLD], "from": VALUED + [ME + "small"]}),
+}
+
+
+def packed() -> str:
+    """The code as it is here now."""
+    f = io.BytesIO()
+    with tarfile.open(fileobj=f, mode="w:gz") as t:
+        for d in ("chessr", "scripts", "configs", "kaggle/school", "kaggle/push_school.py"):
+            t.add(ROOT / d, "code/" + d, filter=lambda x: None if "__pycache__" in x.name or "/play" in x.name else x)
+    return base64.b85encode(f.getvalue()).decode()
+
+
+def run(plan, early=False):
+    machine, limit, p = PLANS[plan]
+    title = f"chessr school {plan}"
+    text = (ROOT / "kaggle/school/school_kernel.py").read_text(encoding="utf-8")
+    line = 'PLAN, PACKED, READY, WAIT = "", "",'
+    assert text.count(line) == 1
+    text = text.replace(line, f'PLAN, PACKED, READY, WAIT = {plan!r}, {"" if early else packed()!r},')
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "school_kernel.py").write_text(text, encoding="utf-8")
+        (tmp / "kernel-metadata.json").write_text(json.dumps({
+            "id": "yousifion/" + title.replace(" ", "-"), "title": title, "code_file": "school_kernel.py", "language": "python", "kernel_type": "script",
+            "is_private": "true", "enable_gpu": str(machine == "gpu").lower(), "enable_tpu": str(machine == "tpu").lower(), "enable_internet": "true",
+            "dataset_sources": p.get("sets", []), "competition_sources": [], "kernel_sources": p.get("from", []), "model_sources": []}))
+        print(f"{plan}: {len(text) / 1e3:.0f} KB, {machine}, at most {limit} minutes", flush=True)
+        r = subprocess.run([KAGGLE, "kernels", "push", "-p", str(tmp), *{"gpu": ["--accelerator", "NvidiaTeslaT4"], "tpu": ["--accelerator", "TpuV5E8"], "cpu": []}[machine],
+                            "--timeout", str(60 * limit)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    print((r.stdout + r.stderr).strip(), flush=True)
+    return r.returncode
+
+
+if __name__ == "__main__":
+    what = sys.argv[1]
+    if what == "ready":
+        sys.exit(subprocess.run(["git", "push", "origin", "HEAD:refs/heads/kaggle-ready"], cwd=ROOT).returncode)
+    sys.exit(run(sys.argv[2], early=what == "early"))

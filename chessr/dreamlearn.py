@@ -78,26 +78,30 @@ def chorus(judges: list):
 class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
-                 decay: float = 0.01, valuer=None, answers: int = 1, rules=None, lead: bool | None = None):
+                 decay: float = 0.01, valuer=None, answers: int = 1, rules=None, lead: bool | None = None, related: bool | None = None,
+                 related_judge: bool = False):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
         path of its weights (JudgeLearner.save), or several paths: judges that answer with one voice (`chorus`). The moves the
         dream follows and the judge's state stay the old judge's.
         lead: True, the second judge also says which moves the dream follows (step 7); the first one only lends the planner its
         eyes: its last state, and how much the two disagree. False: as without it, but the same compiled dream (`other`).
         answers: how many moves of our own `tree` tries after every reply (step 6); the best of them counts.
-        rules: None, or the path of a closer look at what is allowed on a pictured board (step 6b, scripts/train_rules.py)."""
+        rules: None, or the path of a closer look at what is allowed on a pictured board (step 6b, scripts/train_rules.py).
+        related: do the second judge's blocks know how squares lie to each other (step 8)? None: as its file says. True: also if it has no use for
+        it, so that it can be exchanged for one that has (`other`). related_judge: the first judge has them, all zero (chessr/schoollearn.py)."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
         from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
         from .dreamer import build_check
-        from .imagine import build_read, build_step, load_rules, split
+        from .imagine import build_read, build_step, has_relations, judge_arrays, load_rules, split
         from .rl import load_for_rl
         run = Path(run)
         cfg = json.loads((run / "config.json").read_text())
         self.model = load_for_rl(base, precision)
-        encode, judge = split(self.model, cfg["cut"])
+        encode, judge = split(self.model, cfg["cut"], related_judge)
+        self.related_judge = related_judge
         d = encode.output.shape[-1]
         step, read, check = build_step(d, 8, cfg["blocks"]), build_read(d), build_check(d)
         for n, net in (("step", step), ("read", read), ("check", check)):
@@ -117,12 +121,10 @@ class DreamLearner:
         if valuer is not None:
             judges = []
             for path in valuer if isinstance(valuer, (list, tuple)) else [valuer]:
-                judges.append(split(load_for_rl(base, precision), cfg["cut"])[1])
+                judges.append(split(load_for_rl(base, precision), cfg["cut"], path != "copy" and has_relations(path) if related is None else related)[1])
                 if path != "copy":
-                    z = np.load(path)
-                    assert len(z.files) == len(judges[-1].variables)
-                    for i, v in enumerate(judges[-1].variables):
-                        v.assign(z[f"a{i}"])
+                    for v, x in zip(judges[-1].variables, judge_arrays(judges[-1], path)):
+                        v.assign(x)
             nets["valuer"] = self.valuer_net = judges[0] if len(judges) == 1 else chorus(judges)
             self.fz["valuer"] = put(self.valuer_net.variables)
         if lead is not None:
@@ -369,8 +371,8 @@ class DreamLearner:
 
     def other(self, valuer, lead: bool) -> dict:
         """The frozen parts with another second judge (its weights' path): the same compiled dream serves both. Needs `lead`."""
-        with np.load(valuer) as z:
-            w = [z[f"a{i}"] for i in range(len(z.files))]
+        from .imagine import judge_arrays
+        w = judge_arrays(self.valuer_net, valuer)
         assert "lead" in self.fz and [x.shape for x in w] == [x.shape for x in self.fz["valuer"]]
         return {**self.fz, "valuer": self._jax.device_put(w, self.same), "lead": self._jax.device_put(np.bool_(lead), self.same)}
 
@@ -428,6 +430,7 @@ class DreamLearner:
     def save(self, path):
         """An ordinary checkpoint of the whole model, as every other tool expects."""
         from .rl import save_model
+        assert not self.related_judge, "the whole model has no place for relations: save_judge"
         for v, x in zip(self.judge_net.trainable_variables, self._jax.device_get(self.tv)):
             v.assign(x)
         save_model(self.model, path)

@@ -1,0 +1,2 @@
+{"arms": {"A": [0, false, "practised_wins/best.npz"]}, "replies": 3, "answers": 3, "valuer": "runs/school/school.npz", "lead": true,
+ "temperature": 0.15, "lr": 3e-5, "lessons": 30000, "batch": 32, "critic_rounds": 0}
