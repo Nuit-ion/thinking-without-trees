@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 os.environ.setdefault("KERAS_BACKEND", "jax")
@@ -134,8 +135,13 @@ class Library:
         for _ in range(a.readers):
             self.jobs.put(None)
         self.readers = [ctx.Process(target=read, args=(self.jobs, self.made, apart, a.part, a.root_share), daemon=True) for _ in range(a.readers)]
+        was = os.environ.get("JAX_PLATFORMS")
+        os.environ["JAX_PLATFORMS"] = "cpu"                     # a reader must never reach for the devices the lesson runs on
         for p in self.readers:
             p.start()
+        os.environ.pop("JAX_PLATFORMS")
+        if was is not None:
+            os.environ["JAX_PLATFORMS"] = was
         self.held_out = held_out
         threading.Thread(target=self.sort, daemon=True).start()
         threading.Thread(target=self.look_for_new, daemon=True).start()
@@ -216,6 +222,9 @@ class Library:
             if x is not None:
                 j = (rng.random(ns) * (x["moves"] >= 0).sum(1)).astype(int)
                 parts["s"] = {"tokens": x["tokens"], "move": x["moves"][np.arange(ns), j], "value": x["value"][np.arange(ns), 1 + j]}
+        if parts["f"] is None and not self.wait.get("families") and parts["p"]:             # our own positions cannot be read: rows that teach nothing in their place
+            t = parts["p"]["tokens"][np.arange(nf) % k]
+            parts["f"] = {"tokens": t, "legal": np.zeros((nf, 235), np.uint8), "moves": np.full((nf, data.KIDS), -1, np.int16), "value": np.full((nf, 1 + data.KIDS), np.nan, np.float32)}
         if any(x is None for x in parts.values()):
             return None
         b = {f"{c}_{name}": v for c, x in parts.items() for name, v in x.items()}
@@ -305,13 +314,18 @@ def learn(a):
                                                      "there": {k: getattr(lib, k).n for k in ("singles", "families", "old", "new")}, "read": lib.count}, indent=1))
 
     while True:
-        b = ready.get()
+        try:
+            b = ready.get(timeout=1500)
+        except queue.Empty:                                       # better to begin anew than to wait for the end of the job
+            sys.exit(f"nothing to learn from for 25 minutes; still to be read: {lib.wait}, there: singles {lib.singles.n}, families {lib.families.n}, practice {lib.old.n}")
         if isinstance(b, Exception):
             raise b
         now = time.time()
         done = 0.0 if t is None else min(1.0, max(i / a.steps if a.steps else 0, (now - t) / max(end - t, 1)))
         recent.append(L.update(b, a.lr * min(1.0, (i + 1) / a.warmup) * 0.5 * (1 + np.cos(np.pi * done))))
         i += 1
+        if i == a.crash_at and Path(a.start).name != "last.npz":
+            raise RuntimeError("a crash on purpose")
         if t is None:
             jax.block_until_ready(recent[-1])
             t = said = time.time()
@@ -452,6 +466,7 @@ def main():
     ap.add_argument("--policy", type=float, default=1.0)
     ap.add_argument("--until", type=float, default=520, help="minutes after the job began; the learning rate falls to zero by then")
     ap.add_argument("--steps", type=int, default=0, help="end after so many steps, if that is sooner")
+    ap.add_argument("--crash-at", type=int, default=0, help="end with an error after so many steps, unless it begins from last.npz: to rehearse a second attempt")
     ap.add_argument("--checks", type=int, default=16)
     ap.add_argument("--n-valid", type=int, default=12288)
     ap.add_argument("--look", type=int, default=2048, help="positions at a time, all devices together, when it is graded; eight times as many when it names moves")
@@ -469,7 +484,13 @@ def main():
     ap.add_argument("--nodes", type=int, default=20000)
     ap.add_argument("--shard", type=int, default=40000)
     a = ap.parse_args()
-    {"learn": learn, "value": value}[a.what](a)
+    try:
+        {"learn": learn, "value": value}[a.what](a)
+    except BaseException:                                         # readers and queues must not keep a failed lesson alive: the job begins anew
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)
 
 
 if __name__ == "__main__":

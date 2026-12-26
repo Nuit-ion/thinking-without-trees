@@ -138,6 +138,11 @@ def test_a_step_is_put_together_from_all_sources_or_from_what_there_is():
     value = np.concatenate([np.full((n, 1), 0.5), np.where(moves >= 0, moves / 1000, np.nan)], 1).astype(np.float32)
     lib.families.add({"tokens": np.zeros((n, 68), np.uint8), "legal": np.zeros((n, 235), np.uint8), "moves": moves, "value": value})
     assert lib.batch((8, 6, 20), rng) is None                                                # DeepMind's boards are still on their way
+    some, lib.families, lib.wait["families"] = lib.families, Shelf(100), 0                   # our own positions could not be read: their rows teach nothing
+    lib.singles.add({"tokens": np.full((30, 68), 2, np.uint8), "move": np.arange(30, dtype=np.int16), "value": np.full(30, 0.25, np.float32)})
+    b = lib.batch((8, 6, 20), rng)
+    assert b["f_tokens"].shape == (6, 68) and (b["f_moves"] == -1).all() and np.isnan(b["f_value"]).all() and b["f_legal"].shape == (6, 235)
+    lib.families, lib.singles = some, Stream()
     lib.wait["singles"] = 0                                                                  # they will not come: single moves of our own positions
     b = lib.batch((8, 6, 20), rng)
     assert b["s_tokens"].shape == (20, 68) and (b["s_move"] >= 0).all()

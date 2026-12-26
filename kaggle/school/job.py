@@ -33,26 +33,28 @@ PLANNER = f"{data}/runs/practised_wins/best.npz"
 DREAM = ["--rules", f"{data}/runs/fair_rules/rules.npz", "--fixed"]
 
 
-def play(precision, until, wins, match):
+def play(precision, until, wins, match, games=60):
     """Mark 2: today's planner gets the new network and learns from wins, then 1,000 games against today's best player."""
     return [step("train_plan_wins.py", "--config", f"{root}/configs/school_wins.json", "--run", "school_wins", *DREAM, "--precision", precision, *wins, minutes=until + 15, hours_until=until / 60),
             step("duel_planners.py", "--name", "school_vs_best", "--new", f"none={data}/runs/school_wins/best.npz", "--old", f"none={PLANNER}", "--dream", "3,3", "--same-dream",
-                 "--valuer", BEST, "--old-leads", "--new-judge", NEW, *DREAM, "--precision", precision, *match, minutes=until + 60)]
+                 "--valuer", BEST, "--old-leads", "--new-judge", NEW, *DREAM, "--precision", precision, *match, minutes=until + games)]
 
 
+CARDS = ["--workers", 4, "--group", 32, "--max-groups", 4]
 TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
 SMALLER = ["8,24,452", "5,16,300", "3,8,128"]                                  # rows per chip and step, if the usual number does not work
 FEW = ["--readers", 3, "--n-shards", 12, "--largest", 130, "--n-files", 24, "--gigabytes", 1.4, "--room", 3_000_000, "--ahead", 1.2e7, "--part", 400_000, "--root-share", 0, "--look", 512, "--checks", 8]
+EIGHT = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=8"}}
+LITTLE = ["--precision", "mixed_bfloat16", "--until", 45, "--workers", 2, "--shape", "1,1,2", "--readers", 2, "--n-shards", 3, "--largest", 70, "--n-files", 2, "--room", 600_000, "--room-new", 5000,
+          "--part", 100_000, "--root-share", 0.002, "--look", 16, "--n-valid", 64, "--checks", 3, "--name", 256, "--shard", 64, "--say-every", 1, "--warmup", 5]
 PLANS = {
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
     "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 74, "--workers", max(CORES - 24, 1), minutes=528, again=True)]},
     # is DeepMind's data what we take it for, and on the same scale as ours?
     "data": {"steps": [step("check_school_data.py", "--shards", given, "--file", 1327, "--seed", 1, "--n", 2000, "--n-values", 8000, minutes=35)]},
     # the same in miniature on a free processor that pretends to be eight chips
-    "small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=8"}, "steps": [
-        learn("--precision", "mixed_bfloat16", "--until", 45, "--steps", 60, "--workers", 2, "--shape", "1,1,2", "--readers", 2, "--n-shards", 3, "--largest", 70, "--n-files", 2, "--room", 600_000,
-              "--room-new", 5000, "--part", 100_000, "--root-share", 0.002, "--look", 16, "--n-valid", 64, "--checks", 3, "--name", 256, "--name-every", 5, "--shard", 64, "--say-every", 1, "--warmup", 5,
-              minutes=60, again=True)]},
+    "small": {**EIGHT, "steps": [learn("--steps", 60, "--name-every", 5, *LITTLE, minutes=60, again=True)]},
+    "small-again": {**EIGHT, "steps": [learn("--steps", 24, "--name-every", 3, "--crash-at", 10, *LITTLE, minutes=60, again=True)]},                       # with a crash on purpose
     # two short lessons on the graphics cards, to compare: with and without relations between squares
     **{f"trial-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--until", 230, "--steps", 13000, "--lr", 2e-4, "--shape", "12,36,676", "--run", f"trial_{name}", *FEW, *more, minutes=240)]}
        for name, more in (("related", []), ("plain", ["--plain"]))},
@@ -63,6 +65,8 @@ PLANS = {
     "mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", f"school={NEW}", "--practice", given, "--precision", "mixed_float16", minutes=150)]},
     "wins": {"needs": "TpuDevice", "steps": play("mixed_bfloat16", 460, ["--group", 8, "--max-groups", 64, "--workers", 64, "--lessons", 100000, "--batch", 64, "--keep-every", 20],
                                                  ["--group", 8, "--max-groups", 32, "--workers", 48])},
+    # the same on the graphics cards: a fifth of the moves in as many hours, but no day in a queue
+    "wins-cards": {"needs": "Cuda", "steps": play("mixed_float16", 425, CARDS, CARDS, games=105)},
     "later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", "--new", f"school={NEW}", "--practice", given, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=90),
         *play("mixed_bfloat16", 80, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4])]},
@@ -81,7 +85,7 @@ def prepare(plan):
     for f in glob.glob(f"{given}/**/data/runs/*", recursive=True):          # networks, planners and marks of earlier jobs
         shutil.copytree(f, f"{data}/runs/{os.path.basename(f)}", ignore=shutil.ignore_patterns("*.keras"), dirs_exist_ok=True)
     brought = {f: os.stat(f).st_mtime_ns for f in glob.glob(f"{data}/**/*", recursive=True) if os.path.isfile(f)}
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess", "keras==3.16.0"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "chess", "keras==3.16.0", "protobuf"], check=True)
     # no JAX_COMPILATION_CACHE_DIR: with it every program was silent for as long again as it took to compile (step 7)
     env = {**os.environ, "KERAS_BACKEND": "jax", "TF_CPP_MIN_LOG_LEVEL": "3", "CHESSR_DATA": data, "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.92", **plan.get("env", {})}
     sf = "/tmp/sf"
