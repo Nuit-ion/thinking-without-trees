@@ -8,6 +8,8 @@ Three sources, all read while the lesson runs (chessr/schooldata.py):
     families   our own 99 million positions, those with three or more valued moves
     practice   the boards of step 7, and new ones like them: every --name-every minutes the network, as it is then, names the moves that tempt it in
                positions of DeepMind's, and Stockfish values the boards on all processors that are free. What tempts it now is what it learns next
+Step 9: --wide, a network twice as wide that begins as the one it is grown from. --earlier: the new boards of earlier lessons are shown again, and what those had
+of DeepMind's files is not fetched again. Without families if their number in --shape is 0.
 Kept apart: the 2,000 positions of step 3d and all positions of the openings that step 7 held out. How well the network does on the latter is
 measured every now and then, in the numbers of step 7; the weights that are least wrong about the differences between the candidates are kept.
 Writes data/runs/<run>/: school.npz (the judge, for DreamLearner(valuer=...)), last.npz, lesson.json; and --folder: tempted_*.npz (the new boards, as step 7's valued_*.npz).
@@ -95,7 +97,7 @@ def read(jobs, made, apart, part: int, share: float, note: str):
                 made.put((kind, practice_rows(path)))
             made.put(("read", (kind, size)))
         except Exception as e:                                 # one bad file must not end the lesson
-            made.put(("failed", f"{path}: {e!r}"[:300]))
+            made.put(("failed", (kind, f"{path}: {e!r}"[:300])))
 
 
 def practice_rows(path) -> dict:
@@ -115,26 +117,32 @@ class Library:
         from make_practice import below, held_out
         ctx, rng = mp.get_context("spawn"), np.random.default_rng(8)
         self.singles, self.roots, self.wait, self.held, self.count = data.Stream(), [], {}, [], {}
-        self.families, self.old, self.had = data.Shelf(a.room, 1), data.Shelf(2_000_000, 2), np.zeros(0, np.int64)
+        self.families, self.old, self.had = data.Shelf(a.room, 1), data.Shelf(a.room_old, 2, fresh=True), np.zeros(0, np.int64)
         self.new, self.valued = data.Shelf(a.room_new, 3, often=a.often, fresh=True), 0
         self.folder, self.ahead, self.known = Path(a.folder), a.ahead, set()
         practice = [("practice", str(f), 0) for x in a.practice.split(",") for f in below(x, "valued_*.npz")]
         shards = [("families", str(f), 0) for x in a.shards.split(",") for f in below(x, a.shard_files)]
-        shards = [shards[i] for i in rng.permutation(len(shards))[:a.n_shards or None]]
+        shards = [shards[i] for i in rng.permutation(len(shards))[:a.n_shards or None]] if int(a.shape.split(",")[1]) else []
+        folders = [x for x in a.earlier.split(",") if x]
+        earlier = [("earlier", str(f), 0) for x in folders for f in below(x, "tempted_*.npz")]
+        earlier = [earlier[i] for i in rng.permutation(len(earlier))[:a.n_earlier or None]]
         note = self.folder / "fetched.txt"                      # a second attempt takes other files, and both together stay within --gigabytes
         had = dict(x.split() for x in note.read_text().splitlines()) if note.exists() else {}
+        known = {line.split()[0] for x in folders for f in below(x, "fetched.txt") for line in f.read_text().splitlines()} | set(had)
         files, total, before = [], 0, sum(map(int, had.values()))
         for i, n in self.sizes(rng.permutation(data.N_FILES)):
-            if n <= a.largest * 1e6 and before + total + n <= a.gigabytes * 1e9 and len(files) < (a.n_files or 10 ** 9) and data.URL.format(i) not in had:
+            if n <= a.largest * 1e6 and before + total + n <= a.gigabytes * 1e9 and len(files) < (a.n_files or 10 ** 9) and data.URL.format(i) not in known:
                 files, total = files + [("singles", data.URL.format(i), n)], total + n
-        say(f"{len(practice)} files of practice, {len(shards)} of our own positions, {len(files)} of DeepMind's ({total / 1e9:.2f} GB" + (f", after {before / 1e9:.2f} GB in an earlier attempt)" if had else ")"))
-        if not practice or not shards:
+        say(f"{len(practice)} files of practice, {len(earlier)} of earlier lessons, {len(shards)} of our own positions, {len(files)} of DeepMind's ({total / 1e9:.2f} GB"
+            + (f", after {before / 1e9:.2f} GB in an earlier attempt" if had else "") + f"); {len(known) - len(had)} that an earlier lesson had are left out")
+        if not practice or not shards and not earlier:
             sys.exit("something is missing")
-        first, k = [], max(1, len(shards) // max(len(files), 1))                             # a bit of everything at once, so that the lesson can begin
+        first, files = practice + files[:a.readers // 2] + earlier, files[a.readers // 2:]    # half the readers fetch, the others read what is here
+        k = max(1, len(shards) // max(len(files), 1))                                         # a bit of everything at once, so that the lesson can begin
         for i in range(max(len(files), len(shards) // k + 1)):
             first += files[i:i + 1] + shards[i * k:(i + 1) * k]
         self.jobs, self.made = ctx.Queue(), ctx.Queue(maxsize=24)
-        for job in practice + first:
+        for job in first:
             self.wait[job[0]] = self.wait.get(job[0], 0) + 1
             self.jobs.put(job)
         for _ in range(a.readers):
@@ -176,6 +184,8 @@ class Library:
                 self.roots.append(x)
             elif kind == "families":
                 self.families.add(x)
+            elif kind == "earlier":
+                self.old.add({k: x[k] for k in ROWS})
             elif kind == "practice":
                 first = ~np.isin(x["index"], self.had)          # some files are there twice: a job of step 7 handed on what it was given
                 x = {k: v[first] for k, v in x.items()}
@@ -184,14 +194,14 @@ class Library:
                 self.old.add({k: x[k][~away] for k in ROWS})
                 self.held.append({k: x[k][away & x["own"]] for k in (*ROWS, "index")})
             else:
-                name, n = x if kind == "read" else (x, 0)
+                name, n = x
                 if kind == "failed":
-                    say("could not read", x)
-                    name = next(k for k in ("practice", "families", "singles") if k == {".npz": "practice", ".bag": "singles"}.get(Path(x.split(": ")[0]).suffix, "families"))
+                    say("could not read", n)
+                    n = 0
                 self.wait[name] -= 1
                 self.count[name] = self.count.get(name, 0) + n
                 if not self.wait[name]:
-                    n = {"singles": self.singles, "families": self.families, "practice": self.old}[name].n
+                    n = {"singles": self.singles, "families": self.families}.get(name, self.old).n
                     say(f"all {name} are read ({self.count.get(name, 0) / 1e9:.2f} GB): {n:,} positions")
 
     def look_for_new(self):
@@ -219,16 +229,18 @@ class Library:
         return {k: np.concatenate([o[k] for o in out]) for k in out[0]} if out else None
 
     def batch(self, shape, rng) -> dict | None:
-        """Rows for one step: practice (one in eight from step 7, the others new), families, singles."""
+        """Rows for one step: practice (one in eight at least from step 7 and earlier lessons, the others new), families, singles."""
         k, nf, ns = shape
+        if not self.old.n or any(self.wait.get(name) and not getattr(self, name).n for name in ("singles", "families")):
+            return None                                          # nothing is taken off a shelf before there is something of everything
         new = self.new.draw(k - k // 8)
         old = self.old.draw(k - len(new["tokens"]) if new else k)
         parts = {"p": {c: np.concatenate([new[c], old[c]]) for c in ROWS} if new and old else old, "f": self.families.draw(nf), "s": self.singles.draw(ns)}
-        if parts["s"] is None and not self.wait.get("singles"):  # DeepMind's files cannot be had: single moves of our own positions
-            x = self.families.draw(ns)
+        if parts["s"] is None and not self.wait.get("singles"):  # DeepMind's files cannot be had: single moves of our own positions, or of earlier lessons
+            x = self.families.draw(ns) or self.old.draw(ns)
             if x is not None:
-                j = (rng.random(ns) * (x["moves"] >= 0).sum(1)).astype(int)
-                parts["s"] = {"tokens": x["tokens"], "move": x["moves"][np.arange(ns), j], "value": x["value"][np.arange(ns), 1 + j]}
+                j = (rng.random(ns) * (x["moves"][:, :4] >= 0).sum(1)).astype(int)
+                parts["s"] = {"tokens": x["tokens"], "move": np.maximum(x["moves"][np.arange(ns), j], 0), "value": x["value"][np.arange(ns), 1 + j]}
         if parts["f"] is None and not self.wait.get("families") and parts["p"]:             # our own positions cannot be read: rows that teach nothing in their place
             t = parts["p"]["tokens"][np.arange(nf) % k]
             parts["f"] = {"tokens": t, "legal": np.zeros((nf, 235), np.uint8), "moves": np.full((nf, data.KIDS), -1, np.int16), "value": np.full((nf, 1 + data.KIDS), np.nan, np.float32)}
@@ -264,7 +276,7 @@ def learn(a):
 
     from chessr.schoollearn import SchoolLearner
     devices = len(jax.devices())
-    L = SchoolLearner(a.base, a.imagination, a.start, a.rules, a.precision, related=not a.plain, between=a.between, policy=a.policy)
+    L = SchoolLearner(a.base, a.imagination, a.start, a.rules, a.precision, related=not a.plain, between=a.between, policy=a.policy, wide=a.wide)
     per_step = devices * (shape[0] * BOARDS + shape[1] * (1 + data.KIDS) + shape[2])
     say(f"{jax.devices()}: {per_step:,} boards a step, {sum(x.size for x in L.p) / 1e6:.1f} million weights learn")
 
@@ -289,11 +301,11 @@ def learn(a):
     def feed():
         try:
             while not over.is_set():
-                b = lib.batch([x * devices for x in shape], rng)
+                b = lib.batch([x * devices * a.at_once for x in shape], rng)
                 if b is None:
                     time.sleep(0.5)
                     continue
-                ready.put(L.spread(b))
+                ready.put(L.spread(b, a.at_once))
         except Exception as e:                                    # shown by the lesson's loop
             ready.put(e)
     threading.Thread(target=feed, daemon=True).start()
@@ -332,12 +344,12 @@ def learn(a):
                                                      "shown": {k: getattr(lib, k).shown for k in ("singles", "families", "old", "new")},
                                                      "there": {k: getattr(lib, k).n for k in ("singles", "families", "old", "new")}, "read": lib.count}, indent=1))
 
-    def alive():
+    def alive(times=1):
         """Ends the lesson if this is not called again in time. A device that runs out of memory can leave the others waiting for it for ever, without an
         error; this clock does not need Python to go on running."""
-        faulthandler.dump_traceback_later(60 * a.patience, exit=True)
+        faulthandler.dump_traceback_later(60 * a.patience * times, exit=True)
 
-    alive()
+    alive(3)                                                      # the first step has to be compiled, which takes longer than any other
     while True:
         try:
             b = ready.get(timeout=50 * a.patience)
@@ -347,9 +359,9 @@ def learn(a):
             raise b
         now = time.time()
         done = 0.0 if t is None else min(1.0, max(i / a.steps if a.steps else 0, (now - t) / max(end - t, 1)))
-        recent.append(L.update(b, a.lr * min(1.0, (i + 1) / a.warmup) * 0.5 * (1 + np.cos(np.pi * done))))
-        i += 1
-        if a.crash_at and i == abs(a.crash_at) and Path(a.start).name != "last.npz":
+        recent.append(L.update(b, a.lr * np.minimum(1.0, (i + 1 + np.arange(a.at_once)) / a.warmup) * 0.5 * (1 + np.cos(np.pi * done))))
+        i += a.at_once
+        if a.crash_at and i >= abs(a.crash_at) and Path(a.start).name != "last.npz":
             if a.crash_at < 0:
                 threading.Event().wait()                          # as if a device did not answer any more
             raise RuntimeError("a crash on purpose")
@@ -359,8 +371,8 @@ def learn(a):
             steps_said = i
             alive()
             say(f"the first step is done; {memory()}")
-        if i % 5 == 0 and len(recent) > 5:                        # never more than ten steps ahead of the devices
-            jax.block_until_ready(recent[-6])
+        if len(recent) > 2:                                       # never more than two calls ahead of the devices
+            jax.block_until_ready(recent[-3])
             alive()
         if time.time() - said > 60 * a.say_every or done >= 1:
             some = jax.device_get(recent[len(recent) % (len(recent) // 200 + 1)::len(recent) // 200 + 1])      # not all: thousands of single numbers take their time
@@ -368,7 +380,7 @@ def learn(a):
             s = (i - steps_said) * per_step / (time.time() - said)
             say(f"step {i:,}, {i * per_step / 1e6:,.0f} million boards, {s:,.0f} a second: " + ", ".join(f"{k} {v:.4f}" for k, v in m.items()) +
                 f" | shown/there in millions: singles {lib.singles.shown / 1e6:.1f}/{lib.singles.n / 1e6:.1f}, families {lib.families.shown / 1e6:.2f}/{lib.families.n / 1e6:.2f}, "
-                f"step 7's {lib.old.shown / 1e6:.2f}/{lib.old.n / 1e6:.2f}, new {lib.new.shown / 1e6:.3f}/{lib.new.n / 1e6:.3f} | {memory()}")
+                f"earlier {lib.old.shown / 1e6:.2f}/{lib.old.n / 1e6:.2f}, new {lib.new.shown / 1e6:.3f}/{lib.new.n / 1e6:.3f} | {memory()}")
             if not np.isfinite(m["value"]):
                 sys.exit("the lesson is not a number any more")
             recent, said, steps_said = [], time.time(), i
@@ -481,6 +493,11 @@ def main():
     ap.add_argument("--rules", default=str(paths.RUNS / "fair_rules/rules.npz"))
     ap.add_argument("--start", default=str(paths.RUNS / "practised/winner.npz"), help="the judge it begins as")
     ap.add_argument("--plain", action="store_true", help="without relations between squares, for comparison")
+    ap.add_argument("--wide", action="store_true", help="twice as wide (step 9)")
+    ap.add_argument("--at-once", type=int, default=8, help="steps handed over to the devices in one go")
+    ap.add_argument("--earlier", default="", help="where the tempted_*.npz and fetched.txt of earlier lessons are, any depth below; several: a,b")
+    ap.add_argument("--n-earlier", type=int, default=0, help="only so many of those files (0: all)")
+    ap.add_argument("--room-old", type=int, default=32_000_000, help="rows of step 7 and of earlier lessons, at most")
     ap.add_argument("--practice", default=str(paths.DATA / "kaggle"), help="where step 7's valued_*.npz are, any depth below; several: a,b")
     ap.add_argument("--shards", default=str(paths.DATA / "shards_v1"), help="where our own positions are, any depth below; several: a,b")
     ap.add_argument("--shard-files", default="train-*.tfrecord*")

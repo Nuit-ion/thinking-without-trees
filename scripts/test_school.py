@@ -1,6 +1,7 @@
-"""Step 8, mark 1: does the network that went to school choose better than the one of step 7? (docs/IMAGINATION.md)
+"""Steps 8 and 9, mark 1: does the network that went to school choose better than today's? (docs/IMAGINATION.md)
 
     python scripts/test_school.py --new school=data/runs/school/school.npz --precision mixed_float16
+    python scripts/test_school.py --new wide=data/runs/wide/school.npz --today data/runs/school/school.npz --planner data/runs/school_wins/best.npz --run wide ...
 
 As scripts/test_base.py: the simple rule chooses on today's dream (4 candidates, 3 replies, 3 answers), once with the network of today's best player, once
 with each new one; both are judge and name the moves. Positions: the 20,000 of the openings that were kept out of the lessons, they decide the mark; and the 2,000 of
@@ -60,12 +61,12 @@ def main():
     import keras
 
     from chessr.dreamlearn import DreamLearner
-    from chessr.imagine import has_relations
+    from chessr.imagine import room_for
     from chessr.planner import Plan
     from test_base import chosen_by, compared, positions, stockfish
     out, files = paths.RUNS / a.run, dict(x.split("=", 1) for x in a.new.split(","))
     out.mkdir(parents=True, exist_ok=True)
-    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, related=any(map(has_relations, [a.today, *files.values()])))
+    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, **room_for(a.today, *files.values()))
     if a.precision != "float32":                                             # only the dream
         keras.config.set_dtype_policy("float32")
     planner, z = Plan(0, replies=3, answers=3), np.load(a.planner)

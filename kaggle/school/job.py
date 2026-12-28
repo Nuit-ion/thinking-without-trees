@@ -1,19 +1,17 @@
-"""Step 8 on Kaggle (docs/IMAGINATION.md): sets the machine up and runs one of the PLANS. Started by kaggle/school/school_kernel.py, from the code it found.
+"""Steps 8 and 9 on Kaggle (docs/IMAGINATION.md): sets the machine up and runs one of the PLANS. Started by kaggle/school/school_kernel.py, from the code it found.
 
 Input: yousifion/chessr-practice (networks and test positions; places.json says where each file belongs), our own positions, and what step 7's jobs made.
 Output: /kaggle/working/data/runs/, data/practice8/ (new boards with Stockfish's values), data/matches/
 """
 import glob
-import io
 import json
 import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import time
-import urllib.request
 
+STEP = 9                                                                   # the TPU job in the queue waits for this line
 T0 = float(os.environ.setdefault("SCHOOL_T0", str(time.time())))
 root, data, given = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "/kaggle/working/data", "/kaggle/input"
 CORES = os.cpu_count() or 1
@@ -36,11 +34,14 @@ PLANNER = f"{data}/runs/practised_wins/best.npz"
 DREAM = ["--rules", f"{data}/runs/fair_rules/rules.npz", "--fixed"]
 
 
-def play(precision, until, wins, match, games=60):
+WIDE = f"{data}/runs/wide/school.npz"                                                       # the network of step 9
+
+
+def play(precision, until, wins, match, games=60, name="school", new=NEW, best=BEST, planner=PLANNER):
     """Mark 2: today's planner gets the new network and learns from wins, then 1,000 games against today's best player."""
-    return [step("train_plan_wins.py", "--config", f"{root}/configs/school_wins.json", "--run", "school_wins", *DREAM, "--precision", precision, *wins, minutes=until + 15, hours_until=until / 60),
-            step("duel_planners.py", "--name", "school_vs_best", "--new", f"none={data}/runs/school_wins/best.npz", "--old", f"none={PLANNER}", "--dream", "3,3", "--same-dream",
-                 "--valuer", BEST, "--old-leads", "--new-judge", NEW, *DREAM, "--precision", precision, *match, minutes=until + games)]
+    return [step("train_plan_wins.py", "--config", f"{root}/configs/{name}_wins.json", "--run", f"{name}_wins", *DREAM, "--precision", precision, *wins, minutes=until + 15, hours_until=until / 60),
+            step("duel_planners.py", "--name", f"{name}_vs_best", "--new", f"none={data}/runs/{name}_wins/best.npz", "--old", f"none={planner}", "--dream", "3,3", "--same-dream",
+                 "--valuer", best, "--old-leads", "--new-judge", new, *DREAM, "--precision", precision, *match, minutes=until + games)]
 
 
 SHAPES = ["--run", "school_shapes", "--network", NEW, "--second", "none", "--practice", given]
@@ -50,7 +51,24 @@ FEW = ["--readers", 3, "--n-shards", 12, "--largest", 130, "--n-files", 24, "--g
 EIGHT = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=8"}}
 LITTLE = ["--precision", "mixed_bfloat16", "--until", 45, "--workers", 2, "--shape", "1,1,2", "--readers", 2, "--n-shards", 3, "--largest", 70, "--n-files", 2, "--room", 600_000, "--room-new", 5000,
           "--part", 100_000, "--root-share", 0.002, "--look", 16, "--n-valid", 64, "--checks", 3, "--name", 256, "--shard", 64, "--say-every", 1, "--warmup", 5]
+# step 9: a network twice as wide, grown from step 8's. It is taught with what the job that was already waiting for the TPU had been given: DeepMind's files, the new boards
+# of step 8's lesson, those of step 7's TPU job, and what it finds tempting itself. Our own positions are not among it
+GROW = ["--run", "wide", "--wide", "--start", NEW, "--earlier", given, "--often", 1]
+SMALLER = [*GROW, "--steps", 16, "--at-once", 2, *LITTLE, "--until", 70, "--shape", "1,0,2", "--n-earlier", 6, "--name", 128, "--n-files", 1]
+LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/school_wins/best.npz"}
+AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
 PLANS = {
+    "wide": {"needs": "TpuDevice", "steps": [learn(*GROW, "--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 49, "--workers", max(CORES - 64, 1), "--shape", "26,0,226",
+                                                   "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},
+    "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
+    "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
+    # after it: mark 1, then the planner's lesson and mark 2; and both in miniature, with the network of the small lesson
+    "wide-mark": {"needs": "Cuda", "steps": [step("test_school.py", *AFTER, "--precision", "mixed_float16", minutes=230)]},
+    "wide-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **LATER)},
+    "wide-later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
+        step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),
+        *play("mixed_bfloat16", 130, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4], **LATER)]},
+    "tests": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_wide.py", "tests/test_schoollearn.py", minutes=100)]},
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
     "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "14,18,250", "--lr", 2.8e-4,
                                                      minutes=528, again=True)]},
@@ -74,7 +92,7 @@ PLANS = {
                      "steps": [step("test_shapes.py", *SHAPES, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=45)]},
     # mark 1, on the graphics cards; then mark 2 on the TPU machine
     "mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", f"school={NEW}", "--practice", given, "--precision", "mixed_float16", minutes=150)]},
-    "wins": {"needs": "TpuDevice", "steps": play("mixed_bfloat16", 460, ["--group", 8, "--max-groups", 64, "--workers", 64, "--lessons", 100000, "--batch", 64, "--keep-every", 20],
+    "wins-tpu": {"needs": "TpuDevice", "steps": play("mixed_bfloat16", 460, ["--group", 8, "--max-groups", 64, "--workers", 64, "--lessons", 100000, "--batch", 64, "--keep-every", 20],
                                                  ["--group", 8, "--max-groups", 32, "--workers", 48])},
     # the same on the graphics cards: a fifth of the moves in as many hours, but no day in a queue
     "wins-cards": {"needs": "Cuda", "steps": play("mixed_float16", 425, CARDS, CARDS, games=105)},
@@ -86,6 +104,9 @@ PLANS = {
         step("test_school.py", "--new", f"school={NEW}", "--practice", given, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=90),
         *play("mixed_bfloat16", 80, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4])]},
 }
+
+
+PLANS["wins"] = PLANS["wide"]                                              # under this name the job is waiting for the TPU
 
 
 def prepare(plan):
@@ -127,7 +148,7 @@ def smaller(args, times) -> list:
     """The same lesson with half as many rows a step, `times` times over: the usual cause of a failure is a step too big for the memory."""
     def last(name):
         return str(args[len(args) - args[::-1].index(name)])
-    shape = [max(1, int(x) // 2 ** times) for x in last("--shape").split(",")]
+    shape = [int(x) and max(1, int(x) // 2 ** times) for x in last("--shape").split(",")]
     return ["--shape", ",".join(map(str, shape))] + (["--lr", f"{float(last('--lr')) * 0.5 ** (times / 2):.2e}"] if "--lr" in args else [])
 
 
@@ -147,31 +168,7 @@ def run(s, env, more=()):
     return rc
 
 
-def newer(minutes, mark=b"\nSTEP = " + b"9", url="https://codeload.github.com/Nuit-ion/thinking-without-trees/tar.gz/refs/heads/kaggle-ready", to="/kaggle/working/newer"):
-    """The TPU became free before step 9's lesson was ready: looks for it every minute, for so many minutes. The folder of the newer code, or None."""
-    say(f"waiting for a newer program, {minutes} minutes at most")
-    while True:
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as r:
-                code = r.read()
-            with tarfile.open(fileobj=io.BytesIO(code)) as t:
-                top = t.getnames()[0].split("/")[0]
-                if mark in t.extractfile(f"{top}/kaggle/school/job.py").read().replace(b"\r\n", b"\n"):
-                    t.extractall(to)
-                    say(f"it is here, {len(code) / 1e6:.1f} MB")
-                    return f"{to}/{top}"
-        except Exception as e:
-            say(f"could not look: {e!r}"[:200])
-        if time.time() - T0 > 60 * minutes:
-            return None
-        time.sleep(60)
-
-
 def main():
-    if sys.argv[1] == "wins":
-        found = newer(100)
-        if found:
-            sys.exit(subprocess.run([sys.executable, "-u", f"{found}/kaggle/school/job.py", *sys.argv[1:]]).returncode)
     plan = PLANS[sys.argv[1]]
     env, brought = prepare(plan)
     bad, alone = 0, [] if "STOCKFISH" in env else ["--workers", 0]
@@ -179,7 +176,8 @@ def main():
         rc = run(s, env, alone if s["script"] == "school.py" else [])
         while rc and s.get("again") and s["minutes"] - (time.time() - T0) / 60 > 45 and bad < 3:           # something went wrong: go on from the last weights
             bad += 1
-            last = [f for f in (f"{data}/runs/school/last.npz", f"{data}/runs/school/school.npz") if os.path.exists(f)]
+            mine = f"{data}/runs/{s['args'][s['args'].index('--run') + 1] if '--run' in s['args'] else 'school'}"
+            last = [f for f in (f"{mine}/last.npz", f"{mine}/school.npz") if os.path.exists(f)]
             time.sleep(20)
             rc = run(s, env, [*alone, *smaller(s["args"], bad), *(["--start", last[0]] if last else [])])
         bad += bool(rc)
@@ -188,7 +186,8 @@ def main():
             os.remove(f)
     for f in glob.glob(f"{data}/practice8/grown_*.npz"):
         os.remove(f)
-    shutil.rmtree("/kaggle/working/code", ignore_errors=True)
+    for f in ("code", "newer"):
+        shutil.rmtree(f"/kaggle/working/{f}", ignore_errors=True)
     say("done" if not bad else f"done, but {bad} times something went wrong")
 
 

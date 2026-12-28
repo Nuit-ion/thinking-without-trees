@@ -34,14 +34,17 @@ def first_copy(mapped):
 
 class SchoolLearner:
     def __init__(self, base, imagination, start, rules, precision: str = "float32", related: bool = True, between: float = 60.0, policy: float = 1.0,
-                 decay: float = 0.01):
-        """start: the judge it begins as (step 7's). between, policy: how much these lessons count beside the value, as in chessr/baselearn.py."""
+                 decay: float = 0.01, wide: bool = False):
+        """start: the judge it begins as (step 7's). between, policy: how much these lessons count beside the value, as in chessr/baselearn.py.
+        wide: it is twice as wide (step 9). It begins by saying what `start` says, with a new half drawn by lot, unless `start` is as wide already."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
+        from jax.sharding import NamedSharding, PartitionSpec
         self._jax = jax
-        self.m = m = DreamLearner(base, imagination, precision, rules=rules, related_judge=related)
-        self.p = jax.device_put(judge_arrays(m.judge_net, start), m.same)
+        self.m = m = DreamLearner(base, imagination, precision, rules=rules, related_judge=related, wide_judge=wide)
+        m.tv = m.ov = None                                              # it does not learn from dreams here: this would only take up memory
+        self.p = jax.device_put(judge_arrays(m.judge_net, start, 9), m.same)
         half, bins, net = precision == "mixed_float16", m.judge_net.output["value"].shape[-1], m.net
         zeros = jax.device_put([np.zeros(x.shape, np.float32) for x in self.p], m.same)
         self.opt = jax.device_put((zeros, zeros, np.zeros((), np.int32), np.float32(2.0 ** 13 if half else 1.0), np.zeros((), np.int32)), m.same)
@@ -58,7 +61,8 @@ class SchoolLearner:
             return jnp.where(flip.reshape(-1, *[1] * (v.ndim - 1)), mirror[v], v)                         # -1 stays -1
 
         def allowed(bits, flip):
-            x = jnp.unpackbits(bits, axis=1)[:, :enc.N_MOVES]
+            """np.unpackbits; jnp's own cannot do it with no rows at all."""
+            x = (bits[:, :, None] >> jnp.arange(7, -1, -1, dtype=jnp.uint8) & 1).reshape(bits.shape[0], 8 * bits.shape[1])[:, :enc.N_MOVES]
             return jnp.where(flip[:, None], x[:, FLIP_MOVE[:-1]], x)
 
         def judged(p, z, legal):
@@ -121,7 +125,7 @@ class SchoolLearner:
                 """Errors without what the boards of a group share, and which of them there are."""
                 n = w.sum(1, keepdims=True)
                 return (e - jnp.where(w, e, 0).sum(1, keepdims=True) / jnp.maximum(n, 1)).reshape(-1) ** 2, (w & (n > 1)).reshape(-1)
-            ef, wf, ep, wp = e[ns:cut].reshape(nf, -1), ok[ns:cut].reshape(nf, -1), e[cut:].reshape(-1, BOARDS), ok[cut:].reshape(-1, BOARDS)
+            ef, wf, ep, wp = e[ns:cut].reshape(nf, 1 + KIDS), ok[ns:cut].reshape(nf, 1 + KIDS), e[cut:].reshape(-1, BOARDS), ok[cut:].reshape(-1, BOARDS)
             fam = apart(ef[:, 1:], wf[:, 1:])
             pra = [jnp.concatenate(x) for x in zip(*(apart(ep[:, i:j], wp[:, i:j]) for i, j in GROUPS))]
             lp = -jnp.take_along_axis(jax.nn.log_softmax(out["policy"].astype(jnp.float32)[where], -1), best[:, None], 1)[:, 0]
@@ -155,6 +159,14 @@ class SchoolLearner:
             if half:                                                    # small gradients vanish in half precision: the loss is scaled up
                 scale = jnp.where(ok, jnp.where(good >= 500, jnp.minimum(scale * 2, 2.0 ** 24), scale), jnp.maximum(scale / 2, 1.0))
             return keep(new, p), (keep(mu1, mu), keep(nu1, nu), jnp.where(ok, t1, t), scale, jnp.where(good >= 500, 0, good)), {**log, "grad": norm}
+
+        def several(p, opt, fz, b, rates):
+            """A step for every rate; b: (steps, rows, ...). One call for all of them: handing over every single step keeps the devices waiting."""
+            def one(state, x):
+                p, opt, log = train(*state, fz, *x)
+                return (p, opt), log
+            (p, opt), log = jax.lax.scan(one, (p, opt), (b, rates))
+            return p, opt, log
 
         def grade(p, fz, tokens, mv, best):
             """Held-out practice: win chance of the side to move on each of the eleven boards, how many allowed moves are liked better than the best one
@@ -191,21 +203,25 @@ class SchoolLearner:
                     z = net(fz, "step", [z, jnp.maximum(played, 0)])
             return jnp.concatenate([*out, jnp.stack(lot, 1)], 1).astype(jnp.int16), chance
         self._agree, self.updates = first_copy(m.mapped) if m.n_dev > 1 else None, 0
-        self._train, self._pictures = jax.jit(train), pictures
+        self._train, self._several, self._pictures = jax.jit(train), jax.jit(several), pictures
+        self.spread_steps = NamedSharding(m.mesh, PartitionSpec(None, "b"))
         self._programs = {"grade": (grade, 3), "name": (name, 3)}
         self._ready = {}
 
     # ------------------------------------------------------------------ learning
-    def spread(self, b: dict) -> dict:
-        """A batch on the devices, every one its share of the rows."""
+    def spread(self, b: dict, steps: int = 0) -> dict:
+        """A batch on the devices, every one its share of the rows. steps: the rows of so many steps, dealt out one by one."""
+        if steps:
+            return self._jax.device_put({k: v.reshape(-1, steps, *v.shape[1:]).swapaxes(0, 1) for k, v in b.items()}, self.spread_steps)
         return self._jax.device_put(b, self.m.spread)
 
-    def update(self, b: dict, rate: float) -> dict:
-        """One step. The numbers of the lessons come back as they are on the device: reading them waits for the step to end."""
+    def update(self, b: dict, rate) -> dict:
+        """One step, or as many as there are rates (`spread` with steps). The numbers of the lessons come back as they are on the device: reading them waits
+        for the step to end."""
         if self._agree and self.updates % 100 == 0:                     # graphics cards add up the relations' gradients in any order: the rounding differs, and it would add up
             self.p, self.opt = self._agree((self.p, self.opt))
         self.updates += 1
-        self.p, self.opt, log = self._train(self.p, self.opt, self.m.fz, b, np.float32(rate))
+        self.p, self.opt, log = (self._several if np.ndim(rate) else self._train)(self.p, self.opt, self.m.fz, b, np.float32(rate))
         return log
 
     # ------------------------------------------------------------------ looking

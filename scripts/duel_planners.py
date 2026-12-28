@@ -52,7 +52,7 @@ def verdict(out: Path, name: str, mark: float):
 def main():
     from chessr.arena import play_match
     from chessr.dreamlearn import N_TWICE, Memory
-    from chessr.imagine import has_relations
+    from chessr.imagine import room_for
     from chessr.planlearn import PlanLearner
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
@@ -89,7 +89,7 @@ def main():
                  (PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision), 0, None)]
     elif a.new_judge:                                                 # the same dream with other weights for each side
         L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, lead=a.old_leads,
-                        related=has_relations(a.valuer) or has_relations(a.new_judge), **shape)
+                        **room_for(a.valuer, a.new_judge), **shape)
         sides = [(L, 0, L.m.other(a.new_judge, True)), (L, 1, None)]
     if sides:
         assert not any(k for k, _, _ in arms.values())                # without scratchpads

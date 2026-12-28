@@ -1266,3 +1266,46 @@ colours, 400 games each (`scripts/duel_planners.py --sf-nodes`, plan `stockfish`
 - *Some half points are gifts.* In 32 of the 48 draws by the fifty-move rule the player stood lost, in 26 of them with a bare king against king and rook or king and queen. With so few nodes Stockfish 19 cannot mate there: driven by
   another program, against a king that moves by chance, it mated with the rook in 2 of 12 games with 1,000 nodes, in 10 with 3,000 and in all 12 with 10,000. Counted as lost, the scores would be 79.4%, 40.0% and 12.1%.
 - *The practice games had said the same* (85%, 43% and 13%). I had taken them for an understatement, because their moves are partly drawn by lot. They are not: they start from other positions.
+
+## Step 9: a network twice as wide (plan, 2026-12-29, written before any training; the author said yes)
+
+Every measurement since step 7 points at the same place: the good moves are in the dream, the network misjudges which of them is best. More lessons for a network of this size would bring little (above). So the
+network that judges becomes bigger. Twice as wide means 512 numbers for each square instead of 256, 16 heads instead of 8, and nearly four times the weights: 36 million instead of 10. The imagination, the planner and its
+eyes stay as they are.
+
+**It does not start from nothing.** Everything step 8 taught stays in it (`widened` in `chessr/imagine.py`):
+
+- The 256 new numbers of a square begin as a random mixture of the old 256.
+- In every layer the old weights keep their place. What would lead from the new half into the old one starts at zero, and so do the last weights before an answer. So before the first lesson the wide network says exactly
+  what today's says.
+- What leads *into* the new half is drawn by lot. The new half therefore computes something from the start, and the lesson can pick up from it what is of use.
+- The two halves are normalised each on its own (`HalvesNorm`). With one normalisation for both, whatever the new half holds would change how the old one is read.
+
+That a network can grow without losing what it computes is an old idea ([Net2Net, Chen et al. 2015](https://arxiv.org/abs/1511.05641); for Transformers for instance
+[Yao et al. 2023](https://arxiv.org/abs/2305.02869)); this way of doing it is ours, made to fit a network that already plays.
+
+**The lesson** is the one of step 8, one whole job on the TPU machine (nearly nine hours), about as many boards again:
+
+| | Boards in a step | What they are |
+|---|---|---|
+| practice | 56% | eleven boards around a position, with the moves that tempt the network. New ones, named by the network as it is by then and valued by Stockfish (5,000 nodes) during the lesson, each shown once; and the 26.8 million positions of step 8's lesson |
+| singles | 44% | DeepMind's public data, up to 49 GB of files that step 8 did not have |
+
+Our own 99 million positions are missing this time, for a plain reason: a job for the TPU was already waiting in the queue (for a longer lesson of step 8's planner, which would have brought little: its practice rating had
+levelled off). A waiting job cannot be given other material, and a new one would wait another day or two. What it had been given is what the table says. More practice takes their place: the trials of
+step 8 showed that this is the kind of board that counts.
+
+The learning rate rises to 0.0002 (step 8: 0.00028; a wider network wants smaller steps) and falls to zero with the clock. In step 8 the errors fell as the rate did.
+
+**What it costs:** free hours only. A move will take about three times as long, because the judge looks at all 53 boards of a dream.
+
+**Marks**, the same as in step 8:
+
+1. The simple rule on today's dream, on the 20,000 held-out positions: at least 0.20 less given away per 100 moves than with step 8's network, the whole interval above 0, and not more on the 2,000 fresh ones. From 0.10 on,
+   with the whole interval above 0, the match is played all the same, and only mark 2 counts. Below that no match: the lesson goes on for a second night, then with our own positions.
+2. The planner learns from wins on the new network, then 1,000 games against today's best player. Better only if the whole 95% interval is above 0.
+
+**The goal** is a measuring stick again: at least 50% against Stockfish 19 with 3,000 nodes a move (today 42.5%).
+
+What I expect, a guess: 50 to 100 Elo after one or two nights. In DeepMind's comparison four times the width brought 234 Elo in one look, but after 41 billion boards; this lesson has one. The risk is that one night is too
+short for the new half to become as good as the old one.

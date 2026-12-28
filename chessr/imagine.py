@@ -17,7 +17,7 @@ import numpy as np
 from keras import layers, ops
 
 from . import encoding as enc
-from .model import PolicyHead, RelatedBlock, TransformerBlock
+from .model import HalvesNorm, PolicyHead, RelatedBlock, TransformerBlock, ValueHead, WideBlock
 
 _PKG = "chessr"
 MIRROR = np.array([s ^ 56 for s in range(64)] + [64, 65, 66, 67], np.int32)
@@ -128,17 +128,55 @@ def load_rules(path, d: int = 256) -> keras.Model:
     return net
 
 
-def judge_arrays(net: keras.Model, path) -> list[np.ndarray]:
+def widened(net: keras.Model, arrays, seed: int | None = None) -> list[np.ndarray]:
+    """The weights of a judge with relations -> those of `net`, one twice as wide (`split(wide=True)`), that says exactly the same (step 9).
+    The old half of every layer keeps its weights. What leads from the new half into the old one is zero, and so are the last weights before an answer;
+    what leads into the new half is drawn by lot (seed), half as large as the old weights are there, so that there is something to learn from.
+    seed None: all of it zero, for a judge that only has to play in a wide net."""
+    rng, more = None if seed is None else np.random.default_rng(seed), {id(v) for v in net.get_layer("more").variables}
+    silent, old, out = net.get_layer("policy_head").k.kernel, iter(arrays), []
+
+    def lot(shape, size):
+        return 0.0 if rng is None else rng.standard_normal(shape, np.float32) * np.float32(size)
+    for v in net.variables:
+        x = np.zeros(v.shape, np.float32)
+        if id(v) in more:
+            if len(v.shape) == 2:
+                x[:] = lot(v.shape, v.shape[0] ** -0.5)               # the new half begins as a mixture of what the old one begins as
+            out.append(x)
+            continue
+        w = np.asarray(next(old), np.float32)
+        grown = [i for i, (m, n) in enumerate(zip(w.shape, v.shape)) if m != n]
+        assert w.ndim == x.ndim and all(v.shape[i] == 2 * w.shape[i] for i in grown), (v.path, w.shape, v.shape)
+        if v.name == "gamma":
+            x[:] = np.sqrt((w ** 2).mean())
+        elif w.ndim > 1 and v.name != "relations" and v is not silent and grown and grown[-1] > 0:
+            new = (slice(None),) * grown[-1] + (slice(w.shape[grown[-1]], None),)
+            x[new] = lot(x[new].shape, 0.5 * np.sqrt((w ** 2).mean()))
+        x[tuple(slice(n) for n in w.shape)] = w
+        out.append(x)
+    assert next(old, None) is None
+    return out
+
+
+def judge_arrays(net: keras.Model, path, seed: int | None = None) -> list[np.ndarray]:
     """The weights of a judge from its file, in the order of net.variables. a0, a1, ...: what every judge has; r0, r1, ...: the relations between
-    squares, a block each (step 8). A judge without them, in a net that has them, gets zeros: it stays the judge it is."""
+    squares, a block each (step 8). A judge without them, in a net that has them, gets zeros: it stays the judge it is. So does one in a net twice as
+    wide (step 9); seed: its new half is not silent but drawn by lot, to learn (`widened`)."""
     with np.load(path) as z:
         a, r = ([z[f"{c}{i}"] for i in range(sum(k[0] == c for k in z.files))] for c in "ar")
-    mine = [v.name == "relations" for v in net.variables]
+    grow = any(l.name == "more" for l in net.layers) and not is_wide(path)
+    mine = [v.name == "relations" for v in net.variables if not (grow and any(v is x for x in net.get_layer("more").variables))]
     if r and sum(mine) != len(r) or len(a) != len(mine) - sum(mine):
         raise ValueError(f"{path}: {len(a)} arrays and {len(r)} of relations, the net has {len(mine) - sum(mine)} and {sum(mine)}")
-    a, r = iter(a), iter(r or [np.zeros(v.shape, np.float32) for v, x in zip(net.variables, mine) if x])
+    if not r:
+        r = [np.zeros(v.shape if not grow else (*v.shape[:2], v.shape[2] // 2, v.shape[3]), np.float32) for v in net.variables if v.name == "relations"]
+    a, r = iter(a), iter(r)
     out = [next(r if x else a) for x in mine]
-    assert [x.shape for x in out] == [tuple(v.shape) for v in net.variables], path
+    if grow:
+        out = widened(net, out, seed)
+    if [x.shape for x in out] != [tuple(v.shape) for v in net.variables]:
+        raise ValueError(f"{path}: not the shapes of this net")
     return out
 
 
@@ -147,7 +185,7 @@ def save_judge(net: keras.Model, arrays, path):
     mine = [v.name == "relations" for v in net.variables]
     assert len(mine) == len(arrays)
     a, r = ([np.asarray(x, np.float32) for x, m in zip(arrays, mine) if m == want] for want in (False, True))
-    np.savez(path, **{f"a{i}": x for i, x in enumerate(a)}, **{f"r{i}": x for i, x in enumerate(r)})
+    np.savez(path, **{f"a{i}": x for i, x in enumerate(a)}, **{f"r{i}": x for i, x in enumerate(r)}, **({"wide": 1} if any(l.name == "more" for l in net.layers) else {}))
 
 
 def has_relations(path) -> bool:
@@ -155,9 +193,20 @@ def has_relations(path) -> bool:
         return "r0" in z.files
 
 
-def split(model: keras.Model, cut: int, related: bool = False):
+def is_wide(path) -> bool:
+    """Is this a judge twice as wide as the network it came from (step 9)?"""
+    with np.load(path) as z:
+        return "wide" in z.files
+
+
+def room_for(*paths) -> dict:
+    """What a net needs so that it can be the judge of each of these files: DreamLearner(**room_for(a, b))."""
+    return {"related": any(map(has_relations, paths)), "wide": any(map(is_wide, paths))}
+
+
+def split(model: keras.Model, cut: int, related: bool = False, wide: bool = False):
     """The frozen halves of a k-input retrofit model at one look: encode, judge. related: the judge's blocks get relations between squares, all zero
-    (its layers are its own then, not the model's)."""
+    (its layers are its own then, not the model's). wide: a judge twice as wide, with relations; its weights come from `judge_arrays`."""
     names = [l.name for l in model.layers]
 
     def part(p):
@@ -170,6 +219,17 @@ def split(model: keras.Model, cut: int, related: bool = False):
         x = b(x)
     encode = keras.Model(tokens, x, name="encode")
     z, legal = keras.Input((68, d), name="z"), keras.Input((enc.N_MOVES,), name="legal")
+    if wide:
+        b, value, policy = blocks[0], model.get_layer("value_head"), model.get_layer("policy_head")
+        x = layers.Concatenate(name="halves")([z, layers.Dense(d, name="more")(z)])
+        for i in range(len(blocks) - cut):
+            x = WideBlock(2 * d, 2 * b.n_heads, b.ffn_mult, gelu_approximate=b.gelu_approximate, name=f"wide_{i}")(x)
+        x = HalvesNorm(name="final_ln")(x)
+        judge = keras.Model([z, legal], {"feat": x, "value": layers.Identity(name="value", dtype="float32")(ValueHead(2 * value.d_hidden, value.n_bins, name="value_head")(x)),
+                                         "policy": layers.Identity(name="policy", dtype="float32")(PolicyHead(2 * policy.d_policy, policy.d_policy, name="policy_head")(x[:, :64], legal))},
+                            name="judge")
+        encode.trainable = judge.trainable = False
+        return encode, judge
     x, plain = z, blocks[cut:]
     if related:
         blocks = blocks[:cut] + [RelatedBlock(**{**b.get_config(), "name": b.name}) for b in plain]

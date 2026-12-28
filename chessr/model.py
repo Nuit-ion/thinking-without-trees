@@ -59,13 +59,16 @@ class TransformerBlock(layers.Layer):
         super().__init__(**kw)
         self.d_model, self.n_heads, self.ffn_mult, self.dropout = d_model, n_heads, ffn_mult, dropout
         self.gelu_approximate = gelu_approximate
-        self.ln1 = layers.LayerNormalization(epsilon=1e-5)
+        self.ln1 = self.norm()
         self.attn = layers.MultiHeadAttention(n_heads, d_model // n_heads, dropout=dropout)
-        self.ln2 = layers.LayerNormalization(epsilon=1e-5)
+        self.ln2 = self.norm()
         act = (lambda t: keras.activations.gelu(t, approximate=True)) if gelu_approximate else "gelu"
         self.ff1 = layers.Dense(ffn_mult * d_model, activation=act)
         self.ff2 = layers.Dense(d_model)
         self.drop = layers.Dropout(dropout)
+
+    def norm(self):
+        return layers.LayerNormalization(epsilon=1e-5)
 
     def build(self, x_shape):
         self.ln1.build(x_shape)
@@ -121,13 +124,44 @@ class RelatedBlock(TransformerBlock):
 
 
 @keras.saving.register_keras_serializable(_PKG)
+class HalvesNorm(layers.Layer):
+    """LayerNormalization of the first half and of the second half, each on its own: whatever one half holds, the other is read as if it were alone."""
+
+    def __init__(self, epsilon: float = 1e-5, **kw):
+        super().__init__(**kw)
+        self.epsilon = epsilon
+
+    def build(self, x_shape):
+        self.gamma = self.add_weight(shape=(x_shape[-1],), initializer="ones", name="gamma", autocast=False)
+        self.beta = self.add_weight(shape=(x_shape[-1],), initializer="zeros", name="beta", autocast=False)
+
+    def call(self, x):
+        d = x.shape[-1] // 2
+        halves = [ops.layer_normalization(x[..., i:i + d], self.gamma[i:i + d], self.beta[i:i + d], -1, self.epsilon) for i in (0, d)]
+        return ops.cast(ops.concatenate(halves, axis=-1), self.compute_dtype)
+
+    def get_config(self):
+        return {**super().get_config(), "epsilon": self.epsilon}
+
+
+@keras.saving.register_keras_serializable(_PKG)
+class WideBlock(RelatedBlock):
+    """A RelatedBlock whose two halves are normalised each on its own (docs/IMAGINATION.md, step 9). With a narrower block's weights in one corner and zeros
+    where the new half would write into the old one, the old half computes what the narrower block does (imagine.widened)."""
+
+    def norm(self):
+        return HalvesNorm()
+
+
+@keras.saving.register_keras_serializable(_PKG)
 class PolicyHead(layers.Layer):
     """Attention-style policy: logit(from, to) = <q_from, k_to>, plus a per-destination
-    offset for each promotion piece. Gathered into the 1880-move vocab, illegal moves masked."""
+    offset for each promotion piece. Gathered into the 1880-move vocab, illegal moves masked.
+    by: the logits are divided by its root (None: d_policy), so that a head can grow without saying anything else."""
 
-    def __init__(self, d_policy: int, **kw):
+    def __init__(self, d_policy: int, by: int | None = None, **kw):
         super().__init__(**kw)
-        self.d_policy = d_policy
+        self.d_policy, self.by = d_policy, by
         self.q = layers.Dense(d_policy)
         self.k = layers.Dense(d_policy)
         self.promo = layers.Dense(4)
@@ -140,7 +174,7 @@ class PolicyHead(layers.Layer):
 
     def call(self, squares, legal):
         q, k = self.q(squares), self.k(squares)                      # (B, 64, dp)
-        ft = ops.einsum("bfd,btd->bft", q, k) / math.sqrt(self.d_policy)
+        ft = ops.einsum("bfd,btd->bft", q, k) / math.sqrt(self.by or self.d_policy)
         ft = ops.reshape(ops.cast(ft, "float32"), (-1, 64 * 64))
         logits = ops.take(ft, self.ft_index, axis=1)                 # (B, 1880)
         promo = ops.reshape(ops.cast(self.promo(squares), "float32"), (-1, 64 * 4))
@@ -149,7 +183,7 @@ class PolicyHead(layers.Layer):
         return ops.where(legal > 0, logits, ops.full_like(logits, -1e9))
 
     def get_config(self):
-        return {**super().get_config(), "d_policy": self.d_policy}
+        return {**super().get_config(), "d_policy": self.d_policy, **({"by": self.by} if self.by else {})}
 
 
 @keras.saving.register_keras_serializable(_PKG)

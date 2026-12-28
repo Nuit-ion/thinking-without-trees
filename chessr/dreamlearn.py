@@ -80,7 +80,7 @@ class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
                  decay: float = 0.01, valuer=None, answers: int = 1, rules=None, lead: bool | None = None, related: bool | None = None,
-                 related_judge: bool = False):
+                 related_judge: bool = False, wide: bool | None = None, wide_judge: bool = False):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
         path of its weights (JudgeLearner.save), or several paths: judges that answer with one voice (`chorus`). The moves the
         dream follows and the judge's state stay the old judge's.
@@ -89,19 +89,20 @@ class DreamLearner:
         answers: how many moves of our own `tree` tries after every reply (step 6); the best of them counts.
         rules: None, or the path of a closer look at what is allowed on a pictured board (step 6b, scripts/train_rules.py).
         related: do the second judge's blocks know how squares lie to each other (step 8)? None: as its file says. True: also if it has no use for
-        it, so that it can be exchanged for one that has (`other`). related_judge: the first judge has them, all zero (chessr/schoollearn.py)."""
+        it, so that it can be exchanged for one that has (`other`). related_judge: the first judge has them, all zero (chessr/schoollearn.py).
+        wide, wide_judge: the same for a judge twice as wide (step 9)."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
         from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
         from .dreamer import build_check
-        from .imagine import build_read, build_step, has_relations, judge_arrays, load_rules, split
+        from .imagine import build_read, build_step, has_relations, is_wide, judge_arrays, load_rules, split
         from .rl import load_for_rl
         run = Path(run)
         cfg = json.loads((run / "config.json").read_text())
         self.model = load_for_rl(base, precision)
-        encode, judge = split(self.model, cfg["cut"], related_judge)
+        encode, judge = split(self.model, cfg["cut"], related_judge, wide_judge)
         self.related_judge = related_judge
         d = encode.output.shape[-1]
         step, read, check = build_step(d, 8, cfg["blocks"]), build_read(d), build_check(d)
@@ -122,7 +123,8 @@ class DreamLearner:
         if valuer is not None:
             judges = []
             for path in valuer if isinstance(valuer, (list, tuple)) else [valuer]:
-                judges.append(split(load_for_rl(base, precision), cfg["cut"], path != "copy" and has_relations(path) if related is None else related)[1])
+                judges.append(split(load_for_rl(base, precision), cfg["cut"], path != "copy" and has_relations(path) if related is None else related,
+                                    path != "copy" and is_wide(path) if wide is None else wide)[1])
                 if path != "copy":
                     for v, x in zip(judges[-1].variables, judge_arrays(judges[-1], path)):
                         v.assign(x)

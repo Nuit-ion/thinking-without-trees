@@ -35,7 +35,8 @@ scripts/
   check_gate0.py        the Phase 0 gate
   review_numbers.py     how well our judges tell the moves of one position apart (docs/REVIEW.md)
   check_search.py       tree search with our own network, as a measuring stick only (docs/REVIEW.md)
-  school.py             step 8: the network learns from about a billion boards (docs/IMAGINATION.md; on Kaggle: kaggle/push_school.py)
+  school.py             steps 8 and 9: the network, then one twice as wide, learns from about a billion boards (docs/IMAGINATION.md; on Kaggle: kaggle/push_school.py)
+  run_tests.py          the tests on another machine, where there is room for the networks
 configs/                smoke.json (CPU test), baseline_10m.json (the real baseline)
 tests/                  pytest suite (encoding, labels, model save/load, Elo)
 data -> D:\chess_research_data   (junction; not in git)
@@ -110,7 +111,7 @@ result to a private Kaggle dataset. See [cloud/README.md](cloud/README.md).
 
 * **[Lichess' database of evaluations and puzzles](https://database.lichess.org/)** (CC0): our own 99 million positions and the puzzles.
 * **[ChessBench](https://github.com/google-deepmind/searchless_chess)** (Ruoss et al. 2024, *Amortized Planning with Large-Scale Transformers: A Case Study on Chess*, Google DeepMind;
-  data under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)): part of its "action_value" training data teaches the network in step 8 (`chessr/schooldata.py`; the win chances are bent to our curve,
+  data under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)): part of its "action_value" training data teaches the network in steps 8 and 9 (`chessr/schooldata.py`; the win chances are bent to our curve,
   nothing else is changed). Its networks serve as a yardstick.
 
 ## Phase 0 status

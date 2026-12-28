@@ -1,4 +1,4 @@
-"""Start the jobs of step 8 on Kaggle (docs/IMAGINATION.md, step 8).
+"""Start the jobs of steps 8 and 9 on Kaggle (docs/IMAGINATION.md).
 
     python kaggle/push_school.py run <plan>            see PLANS; the job brings today's code along
     python kaggle/push_school.py early <plan>          handed in before the code is ready: it takes the branch kaggle-ready when it starts
@@ -19,6 +19,8 @@ ME, OLD = "yousifion/chessr-school-", "yousifion/chessr-practice"
 VALUED = [f"{OLD}-{w}-{k}-5" for w in ("label", "more") for k in range(5)] + [f"{OLD}-tpu"]             # step 7's material and its networks
 SHARDS = ["yousifion/chessr-shards-v0", "yousifion/chessr-shards-v1"]                                   # our own 99 million positions
 
+WAITING = {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}                                        # what the job "wins" was given that waits for the TPU since 28 December
+
 PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in kaggle/school/job.py, so that they can still change while it waits
     "lesson": ("tpu", 535, {"sets": [OLD, *SHARDS], "from": VALUED}),
     "data": ("cpu", 40, {"sets": [OLD, SHARDS[1]]}),
@@ -30,7 +32,11 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "stockfish": ("gpu", 160, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards"]}),
     "shapes": ("gpu", 110, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
     "shapes-small": ("cpu", 60, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
-    "wins": ("tpu", 535, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}),
+    "wins": ("tpu", 535, WAITING),
+    **{p: ("cpu", 110, WAITING) for p in ("wide-small", "wide-small-again", "tests")},
+    "wide-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wins"]}),
+    "wide-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wins"]}),
+    "wide-later-small": ("cpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-small"]}),
     "wins-cards": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}),
     "later-small": ("cpu", 200, {"sets": [OLD], "from": VALUED + [ME + "small"]}),
 }
@@ -40,7 +46,7 @@ def packed() -> str:
     """The code as it is here now."""
     f = io.BytesIO()
     with tarfile.open(fileobj=f, mode="w:gz") as t:
-        for d in ("chessr", "scripts", "configs", "kaggle/school", "kaggle/push_school.py"):
+        for d in ("chessr", "scripts", "configs", "tests", "kaggle/school", "kaggle/push_school.py"):
             t.add(ROOT / d, "code/" + d, filter=lambda x: None if "__pycache__" in x.name or "/play" in x.name else x)
     return base64.b85encode(f.getvalue()).decode()
 
