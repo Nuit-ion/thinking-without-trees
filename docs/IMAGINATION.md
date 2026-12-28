@@ -1210,7 +1210,7 @@ step 7's planner had), then played today's best player: 500 openings with both c
 
 - **Passed: this is the new best player.** Of the 500 openings it won 349 over both games, 113 were level, 38 were lost.
 - *Checked:* a second program that shares no code with the first replayed all 1,000 games. Every move is allowed, every ending is what it is called, no game is there twice, and the score is the same.
-- *Practice games against Stockfish 19* (moves partly drawn by lot, so this understates it): 85% against 1,000 nodes, 43% against 3,000, 13% against 10,000. The best player before it: 71%, 29% and 8%. So the gain
+- *Practice games against Stockfish 19* (moves partly drawn by lot, and from other starting positions than a match): 85% against 1,000 nodes, 43% against 3,000, 13% against 10,000. The best player before it: 71%, 29% and 8%. So the gain
   shows against a stranger as well.
 - *Its practice rating* rose from 771 (rounds 1 to 6) to 854 (rounds 13 to 18) and then only to about 865. A longer practice of this kind would not bring much more.
 - 302 of the 344 draws are repetitions.
@@ -1250,3 +1250,19 @@ the same lesson.
 
 The last match against Stockfish was on 16 December: the first small dream scored 71% against 300 nodes. Now the new best player, best move always, against Stockfish 19 with 1,000, 3,000 and 10,000 nodes a move: 200 openings with both
 colours, 400 games each (`scripts/duel_planners.py --sf-nodes`, plan `stockfish`). On our ladder these levels stand at 0, +430 and +724 Elo.
+
+| Stockfish 19 | Won | Drawn | Lost | Score | Elo against it [95% interval] |
+|---|---|---|---|---|---|
+| 1,000 nodes a move | 272 | 100 | 28 | 80.5% | **+246** [+217, +279] |
+| 3,000 nodes | 91 | 158 | 151 | 42.5% | **-52** [-80, -28] |
+| 10,000 nodes | 8 | 84 | 308 | 12.5% | **-338** [-377, -305] |
+
+- **It stands a little below Stockfish with 3,000 nodes a move.** All three levels together put it at +343 [+321, +363] on our ladder. The network of Phase 0 stood at -416, the first small dream of 16 December at about -170.
+- *For scale:* the player pictures 53 boards a move, each at far more computing than one node (two T4 cards play 54 moves a second). Stockfish does its 3,000 nodes in about 3 thousandths of a second on one laptop core.
+  With 100,000 nodes it stands at +1107. There is a long way to go.
+- *Checked* by the second program: 1,200 different games, every move allowed, every result right, each opening once with both colours at every level.
+- *Repetitions cost it next to nothing.* 272 of the 342 draws are repetitions, and in 251 of those the last board was level (Stockfish, 150,000 nodes); 20 were better or won for the player, one was lost. All draws by
+  repetition and by fifty moves together cost it about 9 points in 1,200 games. The points go in the games it loses.
+- *Some half points are gifts.* In 32 of the 48 draws by the fifty-move rule the player stood lost, in 26 of them with a bare king against king and rook or king and queen. With so few nodes Stockfish 19 cannot mate there: driven by
+  another program, against a king that moves by chance, it mated with the rook in 2 of 12 games with 1,000 nodes, in 10 with 3,000 and in all 12 with 10,000. Counted as lost, the scores would be 79.4%, 40.0% and 12.1%.
+- *The practice games had said the same* (85%, 43% and 13%). I had taken them for an understatement, because their moves are partly drawn by lot. They are not: they start from other positions.
