@@ -1161,3 +1161,24 @@ any order, so each card rounds in its own way, and over 20,000 steps that adds u
 
 What I expect, a guess: DeepMind's level at this size would be 12% less wrong, about 0.25 less given away. The risk: 16 million boards more of the *old* lesson once changed nothing. This is another lesson and
 sixty times as much, but it is not certain that it carries over to the positions our player gets into.
+
+**The lesson** (27 December 23:40 to 28 December 08:16, TPU machine, 516 minutes, 228,422 steps, 936 million boards, no failure; 41 hours in the queue before that). On the 12,288 held-out positions:
+
+| million boards | error | error between candidates | one look gives away per 100 moves | Stockfish's move among its first 4 | same move as Stockfish |
+|---|---|---|---|---|---|
+| 0 (step 7) | 0.0865 | 0.0630 | 1.71 | 83.2% | 53.4% |
+| 53 | 0.0885 | 0.0631 | 1.69 | 83.4% | 53.3% |
+| 163 | 0.0851 | 0.0607 | 1.56 | 84.0% | 54.4% |
+| 273 | 0.0821 | 0.0591 | 1.46 | 85.1% | 55.1% |
+| 383 | 0.0803 | 0.0581 | 1.43 | 85.2% | 55.9% |
+| 492 | 0.0779 | 0.0568 | 1.35 | 85.8% | 56.2% |
+| 609 | 0.0762 | 0.0559 | 1.35 | 86.0% | 56.6% |
+| 735 | 0.0750 | 0.0555 | 1.33 | 86.2% | 56.7% |
+| **936** | **0.0746** | **0.0553** | **1.30** | **86.1%** | **57.0%** |
+
+- The network judges the moves that tempt it 12% more accurately than step 7's, with the same number of blocks and the same width, and with one look it gives away a quarter less. The 20 million boards of the trials
+  could not show this: even after 53 million it was only level.
+- Stockfish looked at 26.8 million new positions in 30 rounds, about 276 million boards at 10,000 a second. In 25.0 million of them the game was still open; 22.4 million of these were shown, each once. The
+  others came faster than the lesson could take them in.
+- The machine learned from 30,000 boards a second while Stockfish worked on 200 of its 224 processors, and from 47,000 in the last minutes, when Stockfish had stopped. The chips were waiting for the
+  processors. A next lesson of this kind should leave more of them free.
