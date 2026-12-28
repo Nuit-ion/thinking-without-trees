@@ -4,12 +4,15 @@ Input: yousifion/chessr-practice (networks and test positions; places.json says 
 Output: /kaggle/working/data/runs/, data/practice8/ (new boards with Stockfish's values), data/matches/
 """
 import glob
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
+import urllib.request
 
 T0 = float(os.environ.setdefault("SCHOOL_T0", str(time.time())))
 root, data, given = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "/kaggle/working/data", "/kaggle/input"
@@ -144,7 +147,31 @@ def run(s, env, more=()):
     return rc
 
 
+def newer(minutes, mark=b"\nSTEP = " + b"9", url="https://codeload.github.com/Nuit-ion/thinking-without-trees/tar.gz/refs/heads/kaggle-ready", to="/kaggle/working/newer"):
+    """The TPU became free before step 9's lesson was ready: looks for it every minute, for so many minutes. The folder of the newer code, or None."""
+    say(f"waiting for a newer program, {minutes} minutes at most")
+    while True:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as r:
+                code = r.read()
+            with tarfile.open(fileobj=io.BytesIO(code)) as t:
+                top = t.getnames()[0].split("/")[0]
+                if mark in t.extractfile(f"{top}/kaggle/school/job.py").read().replace(b"\r\n", b"\n"):
+                    t.extractall(to)
+                    say(f"it is here, {len(code) / 1e6:.1f} MB")
+                    return f"{to}/{top}"
+        except Exception as e:
+            say(f"could not look: {e!r}"[:200])
+        if time.time() - T0 > 60 * minutes:
+            return None
+        time.sleep(60)
+
+
 def main():
+    if sys.argv[1] == "wins":
+        found = newer(100)
+        if found:
+            sys.exit(subprocess.run([sys.executable, "-u", f"{found}/kaggle/school/job.py", *sys.argv[1:]]).returncode)
     plan = PLANS[sys.argv[1]]
     env, brought = prepare(plan)
     bad, alone = 0, [] if "STOCKFISH" in env else ["--workers", 0]
