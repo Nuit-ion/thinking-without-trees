@@ -1210,3 +1210,24 @@ simple rule, the same positions, less than an hour on the graphics cards (`scrip
 The mark stays what it was: a shape is worth a step of its own if it gives away at least 0.10 less than today's on the 20,000 held-out positions, with the whole interval above 0. It holds also for looking where it
 matters (a short look at 8 candidates, then a closer one at the best few). If that reaches the mark with about 100 boards, the author's loops are the next step, for they think as well as the big dream and cheaper. If
 no shape reaches it, the network stays what is worth working on.
+
+**Result (28 December, 2 x T4, 54 minutes): no shape reaches the mark, and a wider dream is worth less than before, not more.** Given away per 100 moves on the 20,000 held-out positions, simple rule; in brackets how
+much less than on today's dream:
+
+| Dream: candidates, replies, answers | Boards | Step 7's network (26 December) | The new network |
+|---|---|---|---|
+| 4, 3, 3 (today's) | 53 | 1.53 | **1.23** |
+| 4, 4, 4 | 85 | 1.50 (0.03) | 1.22 (0.02 [0.00, 0.03]) |
+| 8, 3, 3 | 105 | 1.48 (0.04) | 1.19 (0.04 [0.02, 0.06]) |
+| 8, 4, 4 | 169 | 1.44 (0.09) | 1.18 (0.05 [0.03, 0.08]) |
+| 8, 2, 2, then 4, 4 for the best 3 of them | 99 | 1.45 (0.08) | 1.18 (0.05 [0.03, 0.08]) |
+
+- *What was predicted, and what came.* For errors 15% smaller the measurement of 26 December had predicted 1.23 for today's dream, and that is what came (the errors in what the candidates are worth fell from 0.052 to
+  0.044). For eight candidates it had predicted 1.14; it is 1.19. The prediction forgot that a better network also *names* better: the best of its first four gives away 0.22 instead of 0.32, so the other four have less to
+  offer (0.21 instead of 0.30). The dream finds a fifth of that now instead of a seventh, but a fifth of less.
+- *The loops* (a short look at 8, a closer one at the best 3) still find all that the biggest dream finds, with 99 boards instead of 169. That is a way to think cheaper, not better: 0.05 is all there is.
+- *It is still the judging.* With errors 5% smaller today's dream would give away 0.09 less, 10%: 0.17, 20%: 0.32. Of the 1.23 it gives away only 0.22 are moves it does not think of.
+
+**What follows:** the network again. More boards for this one would bring little: the lesson flattened out, and DeepMind's network of this size stands at the same place after 41 billion. What is left is its size. In
+DeepMind's comparison ([Ruoss et al. 2024](https://arxiv.org/abs/2402.04494), table 1) the network with 136 million weights, just as deep and four times as wide, plays 234 Elo better in one look than the one with 9 million, after
+the same lesson.
