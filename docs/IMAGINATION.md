@@ -1182,3 +1182,21 @@ sixty times as much, but it is not certain that it carries over to the positions
   others came faster than the lesson could take them in.
 - The machine learned from 30,000 boards a second while Stockfish worked on 200 of its 224 processors, and from 47,000 in the last minutes, when Stockfish had stopped. The chips were waiting for the
   processors. A next lesson of this kind should leave more of them free.
+
+**Mark 1: passed** (28 December, 2 x T4, 17 minutes). Today's dream (4 candidates, 3 replies, 3 answers), once with step 7's network as judge that also names the moves, once with the new one; expected score given away
+per 100 moves, against Stockfish's values:
+
+| chosen by | step 7's network | the new one | less [95% interval] |
+|---|---|---|---|
+| the simple rule, 20,000 held-out positions (**decides**, at least 0.20) | 1.30 | 0.98 | **0.31** [0.27, 0.36] |
+| the simple rule, 2,000 fresh positions (must not be more) | 1.37 | 0.95 | 0.43 [0.26, 0.60] |
+| today's planner, 20,000 held-out positions | 1.28 | 0.95 | 0.33 [0.29, 0.37] |
+| today's planner, 2,000 fresh positions | 1.35 | 0.93 | 0.43 [0.27, 0.59] |
+
+- It carries over from one look to the whole dream, and to positions the lessons had nothing to do with. In step 7 0.20 less was worth 80 Elo.
+- Today's planner gains as much as the simple rule, although it has never seen the new network.
+- **Against DeepMind's network of the same size** (their public 9M action-value model; one look after each of 7,765 moves in the 2,000 fresh positions): error between the moves 0.0596 against 0.0577 [difference -7.5% to
+  +1.0%], given away 1.38 against 1.37. Step 7's network: 0.0665 and 1.88. Theirs learned from about 41 billion boards, ours from about 1.2 billion in all. No difference between the two can be shown any more.
+
+**Two planners for mark 2.** The planner's lesson of the plan runs on the TPU machine and is in the queue (the last job waited 41 hours). Meanwhile the same lesson runs on two graphics cards, with about a fifth of the
+moves, and ends with its own 1,000 games against today's best player. Both matches will be reported; the one on the TPU is mark 2 as planned.
