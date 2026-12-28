@@ -123,19 +123,22 @@ def main():
         twice[first] = memory.look(uid[first], tokens[first])
         arm = ((tokens[:, 67] & 1) != (uid & 1)).astype(np.int32)     # even number: the new one (0) is White
         if sides:
-            move = np.zeros(len(uid), np.int16)
+            move, after = np.zeros(len(uid), np.int16), np.zeros((len(uid), 2), np.uint32)
             for k, (side, who, fz) in enumerate(sides):
                 rows = first[arm[first] == k]
                 for s in range(0, len(rows), size):
                     r = rows[s:s + size]
                     i = np.concatenate([r, np.repeat(r[:1], size - len(r))])
-                    move[r] = side.act(tokens[i], legal[i], twice[i], np.zeros((size, 0, 256), np.float32), np.full(size, who, np.int32), greedy=True, fz=fz)[0][:len(r)]
+                    x = side.act(tokens[i], legal[i], twice[i], np.zeros((size, 0, 256), np.float32), np.full(size, who, np.int32), greedy=True, fz=fz)
+                    move[r], after[r] = x[0][:len(r)], x[6][:len(r)]
+            memory.moved(uid[first], after[first])                    # against Stockfish nobody asks it about the board after its move
             return move
         mine = np.stack([notes.get((int(u), int(k)), start[k]) for u, k in zip(uid, arm)])
-        move, _, _, _, new, _, _, _ = L.act(tokens, legal, twice, mine, arm, greedy=True)
+        move, _, _, _, new, _, after, _ = L.act(tokens, legal, twice, mine, arm, greedy=True)
         if a.valuer and not a.same_dream:                             # the old side dreams with the old judge
-            o_move, _, _, _, o_new, _, _, _ = L.act(tokens, legal, twice, mine, arm, greedy=True, fz=fz_old)
-            move, new = np.where(arm == 1, o_move, move), np.where((arm == 1)[:, None, None], o_new, new)
+            o_move, _, _, _, o_new, _, o_after, _ = L.act(tokens, legal, twice, mine, arm, greedy=True, fz=fz_old)
+            move, new, after = np.where(arm == 1, o_move, move), np.where((arm == 1)[:, None, None], o_new, new), np.where((arm == 1)[:, None], o_after, after)
+        memory.moved(uid[first], after[first])
         for i in first:
             notes[int(uid[i]), int(arm[i])] = new[i]
         return move

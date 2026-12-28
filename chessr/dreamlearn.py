@@ -43,6 +43,7 @@ class Memory:
         for i, u in enumerate(uid.tolist()):
             c, side = self.count[u], int(seen[i, 66])
             if u in self.last and self.last[u][0] == side:
+                assert self.last[u][1], "asked again without having been told where its last move led (moved)"
                 c[self.last[u][1]] += 1
             c[(int(h[i, 0]), int(h[i, 1]))] += 1
             self.last[u] = (side, None)
