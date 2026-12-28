@@ -75,6 +75,10 @@ PLANS = {
                                                  ["--group", 8, "--max-groups", 32, "--workers", 48])},
     # the same on the graphics cards: a fifth of the moves in as many hours, but no day in a queue
     "wins-cards": {"needs": "Cuda", "steps": play("mixed_float16", 425, CARDS, CARDS, games=105)},
+    # where does the new best player stand? A measuring stick, not a mark
+    "stockfish": {"needs": "Cuda", "steps": [step("duel_planners.py", "--name", "school_vs_stockfish", "--new", f"none={data}/runs/school_wins/best.npz", "--old", f"none={data}/runs/school_wins/best.npz",
+                                                  "--dream", "3,3", "--same-dream", "--valuer", BEST, "--old-leads", "--new-judge", NEW, *DREAM, "--precision", "mixed_float16", "--n-openings", 200,
+                                                  "--sf-nodes", 1000, 3000, 10000, *CARDS, minutes=150)]},
     "later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", "--new", f"school={NEW}", "--practice", given, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=90),
         *play("mixed_bfloat16", 80, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4])]},

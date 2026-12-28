@@ -27,6 +27,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "labels": ("cpu", 35, {"sets": [OLD], "from": VALUED}),
     "trial-mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "trial-related", ME + "trial-plain"]}),
     "mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
+    "stockfish": ("gpu", 160, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards"]}),
     "shapes": ("gpu", 110, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
     "shapes-small": ("cpu", 60, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
     "wins": ("tpu", 535, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}),

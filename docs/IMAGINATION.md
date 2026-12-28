@@ -1201,6 +1201,20 @@ per 100 moves, against Stockfish's values:
 **Two planners for mark 2.** The planner's lesson of the plan runs on the TPU machine and is in the queue (the last job waited 41 hours). Meanwhile the same lesson runs on two graphics cards, with about a fifth of the
 moves, and ends with its own 1,000 games against today's best player. Both matches will be reported; the one on the TPU is mark 2 as planned.
 
+**The first match: +175 Elo, the biggest step so far** (28 December, 2 x T4, 473 minutes). The planner learned from wins on the new network for 42 rounds (13,793 games, 1.28 million moves, a seventh of what
+step 7's planner had), then played today's best player: 500 openings with both colours, always the best move, the same shape of dream for both sides.
+
+| Won | Drawn | Lost | Score | Elo [95% interval] |
+|---|---|---|---|---|
+| 560 | 344 | 96 | 73.2% | **+175 [+156, +192]** |
+
+- **Passed: this is the new best player.** Of the 500 openings it won 349 over both games, 113 were level, 38 were lost.
+- *Checked:* a second program that shares no code with the first replayed all 1,000 games. Every move is allowed, every ending is what it is called, no game is there twice, and the score is the same.
+- *Practice games against Stockfish 19* (moves partly drawn by lot, so this understates it): 85% against 1,000 nodes, 43% against 3,000, 13% against 10,000. The best player before it: 71%, 29% and 8%. So the gain
+  shows against a stranger as well.
+- *Its practice rating* rose from 771 (rounds 1 to 6) to 854 (rounds 13 to 18) and then only to about 865. A longer practice of this kind would not bring much more.
+- 302 of the 344 draws are repetitions.
+
 ### After the lesson: does a wider dream pay now? (2026-12-28, a measurement, nothing is trained; written before the numbers are there)
 
 The measurement before step 8 said that a wider dream is worth more, the better the network judges: eight candidates instead of four brought 0.04 less given away then, and would bring 0.10 with errors a fifth
@@ -1231,3 +1245,8 @@ much less than on today's dream:
 **What follows:** the network again. More boards for this one would bring little: the lesson flattened out, and DeepMind's network of this size stands at the same place after 41 billion. What is left is its size. In
 DeepMind's comparison ([Ruoss et al. 2024](https://arxiv.org/abs/2402.04494), table 1) the network with 136 million weights, just as deep and four times as wide, plays 234 Elo better in one look than the one with 9 million, after
 the same lesson.
+
+### Where the new player stands against Stockfish 19 (2026-12-28, a measuring stick, not a mark)
+
+The last match against Stockfish was on 16 December: the first small dream scored 71% against 300 nodes. Now the new best player, best move always, against Stockfish 19 with 1,000, 3,000 and 10,000 nodes a move: 200 openings with both
+colours, 400 games each (`scripts/duel_planners.py --sf-nodes`, plan `stockfish`). On our ladder these levels stand at 0, +430 and +724 Elo.

@@ -8,6 +8,8 @@ unless --same-dream: then both sides choose from the same dreams, and only the p
 Step 7: --new-judge gives the new side a second judge of its own, which also names the moves its dream follows. Everything else is the same
 for both sides, and the old one keeps --valuer. One compiled dream serves both. Step 8: with --old-leads the old side's judge names its moves too.
 
+--sf-nodes 1000 3000: the new side plays Stockfish with so many nodes a move instead of the old side, as in scripts/arena.py. A measuring stick, no mark.
+
 --part 3/10 plays only the openings 3, 13, 23, ... (3,4/10: also 4, 14, ...) and says no result: ten machines can share a match
 (scripts/join_match.py). On a machine without a graphics card: --exact --group 1.
 
@@ -68,6 +70,7 @@ def main():
     ap.add_argument("--dream", help="replies and answers of ours in the new side's dreams, for example 3,3 (step 6)")
     ap.add_argument("--rules", help="the new side's closer look at what is allowed on a pictured board (step 6b)")
     ap.add_argument("--same-dream", action="store_true", help="the old side has the new side's dream, second judge and closer look too")
+    ap.add_argument("--sf-nodes", type=int, nargs="+", default=[], help="against Stockfish with so many nodes a move, every opening at every level")
     ap.add_argument("--max-plies", type=int, default=600, help="games longer than this are drawn (short ones for a trial)")
     ap.add_argument("--fixed", action="store_true", help="always dream about max-groups at once: one batch size to compile")
     ap.add_argument("--exact", action="store_true", help="never dream about an empty place: one more batch size to compile for every number of groups")
@@ -92,6 +95,8 @@ def main():
         assert not any(k for k, _, _ in arms.values())                # without scratchpads
         step = 8 * sides[0][0].m.n_dev
         size = -(-5 * a.group * a.max_groups // (8 * step)) * step    # each side moves in about half of the games
+        if a.sf_nodes:
+            size = -(-a.group * a.max_groups // step) * step          # the new side in all of them
     else:
         assert a.same_dream or not a.rules
         L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, **shape)
@@ -101,7 +106,8 @@ def main():
     ks, n = (a.part or "0/1").split("/")
     ks, n = {int(k) for k in ks.split(",")}, int(n)
     assert ks <= set(range(n))
-    specs = [{"opening": i, "fen": f, "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i, f in enumerate(fens) if i % n in ks for w in (True, False)]
+    match = "new_vs_stockfish" if a.sf_nodes else "new_vs_old"
+    specs = [{"opening": i, "fen": f, "white": w, "nodes": x, "uid": 2 * (i + k * len(fens)) + (not w)} for k, x in enumerate(a.sf_nodes or [0]) for i, f in enumerate(fens) if i % n in ks for w in (True, False)]
     times = {}
 
     def pick(tokens, legal, uid):
@@ -137,25 +143,30 @@ def main():
     out = paths.MATCHES / a.name
     out.mkdir(parents=True, exist_ok=True)
     (out / "args.json").write_text(json.dumps(vars(a), indent=1))
-    (out / "players.json").write_text(json.dumps(["new_vs_old"]))
+    (out / "players.json").write_text(json.dumps([match]))
     t = time.time()
 
     def sink_to(f):
         def keep(r):
-            f.write(json.dumps({**r, "score": r["score"] if r["white"] else 1 - r["score"]}) + "\n")
+            f.write(json.dumps({**r, "score": r["score"] if r["white"] or r["nodes"] else 1 - r["score"]}) + "\n")      # against Stockfish it is the player's already
             f.flush()                                                 # a job that is stopped leaves its finished games
             for k in (0, 1):
                 notes.pop((r["uid"], k), None)
             memory.forget(r["uid"])
         return keep
-    with gzip.open(out / "new_vs_old.part", "wt") as f:
+    with gzip.open(out / f"{match}.part", "wt") as f:
         play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, a.max_plies, sink=sink_to(f), rep=True, fixed=a.fixed, exact=a.exact,
                    report=lambda s, t: print(f"  {s['games']}/{len(specs)} games, {t:.0f}s", flush=True))
-    (out / "new_vs_old.part").replace(out / "new_vs_old.jsonl.gz")
+    (out / f"{match}.part").replace(out / f"{match}.jsonl.gz")
     for size, x in sorted(times.items()):
         print(f"  {len(x)} times {size} positions: {np.median(x):.2f}s, {size / np.median(x):.2f} a second; the first took {x[0]:.0f}s", flush=True)
     print(f"{len(specs)} games in {time.time() - t:.0f}s", flush=True)
-    if not a.part:                                                    # no Elo from a part of a match
+    if a.sf_nodes:
+        from arena import show, summarize
+        res = summarize(out, 4000)
+        (out / "summary.json").write_text(json.dumps(res, indent=1))
+        show(res)
+    elif not a.part:                                                  # no Elo from a part of a match
         verdict(out, a.name, a.mark)
 
 
