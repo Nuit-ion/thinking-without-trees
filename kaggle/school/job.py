@@ -40,6 +40,7 @@ def play(precision, until, wins, match, games=60):
                  "--valuer", BEST, "--old-leads", "--new-judge", NEW, *DREAM, "--precision", precision, *match, minutes=until + games)]
 
 
+SHAPES = ["--run", "school_shapes", "--network", NEW, "--second", "none", "--practice", given]
 CARDS = ["--workers", 4, "--group", 32, "--max-groups", 4]
 TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
 FEW = ["--readers", 3, "--n-shards", 12, "--largest", 130, "--n-files", 24, "--gigabytes", 1.3, "--room", 3_000_000, "--ahead", 1.2e7, "--part", 400_000, "--root-share", 0, "--look", 512, "--checks", 8]
@@ -64,6 +65,10 @@ PLANS = {
     # what they choose on the held-out positions
     "trial-mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", ",".join(f"{x}={data}/runs/trial_{x}/school.npz" for x in ("related", "plain")), "--run", "trial_mark",
                                                    "--practice", given, "--precision", "mixed_float16", minutes=150)]},
+    # after the lesson: does a wider dream pay now? The measurement before step 8 again, with the new network
+    "shapes": {"needs": "Cuda", "steps": [step("test_shapes.py", *SHAPES, "--precision", "mixed_float16", minutes=100)]},
+    "shapes-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"},
+                     "steps": [step("test_shapes.py", *SHAPES, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=45)]},
     # mark 1, on the graphics cards; then mark 2 on the TPU machine
     "mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", f"school={NEW}", "--practice", given, "--precision", "mixed_float16", minutes=150)]},
     "wins": {"needs": "TpuDevice", "steps": play("mixed_bfloat16", 460, ["--group", 8, "--max-groups", 64, "--workers", 64, "--lessons", 100000, "--batch", 64, "--keep-every", 20],

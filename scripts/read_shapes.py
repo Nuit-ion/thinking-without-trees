@@ -29,7 +29,7 @@ BIG, WHO = (8, 4, 4), ("one judge", "two judges")
 def load(f):
     with np.load(f) as z:
         d = {k: z[k] for k in z.files}
-    return d["tokens"], d["group"], {w: {k.split(": ")[1]: v for k, v in d.items() if k.startswith(w)} for w in WHO}
+    return d["tokens"], d["group"], {w: {k.split(": ")[1]: v for k, v in d.items() if k.startswith(w)} for w in WHO if f"{w}: lost" in d}
 
 
 def worth(x, r, a):
@@ -106,14 +106,14 @@ def missing(x, said):
           f"{100 * gap[k & ~named].mean():.2f} if not: missing it costs {100 * (gap[k & ~named].mean() - gap[k & named].mean()) * (~named[k]).mean():.2f} per 100 moves")
 
 
-def schooling(tokens, x):
+def schooling(tokens, x, name):
     import chess
     from chessr import encoding as enc
     from review_numbers import LONGER, Test, ci
     P = json.loads((LONGER / "positions.json").read_text())["fresh"]
     sf = np.array([r + [np.nan] * (4 - len(r)) for r in json.loads((LONGER / "labels.json").read_text())], np.float64)
     J = {n: np.load(LONGER / "judges" / f"{f}.npy") for n, f in (("rl_long", "rl_long"), ("step 4's judge", "step4_judge"))}
-    for w in WHO:
+    for w in x:
         v = np.full(sf.shape, np.nan)
         for i, p in enumerate(P):
             white = chess.Board(p["fen"] + " 0 1").turn ^ bool(len(p["moves"]) % 2)
@@ -122,7 +122,7 @@ def schooling(tokens, x):
                 m = at.get(enc.move_to_index(chess.Move.from_uci(u), white))
                 if m is not None:
                     v[i, j] = x[w]["value"][i, 1 + m]
-        J["step 7" if w == WHO[0] else "step 7, two judges"] = v
+        J[name if w == WHO[0] else f"{name}, two judges"] = v
     J["DeepMind's"] = np.load(LONGER / "dm9m.npy")
     common = np.isfinite(sf) & np.all([np.isfinite(v) for v in J.values()], 0)
     T, R = Test(np.where(common, sf, np.nan)), {}
@@ -130,7 +130,9 @@ def schooling(tokens, x):
         c = T.scale(np.where(common, v, np.nan))
         R[k] = (*T.between(c), T.gives_away(c))
         print(f"    {k:18s} error between moves {R[k][0]:.4f} {ci(R[k][1], '.4f')}, gives away {100 * R[k][2].mean():.2f}")
-    for a, b in (("step 4's judge", "step 7"), ("step 7", "step 7, two judges"), ("step 7", "DeepMind's")):
+    for a, b in (("step 4's judge", name), (name, f"{name}, two judges"), (name, "DeepMind's")):
+        if b not in J:
+            continue
         (e, q, y), (f, r, z) = R[a], R[b]
         print(f"    {a} -> {b}: error smaller by {(e - f) / e:.1%} {ci(100 * (q - r) / q, '.1f')}, gives away less by {100 * (y - z).mean():.2f} {ci(100 * (y - z)[T.boot].mean(1))}")
 
@@ -139,6 +141,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
     ap.add_argument("--practice", help="where the valued_*.npz are, any depth below")
+    ap.add_argument("--name", default="step 7", help="of the network that dreamt")
     a = ap.parse_args()
     for where in ("fresh", "held out"):
         tokens, group, players = load(Path(a.folder) / f"dreams_{where.replace(' ', '_')}.npz")
@@ -156,7 +159,7 @@ def main():
             judging(x)
         if where == "fresh":
             print("schooling: one look after each move")
-            schooling(tokens, players)
+            schooling(tokens, players, a.name)
 
 
 if __name__ == "__main__":

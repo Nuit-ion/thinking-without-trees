@@ -1200,3 +1200,13 @@ per 100 moves, against Stockfish's values:
 
 **Two planners for mark 2.** The planner's lesson of the plan runs on the TPU machine and is in the queue (the last job waited 41 hours). Meanwhile the same lesson runs on two graphics cards, with about a fifth of the
 moves, and ends with its own 1,000 games against today's best player. Both matches will be reported; the one on the TPU is mark 2 as planned.
+
+### After the lesson: does a wider dream pay now? (2026-12-28, a measurement, nothing is trained; written before the numbers are there)
+
+The measurement before step 8 said that a wider dream is worth more, the better the network judges: eight candidates instead of four brought 0.04 less given away then, and would bring 0.10 with errors a fifth
+smaller. The errors are 10 to 12% smaller now. So the same measurement once more, with the new network: one big dream (8 candidates, 4 replies, 4 answers: 169 boards) that contains all smaller ones, the
+simple rule, the same positions, less than an hour on the graphics cards (`scripts/test_shapes.py`, plan `shapes`).
+
+The mark stays what it was: a shape is worth a step of its own if it gives away at least 0.10 less than today's on the 20,000 held-out positions, with the whole interval above 0. It holds also for looking where it
+matters (a short look at 8 candidates, then a closer one at the best few). If that reaches the mark with about 100 boards, the author's loops are the next step, for they think as well as the big dream and cheaper. If
+no shape reaches it, the network stays what is worth working on.

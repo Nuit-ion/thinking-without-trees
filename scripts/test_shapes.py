@@ -54,7 +54,7 @@ def main():
     ap.add_argument("--run", default="shapes")
     ap.add_argument("--shape", type=int, nargs=3, default=[8, 4, 4], help="of the big dream")
     ap.add_argument("--network", default=str(paths.RUNS / "practised/winner.npz"))
-    ap.add_argument("--second", default=str(paths.RUNS / "practised/jump.npz"), help="the other judge of \"two judges\"")
+    ap.add_argument("--second", default=str(paths.RUNS / "practised/jump.npz"), help="the other judge of \"two judges\"; none: only one judge")
     ap.add_argument("--planner", default=str(paths.RUNS / "practised_wins/best.npz"))
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
@@ -76,7 +76,8 @@ def main():
     out, big = paths.RUNS / a.run, tuple(a.shape)
     out.mkdir(parents=True, exist_ok=True)
     sets, got = positions(a.check, a.practice, a.n, a.n_held_out), {}
-    for who, shape, judges in (("the player", TODAY, a.network), ("one judge", big, a.network), ("two judges", big, [a.network, a.second])):
+    judges_of = {"one judge": a.network} | ({"two judges": [a.network, a.second]} if a.second != "none" else {})
+    for who, shape, judges in (("the player", TODAY, a.network), *((who, big, j) for who, j in judges_of.items())):
         m = DreamLearner(a.base, a.imagination, a.precision, valuer=judges, lines=shape[0], replies=shape[1], answers=shape[2], rules=a.rules, lead=True)
         keras.config.set_dtype_policy("float32")                             # only the dream calculates in half precision
         planner, p = None, []
@@ -99,7 +100,7 @@ def main():
         known, group = s[2], s[4]
         look_up([(i, int(mv)) for g in got.values() for i, line in enumerate(g[where][1]) for mv in line if mv >= 0], s, pool, f"candidates ({where})")
         top, row, keep, away = np.array([max(k.values()) for k in known]), np.arange(len(known)), {}, {}
-        for who in ("one judge", "two judges"):
+        for who in judges_of:
             x = got[who][where][2]
             lost = 100 * (top[:, None] - np.array([[known[i].get(int(mv), np.nan) for mv in line] for i, line in enumerate(x["move"])]))
             q = inside(x, big, big)
