@@ -21,10 +21,11 @@ def _hash(b):
 
 
 class StandIn:
-    """Moves a knight to and fro, says what a PlanLearner says, and keeps a list of whose judge was asked."""
-    asked = []
+    """Moves a knight to and fro, says what a PlanLearner says, and keeps lists of the dreams that were made and of whose judge was asked."""
+    asked, made = [], []
 
     def __init__(self, base, imagination, arms, precision, **more):
+        self.made.append((list(arms), more["valuer"], more.get("lead"), more["replies"], more["answers"]))
         self.m = SimpleNamespace(n_dev=1, fz={"valuer": more["valuer"]}, other=lambda judge, lead: {"valuer": judge})
         self.start = {n: np.zeros((0, 256), np.float32) for n in arms}
 
@@ -42,7 +43,7 @@ class StandIn:
 
 
 @pytest.mark.parametrize("levels", [[], ["200", "2000"]])
-@pytest.mark.parametrize("own_judge", [True, False])
+@pytest.mark.parametrize("own_judge", ["narrow", "wide", None])
 def test_a_match_from_end_to_end(tmp_path, monkeypatch, levels, own_judge):
     try:
         paths.stockfish_path()
@@ -51,14 +52,14 @@ def test_a_match_from_end_to_end(tmp_path, monkeypatch, levels, own_judge):
     sys.path.insert(0, str(paths.ROOT / "scripts"))
     import duel_planners
     seen, today, new = {}, tmp_path / "today.npz", tmp_path / "new.npz"
-    np.savez(today, a0=0), np.savez(new, r0=0)
+    np.savez(today, a0=0), np.savez(new, r0=0, **({"wide": 1} if own_judge == "wide" else {}))
 
     class Memory(dreamlearn.Memory):
         def forget(self, uid):
             seen[uid] = dict(self.count[uid])
             super().forget(uid)
     monkeypatch.setattr(dreamlearn, "Memory", Memory), monkeypatch.setattr(planlearn, "PlanLearner", StandIn)
-    monkeypatch.setattr(paths, "MATCHES", tmp_path), monkeypatch.setattr(StandIn, "asked", [])
+    monkeypatch.setattr(paths, "MATCHES", tmp_path), monkeypatch.setattr(StandIn, "asked", []), monkeypatch.setattr(StandIn, "made", [])
     (tmp_path / "book.epd").write_text("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\nrnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -\n")
     monkeypatch.setattr(sys, "argv", ["duel_planners.py", "--name", "m", "--new", "none=x", "--old", "none=x", "--dream", "3,3", "--same-dream", "--valuer", str(today),
                                       "--openings", str(tmp_path / "book.epd"), "--workers", "1", "--group", "2", "--max-groups", "2", "--fixed",
@@ -78,7 +79,9 @@ def test_a_match_from_end_to_end(tmp_path, monkeypatch, levels, own_judge):
                 turns.append(i)
             b.push_uci(u)
         assert seen[g["uid"]] == Counter(boards[turns[0]:turns[-1] + 1])        # it remembers every board, those after its own moves too
-    assert set(StandIn.asked) == {str(new)} if levels and own_judge else {str(today), str(new)} if own_judge else {str(today)}
+    assert set(StandIn.asked) == ({str(new)} if levels and own_judge else {str(today), str(new)} if own_judge else {str(today)})
+    assert StandIn.made == {"narrow": [(["new", "old"], str(today), True, 3, 3)], "wide": [(["new"], str(new), True, 3, 3), (["old"], str(today), True, 3, 3)],
+                            None: [(["new", "old"], str(today), None, 3, 3)]}[own_judge]                     # a wide judge and a narrow one: a dream for each
     row = json.loads((tmp_path / "m/summary.json").read_text())["players"][f"new_vs_{'stockfish' if levels else 'old'}"]
     assert list(row["rungs"]) == (levels or ["0"]) and row["n"] == len(games)
     assert np.mean([g["score"] for g in games]) == (0.0 if levels else 0.5)      # Stockfish beats a knight to and fro, and two of them draw

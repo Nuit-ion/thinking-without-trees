@@ -7,6 +7,7 @@ unless --same-dream: then both sides choose from the same dreams, and only the p
 
 Step 7: --new-judge gives the new side a second judge of its own, which also names the moves its dream follows. Everything else is the same
 for both sides, and the old one keeps --valuer. One compiled dream serves both. Step 8: with --old-leads the old side's judge names its moves too.
+Step 9: if one of the two judges is twice as wide, each side has a dream of its own, of the same shape: the narrow judge would cost four times as much in the wide one's.
 
 --sf-nodes 1000 3000: the new side plays Stockfish with so many nodes a move instead of the old side, as in scripts/arena.py. A measuring stick, no mark.
 
@@ -52,7 +53,7 @@ def verdict(out: Path, name: str, mark: float):
 def main():
     from chessr.arena import play_match
     from chessr.dreamlearn import N_TWICE, Memory
-    from chessr.imagine import room_for
+    from chessr.imagine import is_wide, room_for
     from chessr.planlearn import PlanLearner
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
@@ -87,6 +88,9 @@ def main():
     if a.dream and not a.same_dream:                                  # two shapes of dream: each side has its own
         sides = [(PlanLearner(a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=a.valuer, rules=a.rules, **shape), 0, None),
                  (PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision), 0, None)]
+    elif a.new_judge and is_wide(a.new_judge) != is_wide(a.valuer):   # the same shape of dream, but not of network
+        sides = [(PlanLearner(a.base, a.imagination, {n: arms[n]}, a.precision, valuer=judge, rules=a.rules, lead=lead, **shape), 0, None)
+                 for n, judge, lead in (("new", a.new_judge, True), ("old", a.valuer, a.old_leads))]
     elif a.new_judge:                                                 # the same dream with other weights for each side
         L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, lead=a.old_leads,
                         **room_for(a.valuer, a.new_judge), **shape)
