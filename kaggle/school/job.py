@@ -70,6 +70,7 @@ AGAIN = ["--run", "wide_more", "--wide", "--start", WIDE, "--earlier", f"{made_b
 SATURDAY, HOURS_LEFT = 1798848000, 2.7
 LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/school_wins/best.npz"}
 AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
+SECOND = ["--new", f"wide_more={MORE}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark", "--practice", given]
 PLANS = {
     "wide": {"needs": "TpuDevice", "steps": [learn(*GROW, "--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 49, "--workers", max(CORES - 64, 1), "--shape", "26,0,226",
                                                    "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},
@@ -82,6 +83,9 @@ PLANS = {
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
     # after it: mark 1, then the planner's lesson and mark 2; and both in miniature, with the network of the small lesson
     "wide-mark": {"needs": "Cuda", "steps": [step("test_school.py", *AFTER, "--precision", "mixed_float16", minutes=230)]},
+    # the same after the second night
+    "more-mark": {"needs": "Cuda", "steps": [step("test_school.py", *SECOND, "--precision", "mixed_float16", minutes=230)]},
+    "more-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **{**LATER, "name": "more", "new": MORE})},
     # would it pay to think further ahead where it matters? With the wide network, then with step 8's
     "deeper": {"needs": "Cuda", "steps": [step("test_deeper.py", "--judge", judge, "--practice", given, "--run", f"deeper_{name}", "--precision", "mixed_float16", "--until", u, minutes=m)
                                           for name, judge, u, m in (("wide", WIDE, 100, 150), ("narrow", NEW, 70, 260))]},
