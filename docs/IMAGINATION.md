@@ -1309,3 +1309,25 @@ The learning rate rises to 0.0002 (step 8: 0.00028; a wider network wants smalle
 
 What I expect, a guess: 50 to 100 Elo after one or two nights. In DeepMind's comparison four times the width brought 234 Elo in one look, but after 41 billion boards; this lesson has one. The risk is that one night is too
 short for the new half to become as good as the old one.
+
+**The first night** (30 December, 12:02 to 20:39, TPU machine, 516 minutes, 141,720 steps, 580 million boards, no failure; 52 hours in the queue before that). On 12,288 held-out positions (others than in step 8's table,
+so only the differences can be compared):
+
+| million boards | error | error between candidates | one look gives away per 100 moves | Stockfish's move among its first 4 | same move as Stockfish |
+|---|---|---|---|---|---|
+| 0 (says what step 8's says) | 0.0737 | 0.0550 | 1.30 | 86.6% | 56.8% |
+| 32 | 0.0768 | 0.0559 | 1.42 | 86.0% | 56.1% |
+| 102 | 0.0763 | 0.0556 | 1.39 | 86.1% | 56.3% |
+| 173 | 0.0751 | 0.0550 | 1.37 | 86.3% | 56.6% |
+| 247 | 0.0732 | 0.0536 | 1.30 | 87.0% | 57.0% |
+| 321 | 0.0715 | 0.0527 | 1.28 | 86.9% | 57.4% |
+| 395 | 0.0706 | 0.0521 | 1.25 | 87.1% | 57.7% |
+| 469 | 0.0696 | 0.0515 | 1.20 | 87.2% | 58.0% |
+| **543 (kept)** | **0.0693** | **0.0513** | **1.21** | **87.4%** | **58.1%** |
+| 580 | 0.0693 | 0.0513 | 1.20 | 87.4% | 58.1% |
+
+- The wide network judges the moves that tempt it 7% more accurately than the one it grew out of. (Step 8's night: 12%.)
+- *Fewer boards than planned:* 580 million instead of "about as many again" (936 million). The chips set the pace now, with 20,800 boards a second. That is about 18% of the arithmetic they are built for. 20 minutes went by before
+  the first step was compiled, and naming new moves took another 9% of the night.
+- Stockfish valued 188 million boards of 18.3 million new positions, 9,700 a second on 160 processors as long as there was work. 17.1 million of them were shown, each once, and 12.4 million of the 25.6 million of step 8's
+  lesson. DeepMind's files gave 256 million singles (41.6 GB fetched).
