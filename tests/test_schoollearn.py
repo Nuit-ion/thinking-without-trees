@@ -137,6 +137,47 @@ def test_it_learns_grades_and_names(tmp_path):
     assert all(np.array_equal(x, y) for x, y in zip(judge_arrays(L.m.judge_net, tmp_path / "x.npz"), new))
 
 
+@needs_model
+def test_in_portions_it_is_the_same_step():
+    import jax
+    from chessr.schoollearn import SchoolLearner
+    b, _ = batch(np.random.default_rng(6), 4, 2, 2)
+    for c in "sfp":
+        b[c + "_flip"] = b[c + "_tokens"][:, 64] == 0
+    seen = []
+    for portions in (1, 2):
+        L = SchoolLearner(BASE, IMAGINE, START, RULES, portions=portions)
+        log = [{k: float(v) for k, v in L.update(L.spread(b), 3e-4).items()} for _ in range(2)]
+        seen.append((log, jax.device_get(L.p)))
+        del L
+    for x, y in zip(*(s[0] for s in seen)):
+        for k in x:
+            np.testing.assert_allclose(y[k], x[k], rtol=2e-3, atol=1e-5, err_msg=k)
+    assert max(float(np.abs(x - y).max()) for x, y in zip(*(s[1] for s in seen))) < 5e-5
+
+
+def test_the_ways_through_a_step_can_be_changed():
+    """The lesson tries several ways to go through its steps and stays with the fastest (scripts/school.py): the weights must not notice."""
+    import jax
+    from chessr.schoollearn import SchoolLearner
+    b, _ = batch(np.random.default_rng(7), 4, 4, 4)
+    for c in "sfp":
+        b[c + "_flip"] = b[c + "_tokens"][:, 64] == 0
+    L, rates, seen = SchoolLearner(BASE, IMAGINE, START, RULES), np.full(2, 3e-4), []
+    b, start = L.spread(b, 2), (L.p, L.opt)
+    for k in (1, 2):
+        L.compile(k, b, rates)
+    for ways in ((None, None), (1, 2), (2, 1)):
+        L.p, L.opt = start
+        for L.way in ways:
+            log = L.update(b, rates)
+        seen.append((jax.device_get(log), jax.device_get(L.p)))
+    for log, p in seen[1:]:
+        for k in log:
+            np.testing.assert_allclose(log[k], seen[0][0][k], rtol=3e-3, atol=1e-5, err_msg=k)
+        assert max(float(np.abs(x - y).max()) for x, y in zip(p, seen[0][1])) < 1e-4
+
+
 AGREE = """
 import numpy as np, jax
 from types import SimpleNamespace

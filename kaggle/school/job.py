@@ -74,10 +74,10 @@ PLANS = {
     "wide": {"needs": "TpuDevice", "steps": [learn(*GROW, "--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 49, "--workers", max(CORES - 64, 1), "--shape", "26,0,226",
                                                    "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},
     "wide-more": {"needs": "TpuDevice", "steps": [learn(*AGAIN, "--precision", "mixed_bfloat16", "--until", "516" if SATURDAY - T0 < 3600 * HOURS_LEFT else "150,516", "--gigabytes", 8,
-                                                        "--root-share", 0.35, "--room-old", 46_000_000, "--workers", max(CORES - 64, 1), "--shape", "26,22,94", "--lr", 1.5e-4,
-                                                        "--warmup", 2000, minutes=528, again=True)]},
+                                                        "--root-share", 0.35, "--room-old", 46_000_000, "--workers", max(CORES - 64, 1), "--shape", "24,24,104", "--portions", "8,4,1",
+                                                        "--film", "--lr", 1.5e-4, "--warmup", 2000, minutes=528, again=True)]},
     "wide-more-small": {**EIGHT, "steps": [learn(*AGAIN, "--steps", 16, "--at-once", 2, *LITTLE, "--until", "45,80", "--shortest", 1, "--n-earlier", 3, "--name", 128, "--n-files", 1,
-                                                 "--name-every", 5, minutes=95, again=True)]},
+                                                 "--name-every", 5, "--shape", "2,2,4", "--portions", "2,1", "--calls", 3, "--film", minutes=95, again=True)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
     # after it: mark 1, then the planner's lesson and mark 2; and both in miniature, with the network of the small lesson
@@ -86,7 +86,7 @@ PLANS = {
     "wide-later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),
         *play("mixed_bfloat16", 130, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4], **LATER)]},
-    "tests": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_wide.py", "tests/test_schoollearn.py", minutes=100)]},
+    "tests": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_fastwide.py", "tests/test_wide.py", "tests/test_schoollearn.py", minutes=100)]},
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
     "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "14,18,250", "--lr", 2.8e-4,
                                                      minutes=528, again=True)]},
@@ -167,7 +167,11 @@ def smaller(args, times) -> list:
     def last(name):
         return str(args[len(args) - args[::-1].index(name)])
     shape = [int(x) and max(1, int(x) // 2 ** times) for x in last("--shape").split(",")]
-    return ["--shape", ",".join(map(str, shape))] + (["--lr", f"{float(last('--lr')) * 0.5 ** (times / 2):.2e}"] if "--lr" in args else [])
+    more = ["--shape", ",".join(map(str, shape))] + (["--lr", f"{float(last('--lr')) * 0.5 ** (times / 2):.2e}"] if "--lr" in args else [])
+    if "--portions" in args:                                                # they have to divide the rows
+        ways = dict.fromkeys(max(1, int(x) // 2 ** times) for x in last("--portions").split(","))
+        more += ["--portions", ",".join(str(k) for k in ways if all(x % k == 0 for x in shape)) or "1"]
+    return more
 
 
 def run(s, env, more=()):

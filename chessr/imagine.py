@@ -204,6 +204,17 @@ def room_for(*paths) -> dict:
     return {"related": any(map(has_relations, paths)), "wide": any(map(is_wide, paths))}
 
 
+def build_wide(d: int, n_heads: int, ffn_mult: int, n_blocks: int, d_value: int, n_bins: int, d_policy: int, gelu_approximate: bool = False) -> keras.Model:
+    """A judge twice as wide as one of width d with so many heads and so on (step 9). It reads the same states z (B, 68, d)."""
+    z, legal = keras.Input((68, d), name="z"), keras.Input((enc.N_MOVES,), name="legal")
+    x = layers.Concatenate(name="halves")([z, layers.Dense(d, name="more")(z)])
+    for i in range(n_blocks):
+        x = WideBlock(2 * d, 2 * n_heads, ffn_mult, gelu_approximate=gelu_approximate, name=f"wide_{i}")(x)
+    x = HalvesNorm(name="final_ln")(x)
+    return keras.Model([z, legal], {"feat": x, "value": layers.Identity(name="value", dtype="float32")(ValueHead(2 * d_value, n_bins, name="value_head")(x)),
+                                    "policy": layers.Identity(name="policy", dtype="float32")(PolicyHead(2 * d_policy, d_policy, name="policy_head")(x[:, :64], legal))}, name="judge")
+
+
 def split(model: keras.Model, cut: int, related: bool = False, wide: bool = False):
     """The frozen halves of a k-input retrofit model at one look: encode, judge. related: the judge's blocks get relations between squares, all zero
     (its layers are its own then, not the model's). wide: a judge twice as wide, with relations; its weights come from `judge_arrays`."""
@@ -218,18 +229,12 @@ def split(model: keras.Model, cut: int, related: bool = False, wide: bool = Fals
     for b in blocks[:cut]:
         x = b(x)
     encode = keras.Model(tokens, x, name="encode")
-    z, legal = keras.Input((68, d), name="z"), keras.Input((enc.N_MOVES,), name="legal")
     if wide:
         b, value, policy = blocks[0], model.get_layer("value_head"), model.get_layer("policy_head")
-        x = layers.Concatenate(name="halves")([z, layers.Dense(d, name="more")(z)])
-        for i in range(len(blocks) - cut):
-            x = WideBlock(2 * d, 2 * b.n_heads, b.ffn_mult, gelu_approximate=b.gelu_approximate, name=f"wide_{i}")(x)
-        x = HalvesNorm(name="final_ln")(x)
-        judge = keras.Model([z, legal], {"feat": x, "value": layers.Identity(name="value", dtype="float32")(ValueHead(2 * value.d_hidden, value.n_bins, name="value_head")(x)),
-                                         "policy": layers.Identity(name="policy", dtype="float32")(PolicyHead(2 * policy.d_policy, policy.d_policy, name="policy_head")(x[:, :64], legal))},
-                            name="judge")
+        judge = build_wide(d, b.n_heads, b.ffn_mult, len(blocks) - cut, value.d_hidden, value.n_bins, policy.d_policy, b.gelu_approximate)
         encode.trainable = judge.trainable = False
         return encode, judge
+    z, legal = keras.Input((68, d), name="z"), keras.Input((enc.N_MOVES,), name="legal")
     x, plain = z, blocks[cut:]
     if related:
         blocks = blocks[:cut] + [RelatedBlock(**{**b.get_config(), "name": b.name}) for b in plain]

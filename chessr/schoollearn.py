@@ -12,11 +12,14 @@ Lessons: value (who is winning, on every board), between (how the boards after t
 """
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 
 from . import encoding as enc
 from .baselearn import BOARDS, FLIP, FLIP_MOVE, GROUPS
 from .dreamlearn import DreamLearner
+from .fastwide import wide_functions
 from .imagine import judge_arrays, save_judge
 from .schooldata import KIDS
 
@@ -34,9 +37,11 @@ def first_copy(mapped):
 
 class SchoolLearner:
     def __init__(self, base, imagination, start, rules, precision: str = "float32", related: bool = True, between: float = 60.0, policy: float = 1.0,
-                 decay: float = 0.01, wide: bool = False):
+                 decay: float = 0.01, wide: bool = False, portions: int = 1):
         """start: the judge it begins as (step 7's). between, policy: how much these lessons count beside the value, as in chessr/baselearn.py.
-        wide: it is twice as wide (step 9). It begins by saying what `start` says, with a new half drawn by lot, unless `start` is as wide already."""
+        wide: it is twice as wide (step 9). It begins by saying what `start` says, with a new half drawn by lot, unless `start` is as wide already.
+        portions: a device goes through its rows of a step in so many portions, one after the other, and takes the step with the sum of what they teach. That is the
+        same step, but what is calculated in between fits into the fast memory of a TPU. Every kind of rows has to be divisible by it."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -65,8 +70,25 @@ class SchoolLearner:
             x = (bits[:, :, None] >> jnp.arange(7, -1, -1, dtype=jnp.uint8) & 1).reshape(bits.shape[0], 8 * bits.shape[1])[:, :enc.N_MOVES]
             return jnp.where(flip[:, None], x[:, FLIP_MOVE[:-1]], x)
 
-        def judged(p, z, legal):
-            return m.judge_net.stateless_call(p, [], [z, legal.astype(jnp.float32)])[0]
+        if wide:                                                        # the same net, written for a TPU
+            opened, say = wide_functions([x.shape for x in self.p], m.judge_net.get_layer("policy_head").by, getattr(jnp, m.judge_net.get_layer("wide_0").compute_dtype))
+        else:
+            def opened(p):
+                return p
+
+            def say(p, z, legal, n=None):
+                """The value's logits of all boards, the policy's of the first n; legal may be of these only."""
+                legal = jnp.concatenate([legal.astype(jnp.float32), jnp.zeros((len(z) - len(legal), enc.N_MOVES), jnp.float32)])
+                out = m.judge_net.stateless_call(p, [], [z, legal])[0]
+                return out["value"].astype(jnp.float32), out["policy"].astype(jnp.float32)[:n]
+
+        def judged(p, z, legal, size=64):
+            """Many boards, a portion at a time."""
+            w, k = opened(p), len(z) // size * size
+            parts = [say(w, z[k:], legal[k:])] if k < len(z) else []
+            if k:
+                parts.insert(0, [x.reshape(k, -1) for x in jax.lax.map(lambda x: say(w, *x), tuple(x[:k].reshape(-1, size, *x.shape[1:]) for x in (z, legal)))])
+            return dict(zip(("value", "policy"), map(jnp.concatenate, zip(*parts))))
 
         def seems_allowed(fz, z):
             return net(fz, "read", z)["legal"] + net(fz, "rules", z)["legal"] > 0
@@ -105,47 +127,77 @@ class SchoolLearner:
             known = (best >= 0) & ok[where] & jnp.take_along_axis(may, jnp.maximum(best, 0)[:, None], 1)[:, 0]
             return jnp.concatenate([z1[:ns], family, zp]), legal, jnp.where(ok, t, 0.5), ok, where, jnp.maximum(best, 0), known
 
-        def lessons(p, fz, b):
-            """This device's rows; every mean runs over the boards of all devices."""
+        def arranged(fz, b):
+            """`pictures`, with those boards first that are asked for a move: the practice, then the families' positions. After them the families' moves, then the
+            singles. State, allowed moves (of those first ones), value, is there a value, best move, is it known."""
+            z, legal, t, ok, _, best, known = pictures(fz, b)
+            ns, nf, k = (b[c + "_tokens"].shape[0] for c in "sfp")
+            family = ns + np.arange(nf * (1 + KIDS)).reshape(nf, 1 + KIDS)
+            order = np.concatenate([ns + nf * (1 + KIDS) + np.arange(k * BOARDS), family[:, 0], family[:, 1:].reshape(-1), np.arange(ns)]).astype(np.int32)
+            first = np.concatenate([nf + np.arange(k * BOARDS), np.arange(nf)]).astype(np.int32)
+            return z[order], legal[order[:len(first)]], t[order], ok[order], best[first], known[first]
+
+        def lessons(portions, p, scale, fz, b):
+            """This device's rows, a portion at a time; every mean runs over the boards of all devices. The gradients, times `scale`, and the lessons' numbers."""
             def total(x):
                 return jax.lax.psum(x, "b") if m.n_dev > 1 else x
 
-            def mean(x, w):
-                return total(jnp.where(w, x, 0.0).sum()) / jnp.maximum(total(w.sum().astype(jnp.float32)), 1)
-            z, legal, t, ok, where, best, known = jax.lax.stop_gradient(pictures(fz, b))
-            ns, nf = b["s_tokens"].shape[0], b["f_tokens"].shape[0]
-            out = judged(p, z, legal)
-            v = out["value"].astype(jnp.float32)
-            cdf = 0.5 * (1 + erf((edges - t[:, None]) / (sigma * np.sqrt(2.0))))
-            y = cdf[:, 1:] - cdf[:, :-1]
-            ce = -(y / y.sum(-1, keepdims=True) * jax.nn.log_softmax(v, -1)).sum(-1)
-            e, cut = m.wp(v) - t, ns + nf * (1 + KIDS)
+            def own(x):
+                """Every device has its own of it from here on. Without this JAX would add up the gradients of all devices in every single portion."""
+                return jax.tree.map(lambda v: jax.lax.pcast(v, ("b",), to="varying"), x) if m.n_dev > 1 else x
+            ns, nf, k = (b[c + "_tokens"].shape[0] // portions for c in "sfp")
+            assert all(b[c + "_tokens"].shape[0] == portions * n for c, n in zip("sfp", (ns, nf, k))), "the rows cannot be divided among the portions"
+            asked = k * BOARDS + nf                                     # boards that are asked for a move
+            kinds = {"practice": slice(0, k * BOARDS), "families": slice(k * BOARDS, asked + nf * KIDS), "singles": slice(asked + nf * KIDS, None)}
+
+            def rivals(x):
+                """The boards that compete with each other, a group a row: the families' moves, and those of the practice."""
+                return [x[asked:asked + nf * KIDS].reshape(nf, KIDS)], [x[:k * BOARDS].reshape(k, BOARDS)[:, i:j] for i, j in GROUPS]
+
+            def counted(ok, known):
+                """Which boards a lesson's mean runs over."""
+                fam, pra = (jnp.concatenate([(w & (w.sum(1, keepdims=True) > 1)).reshape(-1) for w in x]) for x in rivals(ok))
+                return {"value": ok, "between families": fam, "between practice": pra, "policy": known, "policy practice": known[:k * BOARDS]} | {f"error {n}": ok[i] for n, i in kinds.items()}
 
             def apart(e, w):
-                """Errors without what the boards of a group share, and which of them there are."""
-                n = w.sum(1, keepdims=True)
-                return (e - jnp.where(w, e, 0).sum(1, keepdims=True) / jnp.maximum(n, 1)).reshape(-1) ** 2, (w & (n > 1)).reshape(-1)
-            ef, wf, ep, wp = e[ns:cut].reshape(nf, 1 + KIDS), ok[ns:cut].reshape(nf, 1 + KIDS), e[cut:].reshape(-1, BOARDS), ok[cut:].reshape(-1, BOARDS)
-            fam = apart(ef[:, 1:], wf[:, 1:])
-            pra = [jnp.concatenate(x) for x in zip(*(apart(ep[:, i:j], wp[:, i:j]) for i, j in GROUPS))]
-            lp = -jnp.take_along_axis(jax.nn.log_softmax(out["policy"].astype(jnp.float32)[where], -1), best[:, None], 1)[:, 0]
-            x = {"value": mean(ce, ok), "between": mean(jnp.concatenate([fam[0], pra[0]]), jnp.concatenate([fam[1], pra[1]])), "policy": mean(lp, known)}
-            look = {f"error {n}": jnp.sqrt(mean(e[i:j] ** 2, ok[i:j])) for n, i, j in (("singles", 0, ns), ("families", ns, cut), ("practice", cut, len(e)))}
-            look |= {"between families": jnp.sqrt(mean(*fam)), "between practice": jnp.sqrt(mean(*pra)), "policy practice": mean(lp[nf:], known[nf:])}
-            return x | jax.lax.stop_gradient(look)
+                """Squared errors without what the boards of a group share."""
+                return ((e - jnp.where(w, e, 0).sum(1, keepdims=True) / jnp.maximum(w.sum(1, keepdims=True), 1)) ** 2).reshape(-1)
 
-        def loss_fn(p, fz, b):
-            x = m.mapped(lessons, 2, 1, whole=True)(p, fz, b) if m.n_dev > 1 else lessons(p, fz, b)
-            return x["value"] + between * x["between"] + policy * x["policy"], x
+            def wrong(v, lp, t, ok):
+                """How wrong the network is, board by board, for each of these means."""
+                cdf = 0.5 * (1 + erf((edges - t[:, None]) / (sigma * np.sqrt(2.0))))
+                y = cdf[:, 1:] - cdf[:, :-1]
+                e = m.wp(v) - t
+                fam, pra = (jnp.concatenate([apart(*g) for g in zip(*both)]) for both in zip(rivals(e), rivals(ok)))
+                return {"value": -(y / y.sum(-1, keepdims=True) * jax.nn.log_softmax(v, -1)).sum(-1), "between families": fam, "between practice": pra, "policy": lp,
+                        "policy practice": lp[:k * BOARDS]} | {f"error {n}": e[i] ** 2 for n, i in kinds.items()}
+            seen = jax.lax.map(lambda x: arranged(fz, x), {c: v.reshape(portions, v.shape[0] // portions, *v.shape[1:]) for c, v in b.items()})
+            n = total({c: x.sum().astype(jnp.float32) for c, x in jax.vmap(counted)(seen[3], seen[5]).items()})
+            many = jnp.maximum(n["between families"] + n["between practice"], 1)
+            n = {c: jnp.maximum(x, 1) for c, x in n.items()}
+            w, back = jax.vjp(opened, p)
+            mine, nothing = own(w), own((jax.tree.map(lambda x: jnp.zeros(x.shape, jnp.float32), w), {c: jnp.zeros((), jnp.float32) for c in n}))
 
-        def train(p, opt, fz, b, rate):
+            def portion(w, x):
+                z, legal, t, ok, best, known = x
+                v, pol = say(w, z, legal, asked)
+                there, off = counted(ok, known), wrong(v, -jnp.take_along_axis(jax.nn.log_softmax(pol, -1), best[:, None], 1)[:, 0], t, ok)
+                x = {c: jnp.where(there[c], off[c], 0.0).sum() for c in there}
+                return scale * (x["value"] / n["value"] + between * (x["between families"] + x["between practice"]) / many + policy * x["policy"] / n["policy"]), x
+
+            def one(so_far, x):
+                (_, x), g = jax.value_and_grad(portion, has_aux=True)(mine, x)
+                return jax.tree.map(lambda a, y: a + y.astype(a.dtype), so_far, (g, x)), None
+            g, x = total(jax.lax.scan(one, nothing, seen)[0])
+            g = back(jax.tree.map(lambda x, y: x.astype(y.dtype), g, w))[0]
+            log = {c: x[c] / n[c] for c in ("value", "policy", "policy practice")} | {"between": (x["between families"] + x["between practice"]) / many}
+            return g, log | {c: jnp.sqrt(x[c] / n[c]) for c in x if c not in log}
+
+        def train(p, opt, fz, b, rate, portions=portions):
             mu, nu, t, scale, good = opt
-
-            def scaled(p):
-                x, log = loss_fn(p, fz, b)
-                return x * scale, log
-            (_, log), g = jax.value_and_grad(scaled, has_aux=True)(p)
-            g = [x.astype(jnp.float32) / scale for x in g]
+            f = partial(lessons, portions)
+            g, log = (m.mapped(f, 3, 1, whole=True) if m.n_dev > 1 else f)(p, scale, fz, b)
+            g = [x / scale for x in g]
             norm = jnp.sqrt(sum(jnp.vdot(x, x) for x in g))
             ok, t1 = jnp.isfinite(norm), t + 1
             g = [x * jnp.minimum(1.0, 1.0 / (norm + 1e-9)) for x in g]
@@ -160,10 +212,10 @@ class SchoolLearner:
                 scale = jnp.where(ok, jnp.where(good >= 500, jnp.minimum(scale * 2, 2.0 ** 24), scale), jnp.maximum(scale / 2, 1.0))
             return keep(new, p), (keep(mu1, mu), keep(nu1, nu), jnp.where(ok, t1, t), scale, jnp.where(good >= 500, 0, good)), {**log, "grad": norm}
 
-        def several(p, opt, fz, b, rates):
+        def several(p, opt, fz, b, rates, portions=portions):
             """A step for every rate; b: (steps, rows, ...). One call for all of them: handing over every single step keeps the devices waiting."""
             def one(state, x):
-                p, opt, log = train(*state, fz, *x)
+                p, opt, log = train(*state, fz, *x, portions)
                 return (p, opt), log
             (p, opt), log = jax.lax.scan(one, (p, opt), (b, rates))
             return p, opt, log
@@ -204,6 +256,8 @@ class SchoolLearner:
             return jnp.concatenate([*out, jnp.stack(lot, 1)], 1).astype(jnp.int16), chance
         self._agree, self.updates = first_copy(m.mapped) if m.n_dev > 1 else None, 0
         self._train, self._several, self._pictures = jax.jit(train), jax.jit(several), pictures
+        self._in_portions = lambda k: jax.jit(partial(several, portions=k), out_shardings=m.same)
+        self.ways, self.way = {}, None
         self.spread_steps = NamedSharding(m.mesh, PartitionSpec(None, "b"))
         self._programs = {"grade": (grade, 3), "name": (name, 3)}
         self._ready = {}
@@ -221,8 +275,16 @@ class SchoolLearner:
         if self._agree and self.updates % 100 == 0:                     # graphics cards add up the relations' gradients in any order: the rounding differs, and it would add up
             self.p, self.opt = self._agree((self.p, self.opt))
         self.updates += 1
-        self.p, self.opt, log = (self._several if np.ndim(rate) else self._train)(self.p, self.opt, self.m.fz, b, np.float32(rate))
+        f = self.ways[self.way] if self.way else self._several if np.ndim(rate) else self._train
+        self.p, self.opt, log = f(self.p, self.opt, self.m.fz, b, self._jax.device_put(np.float32(rate), self.m.same))
         return log
+
+    def compile(self, portions: int, b: dict, rates):
+        """A program for steps in so many portions, for batches like b (`spread` with steps); may be done in another thread. `update` uses it when self.way is
+        set to that number. All of them take the same step; which one is fastest, only the device can tell."""
+        rates = self._jax.device_put(np.float32(rates), self.m.same)
+        self.ways[portions] = made = self._in_portions(portions).lower(self.p, self.opt, self.m.fz, b, rates).compile()
+        return made
 
     # ------------------------------------------------------------------ looking
     def prepare(self, what: str, *rows):

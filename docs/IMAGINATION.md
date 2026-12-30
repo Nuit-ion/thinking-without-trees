@@ -1331,3 +1331,33 @@ so only the differences can be compared):
   the first step was compiled, and naming new moves took another 9% of the night.
 - Stockfish valued 188 million boards of 18.3 million new positions, 9,700 a second on 160 processors as long as there was work. 17.1 million of them were shown, each once, and 12.4 million of the 25.6 million of step 8's
   lesson. DeepMind's files gave 256 million singles (41.6 GB fetched).
+
+**Mark 1 after the first night: better, but not by enough for a match** (30 December, 2 x T4, 22 minutes; plan `wide-mark`). Today's dream, once with step 8's network as judge that also names the moves, once with
+the wide one. Given away per 100 moves:
+
+| | step 8's network | the wide one | less |
+|---|---|---|---|
+| the simple rule, 20,000 held-out positions (**decides**, at least 0.20; from 0.10 on a match all the same) | 1.01 | 0.92 | **0.09** [0.05, 0.13] |
+| the simple rule, 2,000 fresh positions (must not be more) | 1.00 | 0.91 | 0.10 [-0.00, 0.20] |
+| today's planner, which has never seen the wide network, held-out | 0.98 | 0.89 | 0.09 [0.06, 0.13] |
+| the same, fresh | 0.95 | 0.81 | 0.13 [0.05, 0.23] |
+
+- The gain is there beyond doubt, but it is less than half of what the mark asks for, and a hair below what a match needs. So the rule written before the training holds: no match, the lesson goes on for a second night.
+- *It fits what the errors promised.* 7% less error between candidates was worth 0.09. In step 8 it was 12% for 0.31, but there the network also learned to name better moves.
+- *Counted again* from the raw choices by a separate program: 0.090 [0.053, 0.128]. The two networks choose differently in 17% of the positions. The wide one is better in 8.6% and worse in 7.5% of all.
+- *Would both together be better?* No. In one look after each of 7,765 moves (step 3d's candidates) their mistakes are alike to 92% (correlation), and their average is no better than the wide one alone. What is missing is
+  knowledge, as the review found.
+- In that one look the wide network now chooses better than DeepMind's with 9 million weights: it gives away 1.14 per 100 moves, theirs 1.37, step 8's 1.39.
+- *It costs hardly any time.* A dream with the wide network takes a tenth longer on the graphics cards, not three times as long: 40 positions a second instead of 44. Most of a dream's time goes into other parts.
+
+**The second night** (plan, 30 December, written before it runs; plan `wide-more`). The wide network goes on from the first night's weights.
+
+- *Boards:* 52% practice on moves that tempt it (44 million positions are there from two lessons, those first that it has not seen yet; new ones are made as it learns), 28% our own positions with Stockfish's values of five moves
+  each, 20% DeepMind's, from files it has not had.
+- *Learning rate:* up to 0.00015, then to zero with the clock.
+- *A faster step.* A TPU multiplies large matrices very fast, but what is calculated in between has to go through its slow memory. So a chip now goes through its 512 boards in portions that fit into its fast memory, and takes the
+  step with the sum. The network was written anew for that (`chessr/fastwide.py`). It is the same step: in full precision the gradients agree to a millionth, in half precision the new one is a little closer to the exact gradient
+  than the old one. Which size of portions is fastest only the chips can tell, so the lesson times three of them at the beginning and stays with the best one. It also records what a chip does during one call, for the next lesson.
+- *If the machine becomes free before the week's hours are new* (Saturday, 3 a.m.), only 2.8 hours are left. Then a first round ends after 150 minutes with everything kept. Tried out: a job that is cut off by its time limit does hand
+  over the files it has written.
+- *Then mark 1 again,* against step 8's network as before.

@@ -88,7 +88,7 @@ def test_all_of_the_wide_network_learns():
           "f_value": np.zeros((0, 1 + KIDS), np.float32), "f_flip": np.zeros(0, bool)}
     rows, seen = (p["tokens"], p["moves"], p["line"][..., 0]), []
     for wide in (False, True):
-        L = SchoolLearner(BASE, IMAGINE, SCHOOL, RULES, wide=wide)
+        L = SchoolLearner(BASE, IMAGINE, SCHOOL, RULES, wide=wide, portions=1 + wide)
         L.prepare("grade", *rows)
         seen.append(L.look("grade", rows, 4))
     np.testing.assert_allclose(seen[1][0], seen[0][0], atol=5e-5)

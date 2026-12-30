@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import faulthandler
+import gzip
 import json
 import multiprocessing as mp
 import os
@@ -346,12 +347,41 @@ def learn(a):
                                                      "shown": {k: getattr(lib, k).shown for k in ("singles", "families", "old", "new")},
                                                      "there": {k: getattr(lib, k).n for k in ("singles", "families", "old", "new")}, "read": lib.count}, indent=1))
 
+    def show():
+        """What the devices were doing while they were filmed. Nothing that goes wrong here may end the lesson."""
+        from tpu_cost import measured
+        try:
+            jax.profiler.stop_trace()
+            print(measured(out / "speed/film"), flush=True)
+        except Exception as e:
+            say(f"no film: {e!r}"[:600])
+
     def alive(times=1):
         """Ends the lesson if this is not called again in time. A device that runs out of memory can leave the others waiting for it for ever, without an
         error; this clock does not need Python to go on running."""
         faulthandler.dump_traceback_later(60 * a.patience * times, exit=True)
 
-    alive(3)                                                      # the first step has to be compiled, which takes longer than any other
+    # a step can be gone through in several ways that teach the same (--portions). Each is compiled in a thread of its own; the lesson begins with the first one that is
+    # ready, times each of the others when it is, and stays with the fastest
+    ways, cannot, pace, took, filming = [int(x) for x in a.portions.split(",")], set(), {}, [], False
+
+    def compile(k, b):
+        s = time.time()
+        try:
+            made = L.compile(k, b, np.zeros(a.at_once))
+            say(f"ready for steps in {k} portions, after {time.time() - s:.0f}s")
+        except Exception as e:
+            cannot.add(k)
+            return say(f"cannot do steps in {k} portions: {e!r}"[:1500])
+        if a.film:
+            try:                                                  # the program itself, to be read together with the film
+                (out / "speed").mkdir(exist_ok=True)
+                with gzip.open(out / f"speed/portions_{k}.hlo.gz", "wt", compresslevel=5) as f:
+                    f.write(made.as_text())
+                say(f"in {k} portions it needs {made.memory_analysis().temp_size_in_bytes / 1e9:.2f} GB a device for what is calculated in between")
+            except Exception as e:
+                say(f"nothing kept of the program: {e!r}"[:600])
+    alive(3 + len(ways))                                          # the first step has to be compiled, which takes longer than any other
     while True:
         try:
             b = ready.get(timeout=50 * a.patience)
@@ -359,9 +389,30 @@ def learn(a):
             sys.exit(f"nothing to learn from for {50 * a.patience / 60:.0f} minutes; still to be read: {lib.wait}, there: singles {lib.singles.n}, families {lib.families.n}, practice {lib.old.n}")
         if isinstance(b, Exception):
             raise b
+        if L.way is None:
+            for k in ways:
+                threading.Thread(target=compile, args=(k, b), daemon=True).start()
+            while not L.ways:
+                if len(cannot) == len(ways):
+                    sys.exit("no way to take a step")
+                time.sleep(1)
+        trying = next((k for k in list(L.ways) if k not in pace), None)
+        if trying:                                                # on its own, so that neither the loader nor other work of the devices is in the numbers
+            L.way = trying
+            jax.block_until_ready((L.p, b))
         now = time.time()
         done = 0.0 if t is None else min(1.0, max((i - begun) / a.steps if a.steps else 0, (now - t) / max(ends[0] - t, 1)))
         recent.append(L.update(b, a.lr * np.minimum(1.0, (i - begun + 1 + np.arange(a.at_once)) / a.warmup) * 0.5 * (1 + np.cos(np.pi * done))))
+        if trying:
+            jax.block_until_ready((L.p, recent[-1]))
+            took.append(time.time() - now)
+            if len(took) >= a.calls:
+                pace[trying] = float(np.median(took[1:])) / a.at_once
+                say(f"steps in {trying} portions: {pace[trying] * 1e3:.0f} ms each, {per_step / pace[trying]:,.0f} boards a second")
+                took.clear()
+                L.way = min(pace, key=pace.get)
+                if len(pace) + len(cannot) == len(ways):
+                    say(f"the lesson goes on in {L.way} portions")
         i += a.at_once
         if a.crash_at and i >= abs(a.crash_at) and Path(a.start).name != "last.npz":
             if a.crash_at < 0:
@@ -375,6 +426,18 @@ def learn(a):
                 ends.pop(0)                                       # too short a round to be worth it
             alive()
             say(f"the first step is done; {memory()}")
+        if filming:                                               # where does a step's time go? The next lesson can be made faster if we know
+            jax.block_until_ready(recent[-1])
+            filming = show()
+        elif a.film and len(pace) + len(cannot) == len(ways) and not (out / "speed/film").exists():        # once a job, whatever comes of it
+            jax.block_until_ready(recent[-1])
+            (out / "speed/film").mkdir(parents=True)
+            try:
+                from tpu_cost import film
+                film(out / "speed/film")
+                filming = True
+            except Exception as e:
+                say(f"no film: {e!r}"[:600])
         if len(recent) > 2:                                       # never more than two calls ahead of the devices
             jax.block_until_ready(recent[-3])
             alive()
@@ -504,6 +567,10 @@ def main():
     ap.add_argument("--start", default=str(paths.RUNS / "practised/winner.npz"), help="the judge it begins as")
     ap.add_argument("--plain", action="store_true", help="without relations between squares, for comparison")
     ap.add_argument("--wide", action="store_true", help="twice as wide (step 9)")
+    ap.add_argument("--portions", default="1", help="a device goes through its rows of a step in so many portions (chessr/schoollearn.py); --shape has to be divisible by it. "
+                    "Several, as in 8,4,1: whichever turns out to be the fastest")
+    ap.add_argument("--calls", type=int, default=6, help="how many calls each of these ways is timed for; the first one does not count")
+    ap.add_argument("--film", action="store_true", help="record what a device does during a few steps, and say where the time goes (scripts/tpu_cost.py)")
     ap.add_argument("--at-once", type=int, default=8, help="steps handed over to the devices in one go")
     ap.add_argument("--earlier", default="", help="where the tempted_*.npz and fetched.txt of earlier lessons are, any depth below; several: a,b. a:back: its files "
                     "from back to front, so that those come first that a lesson with `a` alone did not get to")
