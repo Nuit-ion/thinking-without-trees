@@ -123,9 +123,11 @@ class Library:
         practice = [("practice", str(f), 0) for x in a.practice.split(",") for f in below(x, "valued_*.npz")]
         shards = [("families", str(f), 0) for x in a.shards.split(",") for f in below(x, a.shard_files)]
         shards = [shards[i] for i in rng.permutation(len(shards))[:a.n_shards or None]] if int(a.shape.split(",")[1]) else []
-        folders = [x for x in a.earlier.split(",") if x]
-        earlier = [("earlier", str(f), 0) for x in folders for f in below(x, "tempted_*.npz")]
-        earlier = [earlier[i] for i in rng.permutation(len(earlier))[:a.n_earlier or None]]
+        folders, earlier = [x.lstrip("-") for x in a.earlier.split(",") if x], []
+        for x in folders:                                       # each folder's in an order drawn by lot, always the same one, or the other way round
+            some = below(x, "tempted_*.npz")
+            order = np.random.default_rng(8).permutation(len(some))[::-1 if f"-{x}" in a.earlier.split(",") else 1]
+            earlier += [("earlier", str(some[i]), 0) for i in order[:a.n_earlier or None]]
         note = self.folder / "fetched.txt"                      # a second attempt takes other files, and both together stay within --gigabytes
         had = dict(x.split() for x in note.read_text().splitlines()) if note.exists() else {}
         known = {line.split()[0] for x in folders for f in below(x, "fetched.txt") for line in f.read_text().splitlines()} | set(had)
@@ -309,8 +311,8 @@ def learn(a):
         except Exception as e:                                    # shown by the lesson's loop
             ready.put(e)
     threading.Thread(target=feed, daemon=True).start()
-    end, check, history, best, stockfish = T0 + 60 * a.until, None, [], None, None
-    recent, i, checks, named, last_named, t, said, steps_said = [], 0, 0, len(list(Path(a.folder).glob("grown_*.npz"))), 0.0, None, time.time(), 0
+    ends, check, history, best, stockfish = [T0 + 60 * x for x in a.until], None, [], None, None
+    recent, i, begun, checks, named, last_named, t, said, steps_said = [], 0, 0, 0, len(list(Path(a.folder).glob("grown_*.npz"))), 0.0, None, time.time(), 0
     seen, checked, earlier = 0, 0, out / "lesson.json"
     given = sum(len(np.load(f)["index"]) for f in Path(a.folder).glob("grown_*.npz"))                       # positions that went to Stockfish
     if Path(a.start).name == "last.npz" and earlier.exists():     # a second attempt: what was best stays until something is better, and a shorter lesson learns more slowly
@@ -358,8 +360,8 @@ def learn(a):
         if isinstance(b, Exception):
             raise b
         now = time.time()
-        done = 0.0 if t is None else min(1.0, max(i / a.steps if a.steps else 0, (now - t) / max(end - t, 1)))
-        recent.append(L.update(b, a.lr * np.minimum(1.0, (i + 1 + np.arange(a.at_once)) / a.warmup) * 0.5 * (1 + np.cos(np.pi * done))))
+        done = 0.0 if t is None else min(1.0, max((i - begun) / a.steps if a.steps else 0, (now - t) / max(ends[0] - t, 1)))
+        recent.append(L.update(b, a.lr * np.minimum(1.0, (i - begun + 1 + np.arange(a.at_once)) / a.warmup) * 0.5 * (1 + np.cos(np.pi * done))))
         i += a.at_once
         if a.crash_at and i >= abs(a.crash_at) and Path(a.start).name != "last.npz":
             if a.crash_at < 0:
@@ -369,6 +371,8 @@ def learn(a):
             jax.block_until_ready(recent[-1])
             t = said = time.time()
             steps_said = i
+            while len(ends) > 1 and ends[0] - t < 60 * a.shortest:
+                ends.pop(0)                                       # too short a round to be worth it
             alive()
             say(f"the first step is done; {memory()}")
         if len(recent) > 2:                                       # never more than two calls ahead of the devices
@@ -385,7 +389,7 @@ def learn(a):
                 sys.exit("the lesson is not a number any more")
             recent, said, steps_said = [], time.time(), i
         wait = time.time() - last_named                           # new names every now and then, and sooner if Stockfish would run out of work
-        if "name" in L._ready and lib.roots and done < 0.97 and (wait > 60 * a.name_every or wait > 120 and given - lib.valued < a.name // 4 <= sum(len(x["tokens"]) for x in lib.roots)):
+        if "name" in L._ready and lib.roots and (done < 0.97 or len(ends) > 1) and (wait > 60 * a.name_every or wait > 120 and given - lib.valued < a.name // 4 <= sum(len(x["tokens"]) for x in lib.roots)):
             x, s = lib.some_roots(a.name), time.time()
             moves, chance = L.look("name", (x["tokens"], x["legal"], np.random.default_rng((8, named)).random((len(x["tokens"]), 2), np.float32)), look["name"])
             keep = (chance > 0.03) & (chance < 0.97) | (np.random.default_rng((9, named)).random(len(chance)) < 0.25)    # few that are as good as decided
@@ -397,13 +401,19 @@ def learn(a):
             alive()
             if stockfish is None:
                 stockfish = subprocess.Popen([sys.executable, "-u", __file__, "value", "--folder", str(a.folder), "--workers", str(a.workers), "--nodes", str(a.nodes),
-                                              "--shard", str(a.shard), "--until", str(a.until)], stdin=subprocess.DEVNULL, env={**os.environ, "SCHOOL_T0": str(T0), "JAX_PLATFORMS": "cpu"})
+                                              "--shard", str(a.shard), "--until", str(a.until[-1])], stdin=subprocess.DEVNULL, env={**os.environ, "SCHOOL_T0": str(T0), "JAX_PLATFORMS": "cpu"})
         if "grade" in L._ready and not lib.wait["practice"] and done >= checks / a.checks:
             measure(done)
             alive()
             checks = int(done * a.checks) + 1
-        if done >= 1:
+        if done >= 1 and len(ends) == 1:
             break
+        if done >= 1:                                             # everything is kept; if the machine is still there, the next round begins
+            if checked != i:                                      # it could not be graded
+                L.save(out / "last.npz")
+            ends.pop(0)
+            t, begun, checks = time.time(), i, 1
+            say(f"a round is over after {i:,} steps; the next one ends {(ends[0] - T0) / 60:.0f} minutes after the job began")
     over.set()
     alive()
     last["grade"].join(0 if checked else 600)
@@ -432,7 +442,7 @@ def _start(nodes):
 def value(a):
     """Values the boards of the newest named positions first; what tempted the network an hour ago can wait."""
     from make_practice import _value
-    folder, end, per = Path(a.folder), T0 + 60 * a.until, 8
+    folder, end, per = Path(a.folder), T0 + 60 * a.until[-1], 8
     piles, known, free = [], set(), threading.Semaphore(3 * a.workers)
     before = [np.load(f)["index"] for f in sorted(folder.glob("tempted_*.npz"))]                    # the lesson was interrupted and goes on
 
@@ -495,8 +505,9 @@ def main():
     ap.add_argument("--plain", action="store_true", help="without relations between squares, for comparison")
     ap.add_argument("--wide", action="store_true", help="twice as wide (step 9)")
     ap.add_argument("--at-once", type=int, default=8, help="steps handed over to the devices in one go")
-    ap.add_argument("--earlier", default="", help="where the tempted_*.npz and fetched.txt of earlier lessons are, any depth below; several: a,b")
-    ap.add_argument("--n-earlier", type=int, default=0, help="only so many of those files (0: all)")
+    ap.add_argument("--earlier", default="", help="where the tempted_*.npz and fetched.txt of earlier lessons are, any depth below; several: a,b. -a: its files in the "
+                    "opposite order, so that those come first that a lesson with `a` alone did not get to")
+    ap.add_argument("--n-earlier", type=int, default=0, help="only so many of those files, of each folder (0: all)")
     ap.add_argument("--room-old", type=int, default=32_000_000, help="rows of step 7 and of earlier lessons, at most")
     ap.add_argument("--practice", default=str(paths.DATA / "kaggle"), help="where step 7's valued_*.npz are, any depth below; several: a,b")
     ap.add_argument("--shards", default=str(paths.DATA / "shards_v1"), help="where our own positions are, any depth below; several: a,b")
@@ -514,8 +525,10 @@ def main():
     ap.add_argument("--warmup", type=int, default=1000)
     ap.add_argument("--between", type=float, default=60.0)
     ap.add_argument("--policy", type=float, default=1.0)
-    ap.add_argument("--until", type=float, default=520, help="minutes after the job began; the learning rate falls to zero by then")
-    ap.add_argument("--steps", type=int, default=0, help="end after so many steps, if that is sooner")
+    ap.add_argument("--until", default="520", help="minutes after the job began; the learning rate falls to zero by then. Several, as in 150,516: a round of the lesson ends at "
+                    "each of them, with everything kept, and the next one begins; for a machine that may be taken away")
+    ap.add_argument("--shortest", type=float, default=30, help="minutes; a round that would be shorter is left out, unless it is the last one")
+    ap.add_argument("--steps", type=int, default=0, help="end a round after so many steps, if that is sooner")
     ap.add_argument("--crash-at", type=int, default=0, help="end with an error after so many steps, unless it begins from last.npz: to rehearse a second attempt (-n: stop answering after n steps)")
     ap.add_argument("--patience", type=float, default=20, help="minutes after which a lesson that does not go on is ended")
     ap.add_argument("--checks", type=int, default=16)
@@ -535,6 +548,7 @@ def main():
     ap.add_argument("--nodes", type=int, default=5000, help="Stockfish's, for a new board (scripts/check_labels.py)")
     ap.add_argument("--shard", type=int, default=40000)
     a = ap.parse_args()
+    a.until = [float(x) for x in a.until.split(",")]
     try:
         {"learn": learn, "value": value}[a.what](a)
     except BaseException:                                         # readers and queues must not keep a failed lesson alive: the job begins anew

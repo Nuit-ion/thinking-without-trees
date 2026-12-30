@@ -55,11 +55,29 @@ LITTLE = ["--precision", "mixed_bfloat16", "--until", 45, "--workers", 2, "--sha
 # of step 8's lesson, those of step 7's TPU job, and what it finds tempting itself. Our own positions are not among it
 GROW = ["--run", "wide", "--wide", "--start", NEW, "--earlier", given, "--often", 1]
 SMALLER = [*GROW, "--steps", 16, "--at-once", 2, *LITTLE, "--until", 70, "--shape", "1,0,2", "--n-earlier", 6, "--name", 128, "--n-files", 1]
+# its second night: from where the first one ended, with everything there is. Of the new boards of step 8's lesson the first night had shown half, in an order drawn by lot:
+# those come first now. If the TPU is free before Saturday 2 January, 00:00 UTC, when the week's hours are new, the last week's 2.8 may be all there is, and nobody could
+# tell us whether Kaggle takes the machine away then. What a job has written by then it does hand over (tried out); so a first round ends in time
+MORE = f"{data}/runs/wide_more/school.npz"
+
+
+def made_by(job):
+    """Where the new boards are that another job's lesson made."""
+    return (glob.glob(f"{given}/**/{job}/data/practice8", recursive=True) or [f"{given}/nothing"])[0]
+
+
+AGAIN = ["--run", "wide_more", "--wide", "--start", WIDE, "--earlier", f"-{made_by('chessr-school-lesson')},{made_by('chessr-school-wins')}", "--often", 1]
+SATURDAY, HOURS_LEFT = 1798848000, 2.7
 LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/school_wins/best.npz"}
 AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
 PLANS = {
     "wide": {"needs": "TpuDevice", "steps": [learn(*GROW, "--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 49, "--workers", max(CORES - 64, 1), "--shape", "26,0,226",
                                                    "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},
+    "wide-more": {"needs": "TpuDevice", "steps": [learn(*AGAIN, "--precision", "mixed_bfloat16", "--until", "516" if SATURDAY - T0 < 3600 * HOURS_LEFT else "150,516", "--gigabytes", 8,
+                                                        "--root-share", 0.35, "--room-old", 46_000_000, "--workers", max(CORES - 64, 1), "--shape", "26,22,94", "--lr", 1.5e-4,
+                                                        "--warmup", 2000, minutes=528, again=True)]},
+    "wide-more-small": {**EIGHT, "steps": [learn(*AGAIN, "--steps", 16, "--at-once", 2, *LITTLE, "--until", "45,80", "--shortest", 1, "--n-earlier", 3, "--name", 128, "--n-files", 1,
+                                                 "--name-every", 5, minutes=95, again=True)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
     # after it: mark 1, then the planner's lesson and mark 2; and both in miniature, with the network of the small lesson

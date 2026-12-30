@@ -21,6 +21,8 @@ SHARDS = ["yousifion/chessr-shards-v0", "yousifion/chessr-shards-v1"]           
 
 WAITING = {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}                                        # what the job "wins" was given that waits for the TPU since 28 December
 
+MORE = {"sets": [OLD, *SHARDS], "from": VALUED + [ME + "lesson", ME + "wins"]}                          # everything there is: for the second night of step 9
+
 PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in kaggle/school/job.py, so that they can still change while it waits
     "lesson": ("tpu", 535, {"sets": [OLD, *SHARDS], "from": VALUED}),
     "data": ("cpu", 40, {"sets": [OLD, SHARDS[1]]}),
@@ -34,6 +36,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "shapes-small": ("cpu", 60, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
     "wins": ("tpu", 535, WAITING),
     **{p: ("cpu", 110, WAITING) for p in ("wide-small", "wide-small-again", "tests")},
+    "wide-more": ("tpu", 535, MORE),
+    "wide-more-small": ("cpu", 110, MORE),
     "wide-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wins"]}),
     "wide-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wins"]}),
     "wide-later-small": ("cpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-small"]}),
