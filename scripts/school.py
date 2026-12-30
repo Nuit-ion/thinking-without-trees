@@ -123,10 +123,10 @@ class Library:
         practice = [("practice", str(f), 0) for x in a.practice.split(",") for f in below(x, "valued_*.npz")]
         shards = [("families", str(f), 0) for x in a.shards.split(",") for f in below(x, a.shard_files)]
         shards = [shards[i] for i in rng.permutation(len(shards))[:a.n_shards or None]] if int(a.shape.split(",")[1]) else []
-        folders, earlier = [x.lstrip("-") for x in a.earlier.split(",") if x], []
-        for x in folders:                                       # each folder's in an order drawn by lot, always the same one, or the other way round
+        folders, earlier = [x.removesuffix(":back") for x in a.earlier.split(",") if x], []
+        for x in folders:                                       # each folder's in an order drawn by lot, always the same one, or from back to front
             some = below(x, "tempted_*.npz")
-            order = np.random.default_rng(8).permutation(len(some))[::-1 if f"-{x}" in a.earlier.split(",") else 1]
+            order = np.random.default_rng(8).permutation(len(some))[::-1 if x + ":back" in a.earlier.split(",") else 1]
             earlier += [("earlier", str(some[i]), 0) for i in order[:a.n_earlier or None]]
         note = self.folder / "fetched.txt"                      # a second attempt takes other files, and both together stay within --gigabytes
         had = dict(x.split() for x in note.read_text().splitlines()) if note.exists() else {}
@@ -505,8 +505,8 @@ def main():
     ap.add_argument("--plain", action="store_true", help="without relations between squares, for comparison")
     ap.add_argument("--wide", action="store_true", help="twice as wide (step 9)")
     ap.add_argument("--at-once", type=int, default=8, help="steps handed over to the devices in one go")
-    ap.add_argument("--earlier", default="", help="where the tempted_*.npz and fetched.txt of earlier lessons are, any depth below; several: a,b. -a: its files in the "
-                    "opposite order, so that those come first that a lesson with `a` alone did not get to")
+    ap.add_argument("--earlier", default="", help="where the tempted_*.npz and fetched.txt of earlier lessons are, any depth below; several: a,b. a:back: its files "
+                    "from back to front, so that those come first that a lesson with `a` alone did not get to")
     ap.add_argument("--n-earlier", type=int, default=0, help="only so many of those files, of each folder (0: all)")
     ap.add_argument("--room-old", type=int, default=32_000_000, help="rows of step 7 and of earlier lessons, at most")
     ap.add_argument("--practice", default=str(paths.DATA / "kaggle"), help="where step 7's valued_*.npz are, any depth below; several: a,b")

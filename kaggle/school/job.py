@@ -66,7 +66,7 @@ def made_by(job):
     return (glob.glob(f"{given}/**/{job}/data/practice8", recursive=True) or [f"{given}/nothing"])[0]
 
 
-AGAIN = ["--run", "wide_more", "--wide", "--start", WIDE, "--earlier", f"-{made_by('chessr-school-lesson')},{made_by('chessr-school-wins')}", "--often", 1]
+AGAIN = ["--run", "wide_more", "--wide", "--start", WIDE, "--earlier", f"{made_by('chessr-school-lesson')}:back,{made_by('chessr-school-wins')}", "--often", 1]
 SATURDAY, HOURS_LEFT = 1798848000, 2.7
 LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/school_wins/best.npz"}
 AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
