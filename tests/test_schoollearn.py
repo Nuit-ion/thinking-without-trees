@@ -206,6 +206,33 @@ def test_copies_that_drifted_apart_are_made_equal():
     subprocess.run([sys.executable, "-c", AGREE], env=env, check=True, stdin=subprocess.DEVNULL, timeout=100)
 
 
+COPIES = """
+import sys
+sys.path[:0] = [r"{scripts}", r"{tests}"]
+import numpy as np, jax
+from chessr import paths
+from chessr.schoollearn import SchoolLearner
+import test_schoollearn as T
+b, _ = T.batch(np.random.default_rng(3), 32, 16, 16)
+L = SchoolLearner(T.BASE, T.IMAGINE, paths.RUNS / "wide/school.npz", T.RULES, precision="mixed_bfloat16", wide=True)
+for _ in range(2):
+    L.update(L.spread(b, 2), [3e-4, 3e-4])
+print(len(jax.devices()), "devices, their copies are apart by", L.apart())
+sys.exit(L.apart() > 0)
+"""
+
+
+@needs_model
+@pytest.mark.skipif(not (os.path.isdir("/kaggle") and (paths.RUNS / "wide/school.npz").exists()), reason="needs some 16 GB of memory and the network of step 9's first night")
+def test_the_copies_stay_the_same():
+    """Every device keeps the weights for itself, so each has to take exactly the same step. Until 30 December they did not when several steps were taken in one call: after
+    the gradients had been added up over the devices, each one still added up what the relations of its squares share, and not always in the same order."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    code = COPIES.format(scripts=os.path.join(os.path.dirname(here), "scripts"), tests=here)
+    env = {**os.environ, "XLA_FLAGS": "--xla_force_host_platform_device_count=8", "JAX_PLATFORMS": "cpu", "PYTHONPATH": os.path.dirname(here), "KERAS_BACKEND": "jax"}
+    subprocess.run([sys.executable, "-c", code], env=env, check=True, stdin=subprocess.DEVNULL)
+
+
 @needs_model
 def test_two_devices_learn_the_same_as_one(tmp_path):
     here, res, run = os.path.dirname(os.path.abspath(__file__)), [], []

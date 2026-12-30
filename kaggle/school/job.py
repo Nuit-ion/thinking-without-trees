@@ -48,7 +48,7 @@ SHAPES = ["--run", "school_shapes", "--network", NEW, "--second", "none", "--pra
 CARDS = ["--workers", 4, "--group", 32, "--max-groups", 4]
 TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
 FEW = ["--readers", 3, "--n-shards", 12, "--largest", 130, "--n-files", 24, "--gigabytes", 1.3, "--room", 3_000_000, "--ahead", 1.2e7, "--part", 400_000, "--root-share", 0, "--look", 512, "--checks", 8]
-EIGHT = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=8"}}
+EIGHT, FOUR = ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": f"--xla_force_host_platform_device_count={n}"}} for n in (8, 4))
 LITTLE = ["--precision", "mixed_bfloat16", "--until", 45, "--workers", 2, "--shape", "1,1,2", "--readers", 2, "--n-shards", 3, "--largest", 70, "--n-files", 2, "--room", 600_000, "--room-new", 5000,
           "--part", 100_000, "--root-share", 0.002, "--look", 16, "--n-valid", 64, "--checks", 3, "--name", 256, "--shard", 64, "--say-every", 1, "--warmup", 5]
 # step 9: a network twice as wide, grown from step 8's. It is taught with what the job that was already waiting for the TPU had been given: DeepMind's files, the new boards
@@ -77,7 +77,7 @@ PLANS = {
     "wide-more": {"needs": "TpuDevice", "steps": [learn(*AGAIN, "--precision", "mixed_bfloat16", "--until", "516" if SATURDAY - T0 < 3600 * HOURS_LEFT else "150,516", "--gigabytes", 8,
                                                         "--root-share", 0.35, "--room-old", 46_000_000, "--workers", max(CORES - 64, 1), "--shape", "24,24,104", "--portions", "8,4,1",
                                                         "--film", "--lr", 1.5e-4, "--warmup", 2000, minutes=528, again=True)]},
-    "wide-more-small": {**EIGHT, "steps": [learn(*AGAIN, "--steps", 16, "--at-once", 2, *LITTLE, "--until", "45,80", "--shortest", 1, "--n-earlier", 3, "--name", 128, "--n-files", 1,
+    "wide-more-small": {**FOUR, "steps": [learn(*AGAIN, "--steps", 16, "--at-once", 2, *LITTLE, "--until", "45,80", "--shortest", 1, "--n-earlier", 3, "--name", 128, "--n-files", 1,
                                                  "--name-every", 5, "--shape", "2,2,4", "--portions", "2,1", "--calls", 3, "--film", minutes=95, again=True)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose

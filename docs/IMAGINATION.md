@@ -1358,6 +1358,9 @@ the wide one. Given away per 100 moves:
 - *A faster step.* A TPU multiplies large matrices very fast, but what is calculated in between has to go through its slow memory. So a chip now goes through its 512 boards in portions that fit into its fast memory, and takes the
   step with the sum. The network was written anew for that (`chessr/fastwide.py`). It is the same step: in full precision the gradients agree to a millionth, in half precision the new one is a little closer to the exact gradient
   than the old one. Which size of portions is fastest only the chips can tell, so the lesson times three of them at the beginning and stays with the best one. It also records what a chip does during one call, for the next lesson.
+- *What its rehearsals found:* two mistakes, both in how the chips work together. In the first version the gradients of all chips would have been added up once in every portion and once more at the end, eight times too much; a test
+  stopped it. In the second one the chips' copies of the weights slowly drifted apart, for after the adding up every chip still calculated something by itself (what the relations between the squares share) and did not always round it
+  in the same way. Now the adding up comes last, and the copies are the same to the last bit, as they were in every earlier lesson on the TPU.
 - *If the machine becomes free before the week's hours are new* (Saturday, 3 a.m.), only 2.8 hours are left. Then a first round ends after 150 minutes with everything kept. Tried out: a job that is cut off by its time limit does hand
   over the files it has written.
 - *Then mark 1 again,* against step 8's network as before.

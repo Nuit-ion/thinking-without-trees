@@ -175,8 +175,8 @@ class SchoolLearner:
             n = total({c: x.sum().astype(jnp.float32) for c, x in jax.vmap(counted)(seen[3], seen[5]).items()})
             many = jnp.maximum(n["between families"] + n["between practice"], 1)
             n = {c: jnp.maximum(x, 1) for c, x in n.items()}
-            w, back = jax.vjp(opened, p)
-            mine, nothing = own(w), own((jax.tree.map(lambda x: jnp.zeros(x.shape, jnp.float32), w), {c: jnp.zeros((), jnp.float32) for c in n}))
+            w, back = jax.vjp(opened, own(p))
+            nothing = own((jax.tree.map(lambda x: jnp.zeros(x.shape, jnp.float32), w), {c: jnp.zeros((), jnp.float32) for c in n}))
 
             def portion(w, x):
                 z, legal, t, ok, best, known = x
@@ -186,10 +186,12 @@ class SchoolLearner:
                 return scale * (x["value"] / n["value"] + between * (x["between families"] + x["between practice"]) / many + policy * x["policy"] / n["policy"]), x
 
             def one(so_far, x):
-                (_, x), g = jax.value_and_grad(portion, has_aux=True)(mine, x)
+                (_, x), g = jax.value_and_grad(portion, has_aux=True)(w, x)
                 return jax.tree.map(lambda a, y: a + y.astype(a.dtype), so_far, (g, x)), None
-            g, x = total(jax.lax.scan(one, nothing, seen)[0])
-            g = back(jax.tree.map(lambda x, y: x.astype(y.dtype), g, w))[0]
+            g, x = jax.lax.scan(one, nothing, seen)[0]
+            # added up over the devices once, and last of all: what a device still adds up by itself after that it may round in its own way, and then its copy of the weights
+            # goes its own way too (tests/test_schoollearn.py)
+            g, x = total((back(jax.tree.map(lambda x, y: x.astype(y.dtype), g, w))[0], x))
             log = {c: x[c] / n[c] for c in ("value", "policy", "policy practice")} | {"between": (x["between families"] + x["between practice"]) / many}
             return g, log | {c: jnp.sqrt(x[c] / n[c]) for c in x if c not in log}
 
