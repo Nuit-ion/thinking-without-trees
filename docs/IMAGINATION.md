@@ -1361,3 +1361,26 @@ the wide one. Given away per 100 moves:
 - *If the machine becomes free before the week's hours are new* (Saturday, 3 a.m.), only 2.8 hours are left. Then a first round ends after 150 minutes with everything kept. Tried out: a job that is cut off by its time limit does hand
   over the files it has written.
 - *Then mark 1 again,* against step 8's network as before.
+
+### Would it pay to think further ahead where it matters? (2026-12-30, a measurement, nothing is trained; written before the numbers are there)
+
+While the network waits for its second night, the graphics cards have ten free hours left that end on Saturday. They go to the question of what comes after the network. Wider dreams bring little: 0.05 less given away with three times
+the boards. But every one of those dreams ended after three half-moves. In the review, with a much worse judge, a tree search that goes deeper where it matters gave away 1.40 with 50 boards and 0.99 with 400. Is there still
+as much to gain with today's networks?
+
+The held-out positions of the marks in an order drawn by lot, as many of the 20,000 as 100 minutes (the wide network) and 70 minutes (step 8's) allow, 4 moves each whose values are known. Everybody chooses among these, looks at
+real boards and asks the same network (`scripts/test_deeper.py`, plan `deeper`):
+
+- *Today's dream:* 3 replies, 3 answers, 53 boards.
+- *The loops:* the author's idea of step 5, this time with a fair dream under it. After the dream the line that decides what the favourite is worth is dreamt on from its end, up to 16 times. In a second version the runner-up's line
+  as well, for what would change our mind may lie there. In a third one with 2 replies and 2 answers, so that the same number of boards goes deeper.
+- *The search:* AlphaZero's tree search with up to 400 boards, as a measuring stick.
+
+How it will be read:
+
+- If the loops give away at least 0.15 less than today's dream with at most 250 boards, the whole interval above 0, a dream that goes on where it matters is the next step after this one, and the planner learns to decide where.
+  (0.20 less were worth 80 Elo in step 7, 0.31 less 175 in step 8.)
+- If only the search gets there, the idea is right and the loops look in the wrong places: then the choice of where to look is what has to be learned.
+- If nothing reaches 0.10, the network stays what is worth working on.
+
+What is chosen here is only the plan; a match decides, as always.

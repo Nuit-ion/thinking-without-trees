@@ -82,6 +82,11 @@ PLANS = {
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
     # after it: mark 1, then the planner's lesson and mark 2; and both in miniature, with the network of the small lesson
     "wide-mark": {"needs": "Cuda", "steps": [step("test_school.py", *AFTER, "--precision", "mixed_float16", minutes=230)]},
+    # would it pay to think further ahead where it matters? With the wide network, then with step 8's
+    "deeper": {"needs": "Cuda", "steps": [step("test_deeper.py", "--judge", judge, "--practice", given, "--run", f"deeper_{name}", "--precision", "mixed_float16", "--until", u, minutes=m)
+                                          for name, judge, u, m in (("wide", WIDE, 100, 150), ("narrow", NEW, 70, 260))]},
+    "deeper-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("test_deeper.py", "--judge", judge, "--practice", given, "--run", f"deeper_{name}", "--n", n, "--boards", 50, "--batch", 64, "--block", 3,
+                                                                     "--workers", 2, minutes=100) for name, judge, n in (("narrow", NEW, 24), ("wide", WIDE, 8))]},
     "wide-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **LATER)},
     "wide-later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),
