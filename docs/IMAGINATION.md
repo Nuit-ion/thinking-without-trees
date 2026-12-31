@@ -1439,3 +1439,19 @@ blocks, about a tenth more work) and could take the error away that grows from p
 - If one of the two ways has a smaller squared error than today's pictures from the 4th half-move on, the whole interval above 0 with both networks, the dream that thinks on uses it.
 - If the same is true for the first three half-moves, today's dream is compared with and without it on the 20,000 held-out positions as well; it is used there if it gives away less with both networks taken together, the whole interval above 0.
 - If neither, the pictures stay as they are.
+
+**Result (2026-12-31, free processor, 34 minutes; 384 lines, 4,482 boards from 199 openings): neither, the pictures stay as they are.** How far off the judge is, against Stockfish (root of the mean square):
+
+| The judge reads | step 8's network, half-moves 1 to 3 | 4 to 12 | wide network, 1 to 3 | 4 to 12 |
+|---|---|---|---|---|
+| **the picture, as today** | **0.071** | **0.087** | **0.066** | **0.078** |
+| one picture after a board looked at again ("on") | 0.077 | 0.089 | 0.068 | 0.079 |
+| the board looked at again ("all") | 0.079 | 0.092 | 0.070 | 0.081 |
+| the real board | 0.078 | 0.091 | 0.069 | 0.081 |
+
+- *Nothing drifts.* The judge is 0.018 (step 8's network) and 0.012 to 0.015 (the wide one) away from what it says on the real board after 12 pictures as after one. All 64 squares, castling and en passant were right on every
+  board; the 50-move clock was wrong on 2 of 100.
+- *It reads pictures better than real boards,* with both networks (squared error 0.0008 less [0.0003, 0.0014] and 0.0004 less [0.0001, 0.0008]): nearly all boards of its lessons were pictures. So what was measured on real boards (`deeper`,
+  the recordings) is, if anything, a little worse than what the player has. Looking again would throw this away, and was taken out of the player again (commit 99991b4 has it).
+- *Its doubt is honest,* and the loops are built on that. Boards sorted by what the network says about how far off it may be, against how far off it is: 0.03 and 0.03, 0.05 and 0.04, 0.07 and 0.07, 0.10 and 0.09, 0.17 and 0.20
+  (the wide one 0.03 and 0.03, 0.04 and 0.04, 0.06 and 0.06, 0.09 and 0.09, 0.16 and 0.18). It leans to neither side.

@@ -323,11 +323,9 @@ def test_a_big_dream_contains_every_smaller_one():
 
 
 @needs_model
-@pytest.mark.parametrize("afresh", ["", "on", "all"])
-def test_thinking_on_in_pictures_is_a_plain_walk_through_them(afresh):
+def test_thinking_on_in_pictures_is_a_plain_walk_through_them():
     """Step 10. Without a thought it is the same dream. With thoughts, a candidate is worth exactly what the recorder finds with the same rule if it walks to every board alone, picture by picture from the
-    root. On real boards it finds about the same: the judge reads a picture some 0.014 differently from the real board (step 6), and a thinking dream is no further off than that. If every picture is looked
-    at again (afresh="all"), there is no such difference, but for a wrong list of moves here and there."""
+    root. On real boards it finds about the same: the judge reads a picture some 0.014 differently from the real board (step 6), and a thinking dream is no further off than that."""
     import argparse
     import sys
     from pathlib import Path
@@ -341,11 +339,11 @@ def test_thinking_on_in_pictures_is_a_plain_walk_through_them(afresh):
     if not school.exists() or not (paths.EVAL / "longer/positions.json").exists():
         pytest.skip("needs step 8's network and step 3d's positions")
     from test_fair import load
-    _, _, _, t, l, _ = load(paths.EVAL / "longer", 16 if afresh else 24)
+    _, _, _, t, l, _ = load(paths.EVAL / "longer", 24)
     bs = [enc.decode_board(x) for x in t]                             # without the history of the game
     rule, twice, got = Rule(own=0.3, soft=0.03, prior=0.5, look="doubt", each=2), np.zeros((len(bs), 8, 2), np.uint32), {}
     for name, think in (("plain", None), ("none", (Rule(), 0)), ("some", (rule, 3))):
-        m = DreamLearner(BASE, RUN, valuer=school, lead=True, rules=rules, replies=3, answers=3, think=think, afresh=afresh)
+        m = DreamLearner(BASE, RUN, valuer=school, lead=True, rules=rules, replies=3, answers=3, think=think)
         x = jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice))
         got[name] = {k: v for k, v in x.items() if k != "feat"}
     ok, logp = got["plain"]["ok"], np.where(got["plain"]["ok"], got["plain"]["logp"], -np.inf)
@@ -357,13 +355,9 @@ def test_thinking_on_in_pictures_is_a_plain_walk_through_them(afresh):
     @jax.jit
     def follow(fz, tokens, path):
         """The last picture of each path (-1: no more moves): win chance of the side to move, doubt, three likeliest moves, how many there are."""
-        z, there = m.net(fz, "encode", tokens.astype(jnp.int32)), jnp.concatenate([path, jnp.full((len(path), 1), -1)], 1) >= 0
-        for k, mv in enumerate(path.T):
-            z = jnp.where(there[:, k, None, None], m.net(fz, "step", [z, jnp.maximum(mv, 0)]), z)
-            if afresh:                                                # "on": all but the last one, which only the judge sees
-                s = m.net(fz, "read", z)
-                board = jnp.concatenate([s["board"].argmax(-1)] + [s[x].argmax(-1)[:, None] for x in ("castling", "ep", "clock", "side")], 1)
-                z = jnp.where(there[:, k + (afresh == "on"), None, None], m.net(fz, "encode", board.astype(jnp.int32)), z)
+        z = m.net(fz, "encode", tokens.astype(jnp.int32))
+        for mv in path.T:
+            z = jnp.where((mv >= 0)[:, None, None], m.net(fz, "step", [z, jnp.maximum(mv, 0)]), z)
         s, r, check = m.net(fz, "read", z), m.net(fz, "rules", z), m.net(fz, "check", z)[:, 0]
         may = s["legal"] + r["legal"] > 0
         said = m.net(fz, "valuer", [z, may.astype(jnp.float32)])
@@ -399,5 +393,5 @@ def test_thinking_on_in_pictures_is_a_plain_walk_through_them(afresh):
             rt.see = see
     for name in ("none", "some"):
         assert np.quantile(off["pictures", name], 0.9) < 2e-3 and off["pictures", name].mean() < 2e-3, name
-        assert off["real boards", name].mean() < (0.003 if afresh == "all" else 0.03), name
+        assert off["real boards", name].mean() < 0.03, name
     assert np.abs(got["some"]["q"] - got["none"]["q"])[ok].mean() > 0.01 and cost.mean() > 80
