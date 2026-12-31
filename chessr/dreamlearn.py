@@ -80,7 +80,7 @@ class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
                  decay: float = 0.01, valuer=None, answers: int = 1, rules=None, lead: bool | None = None, related: bool | None = None,
-                 related_judge: bool = False, wide: bool | None = None, wide_judge: bool = False):
+                 related_judge: bool = False, wide: bool | None = None, wide_judge: bool = False, think=None):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
         path of its weights (JudgeLearner.save), or several paths: judges that answer with one voice (`chorus`). The moves the
         dream follows and the judge's state stay the old judge's.
@@ -90,12 +90,14 @@ class DreamLearner:
         rules: None, or the path of a closer look at what is allowed on a pictured board (step 6b, scripts/train_rules.py).
         related: do the second judge's blocks know how squares lie to each other (step 8)? None: as its file says. True: also if it has no use for
         it, so that it can be exchanged for one that has (`other`). related_judge: the first judge has them, all zero (chessr/schoollearn.py).
-        wide, wide_judge: the same for a judge twice as wide (step 9)."""
+        wide, wide_judge: the same for a judge twice as wide (step 9).
+        think: None, or (rule, rounds): `tree` thinks on from its last boards so many times (chessr/thinking.py)."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
         from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
+        from . import thinking
         from .dreamer import build_check
         from .imagine import build_read, build_step, has_relations, is_wide, judge_arrays, load_rules, split
         from .rl import load_for_rl
@@ -255,8 +257,9 @@ class DreamLearner:
 
             def see(z, mv, tw):
                 z, lg, v, over, k, h = picture(tv, fz, z, mv, tw)
-                _, _, f, doubt = look_again(z)
-                return z, lg, v, over, k, h, (f, jnp.where(over, 0.0, doubt))
+                _, s, f, doubt = look_again(z)
+                off = jnp.sqrt((jax.nn.softmax(s, -1) * (centers - wp(s)[:, None]) ** 2).sum(-1))        # how unsure the judge is; 0: the game is over
+                return z, lg, v, over, k, h, (f, jnp.where(over, 0.0, doubt), jnp.where(over, 0.0, jnp.maximum(off, 1e-3)))
 
             def look_again(z):                       # the judge's last state; the compiler merges it with picture's call
                 return judged(tv, z, rulebook(fz, z)[1].astype(jnp.float32), fz)
@@ -266,21 +269,43 @@ class DreamLearner:
             lp = jax.nn.log_softmax(lp, -1)
             top, slot = jax.lax.top_k(lp, L)
             ok, mv = jnp.isfinite(top), jnp.take_along_axis(legal, slot, 1).astype(jnp.int32)
-            z, lg, v1, over1, n_legal, h, (f1, d1) = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
+            z, lg, v1, over1, n_legal, h, (f1, d1, e1) = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
             _, rr = jax.lax.top_k(lg, R)
             p2 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), rr, 1).reshape(-1)
             real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(R) < n_legal[:, None])
             tw = rep(rep(twice, L), R)
-            z, lg, v2, over2, n_own, _, (f2, d2) = see(rep(z, R), rr.reshape(-1), tw)
+            z, lg, v2, over2, n_own, _, (f2, d2, e2) = see(rep(z, R), rr.reshape(-1), tw)
             _, best = jax.lax.top_k(lg, A)                                                     # (n L R, A)
             p3 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), best, 1)
-            z, lg3, v3, over3, _, _, (f3, d3) = see(rep(z, A), best.reshape(-1), rep(tw, A))
+            z, lg3, v3, over3, n_last, _, (f3, d3, e3) = see(rep(z, A), best.reshape(-1), rep(tw, A))
             there2 = real.reshape(-1)
             there3 = (there2 & ~over2)[:, None] & (jnp.arange(A) < n_own[:, None])
             a, b, d = 1 - v1, v2, (1 - v3).reshape(-1, A)                          # for the player
+            if think is not None:                                                  # the last boards get the win chances that come of thinking on from them
+                assert (L, R, A) == (thinking.C, thinking.R, thinking.A)
+
+                def likeliest(lg, count, over):
+                    p, first = jax.lax.top_k(jax.nn.log_softmax(lg, -1), R)
+                    return first, jnp.where((jnp.arange(R) < count[:, None]) & ~over[:, None], p, jnp.nan)
+
+                def look(z, mv, k):
+                    z, lg, v, over, count, _, (_, _, e) = see(z, mv, rep(twice, k))
+                    return z, *likeliest(lg, count, over), v, e
+
+                def level(there, shape, *x):
+                    return (jnp.where(there, y.reshape(there.shape), jnp.nan).reshape(n, *shape) for y in x)
+                V0, D0 = level(ok, (L,), a, e1)
+                V1, D1, P1 = level(there2, (L, R), b, e2, p2)
+                V2, D2, P2 = level(there3, (L, R, A), d, e3, p3)
+                first, p = likeliest(lg3, n_last, over3 | ~there3.reshape(-1))
+                last = {"z": z.reshape(n, L * R * A, *z.shape[1:]), "moves": first.reshape(n, L * R * A, R), "p": p.reshape(n, L * R * A, R)}
+                thought, _ = thinking.go_on(thinking.Dream(V0, V1, V2, D0, D1, D2, P1, P2), jnp.where(ok, top, -jnp.inf), last, look, *think)
+                d = jnp.where(there3, thought.last[:, :L * R * A].reshape(d.shape), d)
             c = jnp.where(over2, v2, jnp.where(there3, d, -jnp.inf).max(-1))
             end = jnp.where(there2, c, jnp.inf).reshape(n * L, R).min(-1)
             q = jnp.where(over1, a, end).reshape(n, L)
+            if think is not None:
+                q = jnp.where(ok, thought.worth, q)
             gap = (jnp.where(ok, a.reshape(n, L) - q, 0.0), jnp.where(there2, c - rep(end, R), 0.0), jnp.where(there3, d - c[:, None], 0.0))
             chance = (jnp.where(ok, top, 0.0), jnp.where(there2, p2, 0.0), jnp.where(there3, p3, 0.0))
             doubt = (d0, jnp.where(ok, -d1.reshape(n, L), 0.0), jnp.where(there2, d2, 0.0), jnp.where(there3, -d3.reshape(-1, A), 0.0))

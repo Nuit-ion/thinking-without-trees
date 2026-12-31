@@ -226,7 +226,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--practice", default=str(paths.DATA / "practice"), help="where step 7's valued_*.npz are, any depth below")
     ap.add_argument("--precision", default="float32")
-    ap.add_argument("--n", type=int, default=40000)
+    ap.add_argument("--n", type=int, default=20000)
     ap.add_argument("--skip", type=int, default=20000, help="leave out so many of the positions drawn by lot: scripts/test_deeper.py had them")
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--block", type=int, default=256, help="positions a process thinks about at a time")

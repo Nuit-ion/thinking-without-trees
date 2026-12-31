@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from chessr.thinking import FIRST, MORE, Dream, Record, Rule, Thought, candidate_of, loops, packed, pick, score, settle, surprise, unpacked
+from chessr.thinking import FIRST, MORE, Dream, Record, Rule, Thought, candidate_of, go_on, loops, packed, pick, score, settle, surprise, unpacked
 
 N = 40
 HARD, SOFT = Rule(own=0.3), Rule(own=0.3, soft=0.1, prior=0.7, by_doubt=True)
@@ -194,3 +194,52 @@ def test_loops_on_a_record_are_what_the_plain_way_says(rule):
             names = np.concatenate([names, np.array([[FIRST + MORE * again.starts[i, names[i, a]] + m if a >= 0 else -1 for m in range(9)] for i, a in enumerate(at)])], 1)
             fresh = np.concatenate([fresh, np.ones((N, 9), bool)], 1)
     np.testing.assert_allclose(live[-1][0], [[plain(c, rule)[0] for c in cs] for cs in trees], atol=1e-9)
+
+
+def scrambled(jnp, z, moves):
+    """A made-up game: a board is a number, a move leads to another number, which says all there is to know about that board."""
+    z = (z * 1103515245 + moves.astype(jnp.uint32) * 40503 + 12345).astype(jnp.uint32)
+    z = z ^ (z >> 13)
+
+    def part(k):
+        y = (z * jnp.uint32(2654435761 + 2 * k)).astype(jnp.uint32)
+        return ((y ^ (y >> 15)) % 10007).astype(jnp.float32) / 10007
+    v, e = part(1), jnp.where(part(2) < 0.08, 0.0, 0.01 + 0.3 * part(3))
+    p = jnp.log(0.02 + jnp.stack([part(4), part(5), jnp.where(part(6) < 0.15, jnp.nan, part(7))], -1))
+    return z, (jnp.stack([part(8), part(9), part(10)], -1) * 1000).astype(jnp.int32), jnp.where((e > 0)[..., None], p, jnp.nan), v, e
+
+
+@pytest.mark.parametrize("rule", [Rule(own=0.3, soft=0.05, prior=0.5, look="doubt", each=3), Rule(look="line", each=2), Rule(own=0.4, by_doubt=True, soft=0.02, look="doubt", each=1)])
+def test_the_player_thinks_on_as_the_record_says(rule):
+    """The compiled loop inside the player against the recorded way, in a made-up game."""
+    jnp = pytest.importorskip("jax.numpy")
+    n, rounds, rng = 32, 5, np.random.default_rng(8)
+    T, logp = rounds * rule.each, np.log(rng.random((n, 4))).astype(np.float32)
+
+    def level(z, moves, p, ours):
+        z, m, q, v, e = scrambled(np, np.repeat(z[..., None], 3, -1), moves)
+        there = np.isfinite(p)
+        v, e = np.where(there, v if ours else 1 - v, np.nan), np.where(there, e, np.nan)
+        return z, m, np.where((there & (e > 0))[..., None], q, np.nan), v, e
+    z0, m0, p1, v0, e0 = scrambled(np, rng.integers(0, 2**32, (n, 4), np.uint32), np.zeros((n, 4), int))
+    z1, m1, p2, v1, e1 = level(z0, m0, p1, True)
+    z2, m2, p3, v2, e2 = level(z1, m1, p2, False)
+    x = {"v0": v0, "v1": v1, "v2": v2, "d0": e0, "d1": e1, "d2": e2, "p1": p1, "p2": p2, "logp": logp, "at": np.full((n, T), -1)} | {k: np.full((n, T, *[3] * int(k[1])), np.nan) for k in ("w1", "w2", "e1", "e2", "q1", "q2")}
+    there = {(i, b): (z2.reshape(n, -1)[i, b], m2.reshape(n, -1, 3)[i, b], p3.reshape(n, -1, 3)[i, b]) for i in range(n) for b in range(FIRST)}
+
+    def more(rows, slots, boards):
+        for i, k, b in zip(rows, slots, boards):
+            z, m, p = there[i, b]
+            z, m, q, x["w1"][i, k], x["e1"][i, k] = level(z, m, p, True)
+            x["q1"][i, k], x["q2"][i, k] = p, q
+            z, m, q, x["w2"][i, k], x["e2"][i, k] = level(z, m, q, False)
+            for j in range(MORE):
+                there[i, FIRST + MORE * k + j] = z.reshape(-1)[j], m.reshape(-1, 3)[j], q.reshape(-1, 3)[j]
+    *_, (want, boards) = loops(Record(x, more), rule, rounds)
+    d = Dream(*(jnp.asarray(x[k], jnp.float32) for k in ("v0", "v1", "v2", "d0", "d1", "d2", "p1", "p2")))
+    last = {"z": jnp.asarray(z2.reshape(n, -1)), "moves": jnp.asarray(m2.reshape(n, -1, 3)), "p": jnp.asarray(p3.reshape(n, -1, 3))}
+    got, t = go_on(d, jnp.asarray(logp), last, lambda z, moves, k: scrambled(jnp, z, moves), rule, rounds)
+    same = (np.asarray(t["at"]) >= 0).sum(1) == (x["at"] >= 0).sum(1)
+    close = np.isclose(got.worth, want.worth, atol=1e-4, equal_nan=True).all(1)
+    assert same.mean() > 0.9 and close.mean() > 0.9 and (x["at"] >= FIRST).sum() > 5             # a tie may be broken the other way in half the digits
+    assert np.isfinite(np.asarray(t["v2"])).sum() + np.isfinite(np.asarray(t["v1"])).sum() == pytest.approx((boards - Record(x).boards).sum(), rel=0.05)

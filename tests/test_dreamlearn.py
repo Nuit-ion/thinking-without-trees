@@ -320,3 +320,40 @@ def test_a_big_dream_contains_every_smaller_one():
                     want = min(v[j] if over[j] else max(v[k] for k in level[2][l, r, :small[2]] if there[k])
                                for r, j in enumerate(level[1][l, :small[1]]) if there[j])
                 assert got[i, l] == want
+
+
+@needs_model
+def test_thinking_on_in_pictures_is_thinking_on_on_real_boards():
+    """Step 10. Without a thought it is the same dream. With thoughts, a candidate is worth what the recorder finds on real boards with the same judge and the same rule."""
+    import argparse
+    import sys
+    from pathlib import Path
+
+    import jax
+    from chessr.thinking import Rule, loops
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import record_thoughts as rt
+    school, rules = paths.RUNS / "school/school.npz", paths.RUNS / "fair_rules/rules.npz"
+    if not school.exists():
+        pytest.skip("needs step 8's network")
+    bs = boards(9)[:-1]                                               # not the one with a history
+    t, l = (np.stack(x) for x in zip(*(row(b) for b in bs)))
+    rule, twice, got = Rule(own=0.3, soft=0.03, prior=0.5, look="doubt", each=2), np.zeros((len(bs), 8, 2), np.uint32), {}
+    for name, think in (("plain", None), ("none", (Rule(), 0)), ("some", (rule, 3))):
+        m = DreamLearner(BASE, RUN, valuer=school, lead=True, rules=rules, replies=3, answers=3, think=think)
+        x = jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice))
+        got[name] = {k: v for k, v in x.items() if k != "feat"}
+    ok = got["plain"]["ok"]
+    for k in ("q", "value", "line"):
+        np.testing.assert_allclose(got["none"][k], got["plain"][k], atol=1e-4, err_msg=k)
+    for k in ("move", "there", "over", "logp"):
+        np.testing.assert_allclose(got["some"][k], got["plain"][k], atol=1e-4, err_msg=k)
+    look = rt.looker(argparse.Namespace(base=BASE, imagination=RUN, precision="float32", judge=str(school), batch=64))
+    tops = [[enc.index_to_move(int(k), b.turn) for k in ks[o]] for b, ks, o in zip(bs, got["plain"]["move"], ok)]
+    r = rt.Recorder(bs, tops, np.where(ok, got["plain"]["logp"], -np.inf), look)
+    for rounds, name in ((0, "none"), (3, "some")):
+        *_, (s, cost) = loops(r.rec, Rule() if name == "none" else rule, rounds)
+        off = np.abs(s.worth - got[name]["q"])[ok]
+        print(name, "pictured against real:", np.round(np.sort(off)[::-1][:8], 3), "average", off.mean().round(4), "boards", cost.mean())
+        assert np.median(off) < 0.01 and off.mean() < 0.02
+    assert np.abs(got["some"]["q"] - got["none"]["q"])[ok].mean() > 0.01 and cost.mean() > 80

@@ -92,7 +92,8 @@ PLANS = {
     "deeper-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("test_deeper.py", "--judge", judge, "--practice", given, "--run", f"deeper_{name}", "--n", n, "--boards", 50, "--batch", 64, "--block", 3,
                                                                      "--workers", 2, minutes=100) for name, judge, n in (("narrow", NEW, 24), ("wide", WIDE, 8))]},
     # dreams that go on almost everywhere, to try rules on: positions the measurement above has not used
-    "thoughts": {"needs": "Cuda", "steps": [step("record_thoughts.py", "--judge", WIDE, "--practice", given, "--run", "thoughts", "--precision", "mixed_float16", "--until", 170, minutes=230)]},
+    "thoughts": {"needs": "Cuda", "steps": [step("record_thoughts.py", "--judge", judge, "--practice", given, "--run", f"thoughts_{name}", "--precision", "mixed_float16", "--until", 90, minutes=m)
+                                            for name, judge, m in (("narrow", NEW, 115), ("wide", WIDE, 230))]},
     "thoughts-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("record_thoughts.py", "--judge", judge, "--practice", given, "--run", f"thoughts_{name}", "--n", n, "--batch", 32, "--block", 4,
                                                                        "--workers", 2, minutes=60) for name, judge, n in (("narrow", NEW, 8), ("wide", WIDE, 4))]},
     "wide-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **LATER)},
@@ -100,6 +101,7 @@ PLANS = {
         step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),
         *play("mixed_bfloat16", 130, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4], **LATER)]},
     "tests": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_fastwide.py", "tests/test_wide.py", "tests/test_schoollearn.py", minutes=100)]},
+    "tests-dreams": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dreamlearn.py", "tests/test_thinking.py", "tests/test_record_thoughts.py", minutes=100)]},
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
     "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "14,18,250", "--lr", 2.8e-4,
                                                      minutes=528, again=True)]},

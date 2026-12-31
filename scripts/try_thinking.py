@@ -4,7 +4,7 @@
     python scripts/try_thinking.py data/runs/thoughts --search 60 --out found.json     draws rules by lot for so many minutes, then changes the best ones a little, again and again
     python scripts/try_thinking.py data/runs/thoughts --confirm found.json             the best one found, once, on the openings that were kept back
 
-A rule is judged by what the move it chooses gives away per 100 moves, among 4 moves whose values Stockfish has said.
+A rule is judged by what the move it chooses gives away per 100 moves, among 4 moves whose values Stockfish has said. Several records (a,b: other networks): the average counts.
 """
 from __future__ import annotations
 
@@ -40,19 +40,22 @@ KNOWN = {
 MINE = []
 
 
-def load(folder, kept_back, part, of):
+def load(folders, kept_back, part, of):
     """This process's share of the positions, in portions; two bytes a number until they are needed."""
     MINE.clear()
-    for f in sorted(Path(folder).glob("thoughts_*.npz")):
-        with np.load(f) as z:
-            x = {k: z[k] for k in z.files}
-        i = np.flatnonzero((x["group"] % 5 >= 3) == kept_back)
-        i = i[i % of == part]
-        MINE.extend({k: v[s] for k, v in x.items()} for s in np.split(i, range(CHUNK, len(i), CHUNK)) if len(s))
+    for net, folder in enumerate(folders.split(",")):
+        files = sorted(Path(folder).glob("thoughts_*.npz"))
+        assert files, folder
+        for f in files:
+            with np.load(f) as z:
+                x = {k: z[k] for k in z.files}
+            i = np.flatnonzero((x["group"] % 5 >= 3) == kept_back)
+            i = i[i % of == part]
+            MINE.extend({k: v[s] for k, v in x.items()} | {"net": np.full(len(s), net)} for s in np.split(i, range(CHUNK, len(i), CHUNK)) if len(s))
 
 
 def judge(rule, every=0):
-    """What the rule's choice gives away at each position after 0, 1, 2 ... rounds (rounds, n), boards looked at, which opening, how often it wanted a thought that is not recorded.
+    """What the rule's choice gives away at each position after 0, 1, 2 ... rounds (rounds, n), boards looked at, which opening and network (2, n), how often it wanted a thought that is not recorded.
     every: 0, all positions; n, one portion in n."""
     out = []
     for x in MINE[::every or 1]:
@@ -65,8 +68,8 @@ def judge(rule, every=0):
             y = np.where(np.isnan(sf), -np.inf, score(s, x["logp"], rule))
             lost.append(100 * (best - sf[rows, y.argmax(1)]))
             boards.append(b)
-        out.append((np.array(lost), np.array(boards), x["group"], rec.missed))
-    return np.concatenate([o[0] for o in out], 1), np.concatenate([o[1] for o in out], 1), np.concatenate([o[2] for o in out]), sum(o[3] for o in out)
+        out.append((np.array(lost), np.array(boards), np.stack([x["group"], x["net"]]), rec.missed))
+    return *(np.concatenate([o[k] for o in out], 1) for k in range(3)), sum(o[3] for o in out)
 
 
 def serve(folder, kept_back, part, of, ask, say):
@@ -110,8 +113,10 @@ def interval(x, group, seed=0):
 
 def line(name, lost, boards, group, today, missed, rounds):
     for r in rounds:
-        d, low, high = interval(today - lost[r], group)
-        print(f"  {name if r == rounds[0] else '':46s} {r:3d} rounds {boards[r].mean():4.0f} boards  {lost[r].mean():.3f}  ({d:+.3f} [{low:+.3f}, {high:+.3f}])" + (f"  {missed / len(group):.2f} wanted thoughts a position not recorded" if r == rounds[-1] else ""), flush=True)
+        d, low, high = interval(today - lost[r], group[0])
+        each = ", ".join(f"{(today - lost[r])[group[1] == k].mean():+.3f}" for k in np.unique(group[1]))
+        print(f"  {name if r == rounds[0] else '':46s} {r:3d} rounds {boards[r].mean():4.0f} boards  {lost[r].mean():.3f}  ({d:+.3f} [{low:+.3f}, {high:+.3f}]; {each})"
+              + (f"  {missed / group.shape[1]:.2f} thoughts a position not recorded" if r == rounds[-1] else ""), flush=True)
 
 
 def drawn(rng):
@@ -152,7 +157,7 @@ def search(crew, minutes, seed):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("folder")
+    ap.add_argument("folder", help="where scripts/record_thoughts.py left its files; several: a,b")
     ap.add_argument("--search", type=float, default=0, help="minutes")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="")
@@ -162,7 +167,8 @@ def main():
     t, crew = time.time(), Crew(a.folder, bool(a.confirm), a.workers)
     base = crew.judge(Rule(each=THOUGHTS))                          # its first round is today's dream
     today, group = base[0][0], base[2]
-    print(f"{len(group):,} positions of {len(np.unique(group))} openings{', kept back until now' if a.confirm else ''}; today's dream gives away {today.mean():.3f} per 100 moves with {base[1][0].mean():.0f} boards", flush=True)
+    print(f"{group.shape[1]:,} positions of {len(np.unique(group[0]))} openings{', kept back until now' if a.confirm else ''}; today's dream gives away {today.mean():.3f} per 100 moves with {base[1][0].mean():.0f} boards",
+          "; ".join(f"{f}: {today[group[1] == k].mean():.3f}" for k, f in enumerate(a.folder.split(","))), flush=True)
     if a.confirm:
         best = Rule(**json.loads(Path(a.confirm).read_text())[0]["rule"])
         print(best)

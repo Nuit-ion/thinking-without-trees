@@ -10,7 +10,9 @@ NaN: there is no such board.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -58,6 +60,12 @@ class Rule:
     least: float = 0.0
     enough: float = 1e-7
     trust: float = 0.02
+
+
+def read_rule(path) -> tuple:
+    """A rule and how often it thinks on, from a file: {"rule": {...}, "rounds": 8}."""
+    x = json.loads(Path(path).read_text())
+    return Rule(**x["rule"]), int(x["rounds"])
 
 
 def merge(x, dx, p, ours, rule, xp):
@@ -165,6 +173,50 @@ def pick(d: Dream, thoughts: list, s: Settled, logp, can, rule: Rule, xp=np):
         order = xp.argsort(-y, 1)[:, :rule.each]
         return xp.where(xp.isfinite(xp.take_along_axis(y, order, 1)), xp.take_along_axis(heavy, order, 1), -1)
     raise ValueError(rule.look)
+
+
+# ------------------------------------------------------------------ inside the player
+def go_on(d: Dream, logp, last: dict, see, rule: Rule, rounds: int):
+    """Think on `rounds` times from the dream's last boards; everything is compiled once, as one loop. last: of the dream's 36 last boards what `see` needs to go on ("z", (n, 36, ...)), the three likeliest
+    moves there ("moves") and their log chances ("p", NaN: no such move, or the game is over). see(z, moves, k): the boards after these moves, k rows for each position, one position after the other:
+    the same three things, win chance of the side to move there, doubt (0: the game is over). -> how things stand in the end (Settled), the thoughts."""
+    import jax
+    import jax.numpy as jnp
+    n, K = logp.shape[0], rule.each
+    T, row = rounds * K, jnp.arange(n)[:, None]
+
+    def longer(x):
+        return jnp.concatenate([x, jnp.zeros((n, MORE * T, *x.shape[2:]), x.dtype)], 1)
+    empty = {k: jnp.full((n, T, *s), jnp.nan, jnp.float32) for k, s in (("v1", (R,)), ("v2", (R, A)), ("d1", (R,)), ("d2", (R, A)), ("p1", (R,)), ("p2", (R, A)))}
+    start = {k: jax.tree.map(longer, last[k]) for k in ("z", "moves")} | {"p": longer(last["p"]).at[:, FIRST:].set(jnp.nan)}, empty | {"at": jnp.full((n, T), -1, jnp.int32)}, jnp.zeros((n, FIRST + MORE * T), bool)
+
+    def as_list(t):
+        return [Thought(*(t[k][:, j] for k in Thought._fields)) for j in range(T)]
+
+    def once(state, r):
+        boards, t, done = state
+        can = ~done & jnp.isfinite(boards["p"][..., 0])
+        at = pick(d, as_list(t), settle(d, as_list(t), rule, jnp), logp, can, rule, jnp).astype(jnp.int32)            # (n, K)
+        z, moves, p = (jax.tree.map(lambda x: x[row, jnp.maximum(at, 0)], boards[k]) for k in ("z", "moves", "p"))
+        p1 = jnp.where((at >= 0)[..., None], p, jnp.nan)                                                                 # (n, K, R)
+
+        def after(z, moves, p, ours):
+            """z (n, B, ...), moves and p (n, B, 3) -> the boards after them, (n, 3 B, ...)"""
+            z = jax.tree.map(lambda x: jnp.repeat(x.reshape(-1, *x.shape[2:]), 3, 0), z)
+            k = 3 * moves.shape[1]
+            z, moves, q, v, e = see(z, moves.reshape(-1), k)
+            there = jnp.isfinite(p.reshape(n, k))
+            v, e = jnp.where(there, (v if ours else 1 - v).reshape(n, k), jnp.nan), jnp.where(there, e.reshape(n, k), jnp.nan)
+            q = jnp.where((there & (e > 0))[..., None], q.reshape(n, k, 3), jnp.nan)
+            return jax.tree.map(lambda x: x.reshape(n, k, *x.shape[1:]), z), moves.reshape(n, k, 3), q, v, e
+        z, moves, p2, v1, e1 = after(z, moves, p1, True)
+        z, moves, p3, v2, e2 = after(z, moves, p2, False)
+        got = {"at": at, "v1": v1, "d1": e1, "p1": p1, "v2": v2, "d2": e2, "p2": p2}
+        t = {k: jax.lax.dynamic_update_slice_in_dim(x, got[k].reshape(n, K, *x.shape[2:]).astype(x.dtype), r * K, 1) for k, x in t.items()}
+        boards = {k: jax.tree.map(lambda x, y: jax.lax.dynamic_update_slice_in_dim(x, y.astype(x.dtype), FIRST + MORE * K * r, 1), boards[k], y) for k, y in (("z", z), ("moves", moves), ("p", p3))}
+        return (boards, t, done | (jnp.arange(done.shape[1]) == at[..., None]).any(1)), None
+    (_, t, _), _ = jax.lax.scan(once, start, jnp.arange(rounds))
+    return settle(d, as_list(t), rule, jnp), t
 
 
 # ------------------------------------------------------------------ trying rules on recorded dreams
