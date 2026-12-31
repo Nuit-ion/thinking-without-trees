@@ -195,13 +195,18 @@ PLANS["think-stockfish"] = {"needs": "Cuda", "steps": [step("duel_planners.py", 
 PLANS["think-plain"], PLANS["think-plain-small"] = ({**where, "steps": [step(
     "duel_planners.py", "--name", "plain_vs_planner", "--new", "none=rule:0.0042", "--old", f"none={MINE}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
     "--think", f"{root}/configs/think.json", "--old-thinks", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
-        ({"needs": "Cuda"}, "mixed_float16", CARDS, 165), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 100)))
+        ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 100)))
 for part in (0, 1):                                                        # the same in two halves, for what is left of a week's hours: it counts when both are there (scripts/join_match.py)
-    PLANS[f"think-plain-{part}"] = {"needs": "Cuda", "steps": [{**x, "args": [*x["args"], "--part", f"{part}/2"], "minutes": 90} for x in PLANS["think-plain"]["steps"]]}
+    PLANS[f"think-plain-{part}"] = {"needs": "Cuda", "steps": [{**x, "args": [*x["args"], "--part", f"{part}/2"], "minutes": 130} for x in PLANS["think-plain"]["steps"]]}
 # second thoughts against thinking on as it is, both without a planner: this one learned with the short dream
 PLANS["second-match"], PLANS["second-match-small"] = ({**where, "steps": [step(
     "duel_planners.py", "--name", "second_vs_think", "--new", "none=rule:0.0042", "--old", "none=rule:0.0042", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
     "--think", f"{root}/configs/second.json", "--old-think", f"{root}/configs/think.json", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
+        ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 110)))
+# today's network with the last layer of the copy that proposes best (PROPOSED) against today's network; both think on in the same way, no planner on either side
+PLANS["proposals-match"], PLANS["proposals-match-small"] = ({**where, "steps": [proposals_mark(minutes=0)[0], step(
+    "duel_planners.py", "--name", "proposals_vs_today", "--new", "none=rule:0.0042", "--old", "none=rule:0.0042", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads",
+    "--new-judge", f"{data}/runs/school_{PROPOSED}/school.npz", "--think", f"{root}/configs/think.json", "--old-thinks", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
         ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 110)))
 # where it still goes wrong, and what was missing there
 for skip in (0, 400, 800):
