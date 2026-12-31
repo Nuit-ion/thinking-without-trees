@@ -1559,3 +1559,42 @@ error or by what a search found out; here a network whose doubt is honest needs 
 
 **How it will be read.** The first night brought the error between the candidates from 0.0550 to 0.0513 on the held-out positions, with 580 million boards. My guess for a second night of the old kind is 0.049. If the new one does not get below that, choosing is
 not worth its extra work, and that will be said here. The marks of step 9 stay what they are. If the TPU is free before the change is tested, the night goes ahead as it was planned.
+
+### Second thoughts (2026-12-31, the plan, written before its numbers are there)
+
+**What is missing when the player that thinks on still goes wrong** (`scripts/check_mistakes.py`; nothing is trained). 400 of the positions in which it seems to lose more than 0.02 were looked at again: Stockfish with 1,000,000 nodes on the
+best move and on the chosen one, and then along its best play, asking the network about every board on the way. (This was done with the rule in which every depth counts the same. The same check with the confirmed rule, on 1,200 positions, is running.)
+
+- *More than half of these mistakes are none.* By the labels (20,000 nodes) 0.053 is given away in each of them, by the longer look 0.026; only 46% are real, and in 24% the player's move is even the better one. So there is less left to gain than our
+  labels say, and there is a finer ruler now: `scripts/finer_labels.py` lets Stockfish look for 1,000,000 nodes at all four candidates of 3,000 positions.
+- *Most of the real damage comes from moves that were never pictured:*
+
+| What was missing | share of what is lost | share of the mistakes |
+|---|---|---|
+| **a move on the way was not among the few the dream looks at** | **57%** | **47%** |
+| the network does not see it within the next half-moves either | 23% | 31% |
+| the board was in the dream and did not count enough | 15% | 16% |
+| all moves were proposed, but no thought went there | 5% | 6% |
+
+- *On an average board it is a small thing.* 120,000 positions named by the wide network, Stockfish with 5,000 nodes: the best move is among the 4 candidates in 92.5%, among the 3 replies in 88.1%, among our 3 answers in 88.6%. It costs 0.04, 0.14 and 0.15 per 100
+  boards, but nearly all of that lies in a few boards.
+- *The missing move is seldom far away, and the network knows where to look for it.* 6,000 boards whose best reply the wide network does not have among its three, seen by step 8's network: half of them (51%) are its 4th to 6th choice and make up 45% of the damage;
+  the 7th to 9th make up 16%, all later ones 10%, and the other 30% it would have had among its own three. And 84% of the damage is done where its doubt about the board is above 0.06, on 29% of these boards.
+- *It cannot be calculated away.* If a reply may be missing, a move is worth a little less than the dream says. True, but this explains 1.5% of the dream's squared error (0.7% with the wide network). The missing moves have to be pictured.
+
+**The change.** So far every thought goes deeper: it starts at one of the last boards and follows the three likeliest replies and our three likeliest answers. Now a thought may also come back to a board where one has already started, and ask one of two questions
+(`chessr/wider.py`):
+
+- *What else could they play?* Their next three replies, with our three answers to each. Only our favourite move can be spoiled by that, so it is asked there only.
+- *What else could we play?* Their three replies once more, with our next three answers to each. Only a move that is not our favourite can become it by that, so it is asked there only.
+
+All thoughts compete for the same 16 places by one measure: how much our choice is expected to improve by them. For the new ones that is the chance that the best move is one of these three (the network's own word), times how much better it would then be (the network's doubt about
+that board, times a number to be found), times how much this board counts for the candidate. No new weights, no more boards, nothing is trained.
+
+**How the rule is found.** Dreams are recorded once more, with six moves of every board and thoughts wherever six different rules want them (`scripts/record_wider.py`), on the same positions as before; then rules are replayed without the network
+(`scripts/try_wider.py`), only on the openings to try on. The player does exactly what the replay does (`tests/test_dream_wider.py`: 0.00000 apart on pictured boards), and the old way of thinking is still the same program, to the last byte.
+
+**How it will be read.** The best rule goes into the player and is measured there once (plan `second-mark`), against the player that thinks on by today's rule, with as many thoughts, on the 10,000 held-out positions, no planner on either side:
+
+- At least 0.05 less given away, the whole interval above 0: passed. Then 1,000 games between the two (plan `second-match`), and it is the new way of thinking if the whole interval is above 0.
+- If the best rule in the replay is not even 0.03 better than today's on the openings to try on, it is not built in, and proposing better moves in the first place is next: a lesson for the network about replies it does not think of.
