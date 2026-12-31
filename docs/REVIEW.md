@@ -43,6 +43,10 @@ that is the best player now. Its extra lesson, the jump, did not help. Details: 
 *Added on 2026-12-26:* cause 2 still holds. The network of step 7 is less wrong about the moves of one position (0.066) than step 4's judge (0.068), DeepMind's of the same size less than both
 (0.058). A dream three times as big would give away 0.09 less per 100 moves, a network that is 5% less wrong 0.10 less. Details: "Before step 8" in docs/IMAGINATION.md.
 
+*Added on 2027-01-01, the steps since then, each 1,000 games against the player before:* step 8, ten times more practice on the TPU, and a planner that learned from wins with it: **+175 [+156, +192]**. Against Stockfish 19 that player stood at +343 on our ladder: 80.5% against 1,000 nodes a
+move, 42.5% against 3,000, 12.5% against 10,000. Then *thinking on*: the dream goes on, up to 16 times, at the boards where a surprise would do most to change the choice. Nothing was trained for it: **+191 [+174, +209]**. Loops like those of step 5, made fair, save less than half as much on our positions. Details:
+"Loops that doubt" in docs/IMAGINATION.md.
+
 ## Checks made for this review
 
 All on the 2,000 positions of step 3d: one own move from each of 2,000 games, with Stockfish's value of the 4 candidate moves.

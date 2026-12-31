@@ -104,7 +104,19 @@ result to a private Kaggle dataset. See [cloud/README.md](cloud/README.md).
 
 ## Where the project stands
 
-[docs/REVIEW.md](docs/REVIEW.md) is the shortest summary: what worked, what did not, why, and what comes next (2026-12-22).
+The player never calls a search program. It looks at the board once and names four moves. Then it pictures inside itself what may follow (no board is set up for that; it has learned the rules too), judges its own pictures, and thinks on at the places where it is least sure and where that could change its
+mind: at most 243 pictured boards a move.
+
+| Player | Elo (Stockfish 19 with 1,000 nodes a move = 0) |
+|---|---|
+| The network alone, one look, after the first training | -416 |
+| The best player of December 2026, a short dream | +343 [+321, +363], from 1,200 games against Stockfish 19 |
+| **1 January 2027: the same player, thinking on** | **+191 [+174, +209] better than the one above** in 1,000 games between the two; not yet measured against Stockfish |
+| Stockfish 19 with 3,000 / 10,000 / 30,000 / 100,000 nodes a move | +430 / +724 / +943 / +1107 |
+
+Gains against an older version of itself are usually bigger than gains against others, so the next number has to come from games against Stockfish.
+
+[docs/REVIEW.md](docs/REVIEW.md) is the shortest summary: what worked, what did not, why, and what comes next (2026-12-22, with what has happened since).
 [docs/IMAGINATION.md](docs/IMAGINATION.md) has the plan, marks and result of every step of the dreaming player.
 
 ## Data from others

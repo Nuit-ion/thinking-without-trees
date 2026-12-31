@@ -1527,6 +1527,9 @@ games of its own. Given away per 100 moves:
   on both sides, so that thinking on is the only difference. A planner that learns while it reads the longer dream comes after that.
 - *Speed:* 58 positions a second with today's dream, 13 thinking on; asking only the judge that leads should make that about 18.
 
+**The match (2027-01-01): +191 Elo [+174, +209]. This is the new best player.** 1,000 games between the best player so far and the same player thinking on: the same networks, the same planner, nothing was trained. It won 571, drew 359 and lost 70, 75.0% (76.7% with White, 73.4% with Black).
+Of the 500 openings it won 370 over both games, 111 were level, 19 were lost. Counted again from the moves alone, with the same result. No step since the first dreams has brought more.
+
 **Is today's planner still worth its place? (written before the games are played)** After the match, if there are graphics card hours left this week: 1,000 games between two players that both think on, in one and the same dream. One goes by the rule alone
 (`rule:0.0042`, no planner), the other by today's planner. If one of them is better, the whole interval beside 0, it is the one to go on with; if neither is, the planner stays. Only games can say it: learning from wins
 has made players stronger before without changing what they give away.
