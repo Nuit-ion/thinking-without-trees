@@ -176,6 +176,7 @@ def main():
     elif a.search:
         found = search(crew, a.search, a.seed)
         if a.out:
+            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
             Path(a.out).write_text(json.dumps([{"gives away": f[0], "boards": f[3], "rule": asdict(f[1])} for f in found], indent=1))
         for f in found[:5]:
             print(f[1])

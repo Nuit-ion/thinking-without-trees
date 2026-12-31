@@ -94,6 +94,9 @@ PLANS = {
     # dreams that go on almost everywhere, to try rules on: positions the measurement above has not used
     "thoughts": {"needs": "Cuda", "steps": [step("record_thoughts.py", "--judge", judge, "--practice", given, "--run", f"thoughts_{name}", "--precision", "mixed_float16", "--until", 90, minutes=m)
                                             for name, judge, m in (("narrow", NEW, 115), ("wide", WIDE, 230))]},
+    # rules for thinking on, tried on the recording: several searches at once, each from another start, and the same with the best one on the openings kept back
+    **{f"lab-{k}": {"steps": [step("try_thinking.py", ",".join(f"{data}/runs/thoughts_{n}" for n in ("narrow", "wide")), "--workers", 4, "--search", 50, "--seed", k, "--out", f"{data}/runs/lab_{k}/found.json", minutes=75)]}
+       for k in range(4)},
     "thoughts-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("record_thoughts.py", "--judge", judge, "--practice", given, "--run", f"thoughts_{name}", "--n", n, "--batch", 32, "--block", 4,
                                                                        "--workers", 2, minutes=60) for name, judge, n in (("narrow", NEW, 8), ("wide", WIDE, 4))]},
     "wide-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **LATER)},
