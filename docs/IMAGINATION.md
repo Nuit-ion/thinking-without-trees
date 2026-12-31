@@ -1627,4 +1627,6 @@ moves, learn on (`scripts/try_proposals.py`, plan `proposals`, 25 minutes on the
 missing move had cost. Then Stockfish (20,000 nodes) says what the moves are worth that they propose, on 4,000 positions of openings that nobody has learned from:
 
 - If the three moves of one of the copies, or the network's first two and one of a copy, give away at least a quarter less per 100 boards than the network's own three, the whole interval above 0, the next lesson on the TPU gets this way of counting.
+- Such a copy does not even have to wait for the TPU: it can be put into today's network (`scripts/with_proposals.py`), which then values boards exactly as before and only names other moves. It is measured in the player once (plan `proposals-mark`), both networks thinking on by
+  today's rule: at least 0.05 less given away on the 10,000 held-out positions, the whole interval above 0, and not more on the 2,000 fresh ones. Then 1,000 games.
 - If not, the last layer alone cannot do it, and nothing is changed without another trial.

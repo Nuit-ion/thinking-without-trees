@@ -72,6 +72,17 @@ LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/scho
 AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
 SECOND = ["--new", f"wide_more={MORE}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark", "--practice", given, "--think", f"{root}/configs/think.json"]          # with today's dream, and with one that thinks on
 SECOND_THOUGHTS = ["--think", f"{root}/configs/second.json", "--today-thinks", f"{root}/configs/think.json", "--least", 0.05, "--today", NEW, "--planner", LATER["planner"], "--run", "second_mark", "--practice", given]
+PROPOSED = "optimist"                                                                           # the copy that proposes best (scripts/try_proposals.py read)
+PROPOSALS = f"{data}/runs/school_{PROPOSED}/school.npz"                                         # step 8's network with it
+
+
+def proposals_mark(*args, minutes):
+    """The network with the copy put in against the one of today, both thinking on by today's rule."""
+    return [step("with_proposals.py", "--judge", NEW, "--copies", f"{data}/runs/proposals/copies.npz", "--kind", PROPOSED, "--out", PROPOSALS, minutes=10),
+            step("test_school.py", "--new", f"{PROPOSED}={PROPOSALS}", "--today-thinks", f"{root}/configs/think.json", "--least", 0.05, "--today", NEW, "--planner", LATER["planner"], "--run", "proposals_mark",
+                 "--practice", given, *args, minutes=minutes)]
+
+
 PLANS = {
     "wide": {"needs": "TpuDevice", "steps": [learn(*GROW, "--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 49, "--workers", max(CORES - 64, 1), "--shape", "26,0,226",
                                                    "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},
@@ -112,7 +123,7 @@ PLANS = {
     **{f"second-lab-{k}": {"steps": [step("try_wider.py", f"{data}/runs/wider_narrow", "--workers", 4, "--search", 60, "--seed", k, "--rounds", 8 if k > 1 else 4,
                                           "--out", f"{data}/runs/second_lab_{k}/found.json", minutes=100)]} for k in range(4)},                                         # the last two: for thinking twice as long
     # second thoughts: the rule that the lab has found (configs/second.json) in the player itself, against today's way of thinking on
-    "second-mark": {"needs": "Cuda", "steps": [step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_float16", minutes=110)]},
+    "second-mark": {"needs": "Cuda", "steps": [step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)]},
     "second-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
     # can the network learn to propose the moves it misses? Only copies of its last layer learn; then Stockfish says, on a free processor, what the moves are worth that they propose
@@ -121,6 +132,8 @@ PLANS = {
     "proposals-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("try_proposals.py", "learn", "--judge", NEW, "--practice", given, "--precision", "mixed_bfloat16", "--until", 12, "--batch", 6, "--n-test", 48, "--say-every", 5, minutes=60),
         step("try_proposals.py", "value", "--until", 10, minutes=80), step("try_proposals.py", "read", minutes=95)]},
+    "proposals-mark": {"needs": "Cuda", "steps": proposals_mark("--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)},
+    "proposals-mark-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": proposals_mark("--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)},
     "wide-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **LATER)},
     "wide-later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),

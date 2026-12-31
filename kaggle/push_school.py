@@ -51,6 +51,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{p: ("cpu", 110, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}) for p in ("mistakes", "mistakes-400", "mistakes-800")},
     **{p: ("cpu", 185, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}) for p in ("finer-0", "finer-1")},
     **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}) for p, m, limit in (("proposals", "gpu", 50), ("proposals-small", "cpu", 100))}, "proposals-value": ("cpu", 185, {"sets": [OLD], "from": [ME + "proposals"]}),
+    "proposals-mark": ("gpu", 120, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "proposals"]}),
+    "proposals-mark-small": ("cpu", 110, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "proposals-small"]}),
     **{f"wider-cpu-{k}": ("cpu", 460, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}) for k in range(5)},
     **{f"wider-{p}": ("gpu", limit, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts", ME + "wins"]}) for p, limit in (("narrow", 70), ("wide", 85))},
     "wide-later-small": ("cpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-small"]}),
