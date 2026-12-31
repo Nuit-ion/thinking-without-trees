@@ -125,3 +125,23 @@ def test_from_the_lesson_to_the_table(tmp_path, monkeypatch, capsys):
                 assert np.nanmax(y["worth"][i, j]) <= y["top"][i, j] and (len(w) == 0 or np.ptp(w) == 0)
                 legal = set(enc.legal_move_indices(b).tolist())
                 assert all(np.isfinite(v) == (int(m) in legal) for m, v in zip(x["proposed"][i, j, :, :3].reshape(-1), y["worth"][i, j].reshape(-1)))
+
+
+@needs_model
+def test_a_copy_becomes_part_of_the_network(tmp_path):
+    """The network file with a copy put in names the copy's moves and values every board as before."""
+    from try_proposals import KINDS, Copies
+    from with_proposals import put_in
+    C, b = Copies(SimpleNamespace(**A)), rows(np.random.default_rng(3), 4)
+    for _ in range(3):
+        C.learn(b, 3e-3)
+    moves, lp, v, d = (np.asarray(x) for x in C.likeliest(C.p, C.m.fz, b["tokens"], b["moves"]))
+    np.savez(tmp_path / "copies.npz", kinds=np.array(C.kinds), **{f"a{i}": np.asarray(x) for i, x in enumerate(C.p)})
+    assert 0 < put_in(C.m.valuer_net, A["judge"], tmp_path / "copies.npz", "optimist", tmp_path / "new/judge.npz") < 1
+    moves2, lp2, v2, d2 = (np.asarray(x) for x in C.likeliest(C.p, C.m.other(tmp_path / "new/judge.npz", True), b["tokens"], b["moves"]))
+    k = 1 + KINDS.index("optimist")
+    np.testing.assert_array_equal(moves2[:, :, 0], moves[:, :, k])
+    np.testing.assert_allclose(np.where(moves2[:, :, 0] >= 0, lp2[:, :, 0], 0), np.where(moves[:, :, k] >= 0, lp[:, :, k], 0), atol=1e-4)
+    np.testing.assert_array_equal(v2, v)
+    np.testing.assert_array_equal(d2, d)
+    assert (moves[:, :, 0] != moves[:, :, k]).any()
