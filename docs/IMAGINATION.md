@@ -1429,3 +1429,13 @@ How it will be read:
 - If it gives away at least 0.15 less there than today's dream, the whole interval above 0, it is built into the player, with pictured boards and today's planner, and a match against today's best player decides: both
   with step 8's network, the only difference is that one of them thinks on.
 - Between 0.10 and 0.15 it gets its match as well, but the search with its 0.18 says then that there is more to be found. Below 0.10 it does not.
+
+**Can the judge read pictures that deep? (written before the numbers are there)** The rules are tried on real boards, the player dreams in pictures. The compiled loop is right: it finds to five decimals what a plain walk finds that goes to every
+board alone, picture by picture (`tests/test_dreamlearn.py`). But the judge reads a picture some 0.014 differently from the real board (step 6), its lessons went only 3 half-moves deep, and a dream that thinks on goes further. So
+`scripts/check_drift.py` follows 512 lines of 12 half-moves and asks both networks about every board in four ways: from the picture as the dream has it today; from one picture after a board that was read off its picture and looked at
+again like a real one ("on"); from the board itself, read off and looked at again ("all"); and from the real board. Stockfish says who is right. All pictures so far showed the right board, so looking again costs little (the two frozen
+blocks, about a tenth more work) and could take the error away that grows from picture to picture.
+
+- If one of the two ways has a smaller squared error than today's pictures from the 4th half-move on, the whole interval above 0 with both networks, the dream that thinks on uses it.
+- If the same is true for the first three half-moves, today's dream is compared with and without it on the 20,000 held-out positions as well; it is used there if it gives away less with both networks taken together, the whole interval above 0.
+- If neither, the pictures stay as they are.

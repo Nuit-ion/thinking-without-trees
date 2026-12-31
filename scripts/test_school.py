@@ -3,6 +3,7 @@
     python scripts/test_school.py --new school=data/runs/school/school.npz --precision mixed_float16
     python scripts/test_school.py --new wide=data/runs/wide/school.npz --today data/runs/school/school.npz --planner data/runs/school_wins/best.npz --run wide ...
     python scripts/test_school.py --think configs/think.json --least 0.15 ...          step 10: no new network, today's dream goes on where it matters
+    python scripts/test_school.py --afresh on,all --new wide=... ...                   every network also with a dream that reads the boards off its pictures and looks at them again
 
 As scripts/test_base.py: the simple rule chooses on today's dream (4 candidates, 3 replies, 3 answers), once with the network of today's best player, once
 with each new one; both are judge and name the moves. Positions: the 20,000 of the openings that were kept out of the lessons, they decide the mark; and the 2,000 of
@@ -43,6 +44,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--new", default="", help="name=weights, several: a=...,b=...")
     ap.add_argument("--think", help="a rule for thinking on (chessr/thinking.py): every network also with a dream that goes on, `today` too")
+    ap.add_argument("--afresh", default="", help="on, all or on,all (DreamLearner): every network also with a dream that looks at its pictures again. With --think: only the dream that goes on does")
     ap.add_argument("--today", default=str(paths.RUNS / "practised/winner.npz"))
     ap.add_argument("--run", default="school", help="where the result goes")
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
@@ -70,9 +72,12 @@ def main():
     out, files = paths.RUNS / a.run, dict(x.split("=", 1) for x in a.new.split(",") if x)
     out.mkdir(parents=True, exist_ok=True)
 
-    def dreamer(think=None):
-        return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, **room_for(a.today, *files.values()))
-    m, goes_on = dreamer(), dreamer(read_rule(a.think)) if a.think else None
+    def dreamer(think=None, afresh=""):
+        return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, afresh=afresh, **room_for(a.today, *files.values()))
+    ways = [x for x in a.afresh.split(",") if x]
+    assert len(ways) < 2 or not a.think
+    m = dreamer()
+    others = {"thinking": dreamer(read_rule(a.think), *ways)} if a.think else {f"afresh {x}": dreamer(afresh=x) for x in ways}     # today's dream in other ways
     if a.precision != "float32":                                             # only the dream
         keras.config.set_dtype_policy("float32")
     planner, z = Plan(0, replies=3, answers=3), np.load(a.planner)
@@ -95,22 +100,22 @@ def main():
     glance, plain = m.split(glance, 1), chooser(m)
     sets, got, seen = positions(a.check, a.practice, a.n, a.n_held_out), {}, {}
     players = {"today": (m.fz, plain), **{k: (m.other(f, True), plain) for k, f in files.items()}}
-    if goes_on:
-        thinking = chooser(goes_on)
-        players |= {"today, thinking": (goes_on.fz, thinking), **{f"{k}, thinking": (goes_on.other(f, True), thinking) for k, f in files.items()}}
+    for way, other in others.items():
+        choose = chooser(other)
+        players |= {f"today, {way}": (other.fz, choose), **{f"{k}, {way}": (other.other(f, True), choose) for k, f in files.items()}}
     t, mv = sets["fresh"][1][0], candidates(a.check, a.n)
     for who, (fz, choose) in players.items():
         def look(*rows):
             rule, plan, tried = jax.device_get(choose(p, m.tv, fz, *rows))
             return {who: rule, f"{who} + planner": plan}, tried
         got[who] = chosen_by(who, look, sets, a.batch)
-        if who.endswith("thinking"):
+        if ", " in who:
             continue
         full = np.concatenate([np.arange(len(t)), np.zeros(-len(t) % a.batch, int)])
         seen[who] = np.concatenate([np.asarray(glance(fz, t[i], mv[i])) for i in full.reshape(-1, a.batch)])[:len(t)]
     np.savez(out / "glances.npz", moves=mv, **seen)
     new = [v for v in players if v != "today"]
-    pairs = [x for v in new for x in (("today", v), ("today + planner", f"{v} + planner"))] + [(v, f"{v}, thinking") for v in files if goes_on]
+    pairs = [x for v in new for x in (("today", v), ("today + planner", f"{v} + planner"))] + [(v, f"{v}, {way}") for v in files for way in others]
     pool, rng, result = stockfish(a.workers), np.random.default_rng(0), {"files": files}
     for where in sets:
         result[where] = compared(where, sets[where], {k: v for g in got.values() for k, v in g[where][0].items()}, {who: g[where][1] for who, g in got.items()}, pairs, pool, rng, out)

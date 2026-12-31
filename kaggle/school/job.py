@@ -106,8 +106,8 @@ PLANS = {
         step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),
         *play("mixed_bfloat16", 130, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4], **LATER)]},
     "tests": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_fastwide.py", "tests/test_wide.py", "tests/test_schoollearn.py", minutes=100)]},
-    "tests-dreams": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dreamlearn.py", "tests/test_thinking.py", "tests/test_record_thoughts.py", minutes=100)]},
-    "tests-pictures": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dreamlearn.py", "-k", "pictures", "-s", minutes=40)]},
+    "tests-dreams": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dreamlearn.py", "tests/test_thinking.py", "tests/test_record_thoughts.py", "-k", "not pictures", minutes=100)]},
+    "tests-pictures": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dreamlearn.py", "-k", "pictures", "-s", minutes=60)]},         # the slow part of them
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
     "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "14,18,250", "--lr", 2.8e-4,
                                                      minutes=528, again=True)]},

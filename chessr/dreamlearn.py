@@ -80,7 +80,7 @@ class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
                  decay: float = 0.01, valuer=None, answers: int = 1, rules=None, lead: bool | None = None, related: bool | None = None,
-                 related_judge: bool = False, wide: bool | None = None, wide_judge: bool = False, think=None):
+                 related_judge: bool = False, wide: bool | None = None, wide_judge: bool = False, think=None, afresh: str = ""):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
         path of its weights (JudgeLearner.save), or several paths: judges that answer with one voice (`chorus`). The moves the
         dream follows and the judge's state stay the old judge's.
@@ -91,12 +91,15 @@ class DreamLearner:
         related: do the second judge's blocks know how squares lie to each other (step 8)? None: as its file says. True: also if it has no use for
         it, so that it can be exchanged for one that has (`other`). related_judge: the first judge has them, all zero (chessr/schoollearn.py).
         wide, wide_judge: the same for a judge twice as wide (step 9).
-        think: None, or (rule, rounds): `tree` thinks on from its last boards so many times (chessr/thinking.py)."""
+        think: None, or (rule, rounds): `tree` thinks on from its last boards so many times (chessr/thinking.py).
+        afresh: does `tree` read the boards off its pictures and look at them again as if they were real? "": no, picture follows picture. "on": before it plays on from there, so that no board is more
+        than one picture away from one that was looked at like that. "all": before the judge sees them as well."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
         from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
+        assert afresh in ("", "on", "all")
         from . import thinking
         from .dreamer import build_check
         from .imagine import build_read, build_step, has_relations, is_wide, judge_arrays, load_rules, split
@@ -180,9 +183,15 @@ class DreamLearner:
             r = net(fz, "rules", z)
             return s, s["legal"] + r["legal"] > 0, c + r["check"]
 
-        def picture(tv, fz, z, mv, twice):
-            """As Dreamer.picture, plus: is the game over in the picture, and the picture's hash."""
+        def looked_at(fz, z):
+            """The board a picture shows, through the eyes like a real one."""
+            s = net(fz, "read", z)
+            return net(fz, "encode", jnp.concatenate([s["board"].argmax(-1)] + [s[k].argmax(-1)[:, None] for k in ("castling", "ep", "clock", "side")], 1).astype(jnp.int32))
+
+        def picture(tv, fz, z, mv, twice, again=False):
+            """As Dreamer.picture, plus: is the game over in the picture, and the picture's hash. again: it is read off and looked at again."""
             z = net(fz, "step", [z, mv])
+            z = looked_at(fz, z) if again else z
             s, legal, in_check = rulebook(fz, z)
             logits, v, _, _ = judged(tv, z, legal.astype(jnp.float32), fz)
             stuck = ~legal.any(-1)
@@ -256,10 +265,10 @@ class DreamLearner:
                 return jnp.repeat(x, k, 0)
 
             def see(z, mv, tw):
-                z, lg, v, over, k, h = picture(tv, fz, z, mv, tw)
+                z, lg, v, over, k, h = picture(tv, fz, z, mv, tw, afresh == "all")
                 _, s, f, doubt = look_again(z)
                 off = jnp.sqrt((jax.nn.softmax(s, -1) * (centers - wp(s)[:, None]) ** 2).sum(-1))        # how unsure the judge is; 0: the game is over
-                return z, lg, v, over, k, h, (f, jnp.where(over, 0.0, doubt), jnp.where(over, 0.0, jnp.maximum(off, 1e-3)))
+                return looked_at(fz, z) if afresh == "on" else z, lg, v, over, k, h, (f, jnp.where(over, 0.0, doubt), jnp.where(over, 0.0, jnp.maximum(off, 1e-3)))
 
             def look_again(z):                       # the judge's last state; the compiler merges it with picture's call
                 return judged(tv, z, rulebook(fz, z)[1].astype(jnp.float32), fz)
