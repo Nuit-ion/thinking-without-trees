@@ -1562,10 +1562,10 @@ not worth its extra work, and that will be said here. The marks of step 9 stay w
 
 ### Second thoughts (2026-12-31, the plan, written before its numbers are there)
 
-**What is missing when the player that thinks on still goes wrong** (`scripts/check_mistakes.py`; nothing is trained). 750 of the positions in which it seems to lose more than 0.02 were looked at again: Stockfish with 1,000,000 nodes on the
+**What is missing when the player that thinks on still goes wrong** (`scripts/check_mistakes.py`; nothing is trained). All 1,150 positions of 12,870 in which it seems to lose more than 0.02 were looked at again: Stockfish with 1,000,000 nodes on the
 best move and on the chosen one, and then along its best play, asking the network about every board on the way.
 
-- *More than half of these mistakes are none.* By the labels (20,000 nodes) 0.054 is given away in each of them, by the longer look 0.028; only 43% are real, and in 27% the player's move is even the better one. That does not mean that less is left to gain, because the labels also
+- *More than half of these mistakes are none.* By the labels (20,000 nodes) 0.054 is given away in each of them, by the longer look 0.027; only 43% are real, and in 28% the player's move is even the better one. That does not mean that less is left to gain, because the labels also
   overlook mistakes elsewhere: see the finer ruler below.
 - *Thinking longer in the same way does not help any more.* With 24, 32 or 48 thoughts the rule gives away as much as with 16 (0.62 with step 8's network, 0.59 with the wide one; the differences are below 0.01, although three thoughts in four that it wanted
   beyond 16 were recorded).
@@ -1576,11 +1576,11 @@ best move and on the chosen one, and then along its best play, asking the networ
 | What was missing | share of what is lost | share of the mistakes |
 |---|---|---|
 | **a move on the way was not among the few the dream looks at** | **48%** | **42%** |
-| the network does not see it within the next 12 half-moves either | 22% | 29% |
-| all moves were proposed, but no thought went there | 22% | 20% |
+| the network does not see it within the next 12 half-moves either | 22% | 30% |
+| all moves were proposed, but no thought went there | 21% | 19% |
 | the board was in the dream and did not count enough | 9% | 9% |
 
-- *The missing move is seldom far away.* Three quarters of the damage done by missing moves (75%) is done by the network's 4th to 6th choice, and nearly three quarters (73%) by a reply of the opponent's, half of it by the very first one.
+- *The missing move is seldom far away.* Three quarters of the damage done by missing moves (78%) is done by the network's 4th to 6th choice, and nearly three quarters (72%) by a reply of the opponent's, half of it by the very first one.
 
 - *On an average board it is a small thing.* 120,000 positions named by the wide network, Stockfish with 5,000 nodes: the best move is among the 4 candidates in 92.5%, among the 3 replies in 88.1%, among our 3 answers in 88.6%. It costs 0.04, 0.14 and 0.15 per 100
   boards, but nearly all of that lies in a few boards.
