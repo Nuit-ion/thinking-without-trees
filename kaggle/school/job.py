@@ -102,6 +102,11 @@ PLANS = {
        for k in range(4)},
     "thoughts-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("record_thoughts.py", "--judge", judge, "--practice", given, "--run", f"thoughts_{name}", "--n", n, "--batch", 32, "--block", 4,
                                                                        "--workers", 2, minutes=60) for name, judge, n in (("narrow", NEW, 8), ("wide", WIDE, 4))]},
+    # the same with six moves of every board, and dreams that come back to a board for the next three: the same positions, on free processors (step 8's network, the openings to try rules on) or on the cards
+    **{f"wider-cpu-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("record_wider.py", "--judge", NEW, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--only", "try", "--share", f"{k}/5", "--run", f"wider_{k}",
+                                                                          "--workers", 1, "--batch", 64, "--block", 16, "--until", 420, minutes=450)]} for k in range(5)},
+    **{f"wider-{name}": {"needs": "Cuda", "steps": [step("record_wider.py", "--judge", judge, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--run", f"wider_{name}", "--precision", "mixed_float16",
+                                                         "--until", u, minutes=u + 20)]} for name, judge, u in (("narrow", NEW, 45), ("wide", WIDE, 60))},
     "wide-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **LATER)},
     "wide-later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),

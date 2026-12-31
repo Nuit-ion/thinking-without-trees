@@ -1,0 +1,321 @@
+"""Thinking on, and asking what else could be played (docs/IMAGINATION.md, "Second thoughts").
+
+chessr/thinking.py goes deeper: a thought starts at one of the dream's last boards, always with the three likeliest moves. But most of what the player still gives away it loses to moves that were never
+pictured. So a thought may also come back to a board where one has already started, and look at the next three moves there. Where to think stays one question: what could change our choice most?
+
+    0  go on: their three likeliest replies, our three likeliest answers to each
+    1  what else could they play? their next three replies, our three likeliest answers to each. Only our favourite can be spoiled by that
+    2  what else could we play? their three likeliest replies again, our next three answers to each. Only a move that is not our favourite can become it by that
+
+The opponent's boards have numbers: 0 to K - 1 after our candidates, then nine for every thought, K + 9 j + 3 r + a after its reply r and our answer a. The dream itself is the first four thoughts, one
+at each of the first four candidates. Only arithmetic on win chances (all ours; NaN: no such board), the same for numpy and jax.numpy: nothing is changed in place.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import numpy as np
+
+DREAM, NINE = 4, 9                                                  # thoughts that are the dream itself; last boards of a thought
+
+
+class Mind(NamedTuple):
+    """All that n positions have pictured so far: B = K + 9 T boards of the opponent's, T thoughts.
+    v, d (n, B), p (n, B, 6): win chance, doubt (0: the game is over), log chances of the six likeliest moves there (NaN: no such move).
+    at, way (n, T): the board where a thought starts (-1: no such thought), and which moves it looks at.
+    v1, d1 (n, T, 3), q (n, T, 3, 6): the same of the boards after its three replies, where we are to move."""
+    v: Any
+    d: Any
+    p: Any
+    at: Any
+    way: Any
+    v1: Any
+    d1: Any
+    q: Any
+
+
+@dataclass(frozen=True)
+class Rule:
+    """own: how much a board's own win chance counts beside what the dream behind it says (more, if the boards behind it are the more doubtful ones). soft: moves of a side that are worse than its best one by
+    so much still count, by their chance to the power `prior`. trust: how much a candidate's log chance counts beside its worth.
+    each: so many thoughts at once. doubt, least: a board is worth thinking about for what it may be off by: the network's doubt times this, but at least so much.
+    theirs, ours: if the best move at a board is one of the next three, it is better than those pictured by about the doubt about that board times this; 0: they are never looked at.
+    share: 0, the next three moves only add to what the first three say; 1, all six are treated alike, so that three bad moves more make their side look worse. enough: too small a gain for a thought."""
+    own: float = 0.124
+    soft: float = 0.0175
+    prior: float = 0.114
+    trust: float = 0.0042
+    each: int = 4
+    doubt: float = 1.53
+    least: float = 0.0264
+    theirs: float = 0.0
+    ours: float = 0.0
+    share: float = 0.0
+    enough: float = 1e-7
+
+
+def read_rule(path) -> tuple:
+    """A rule and how often it thinks on, from a file: {"rule": {...}, "rounds": 4}."""
+    x = json.loads(Path(path).read_text())
+    return Rule(**x["rule"]), int(x["rounds"])
+
+
+def merge(x, dx, p, sign, rule, xp):
+    """The moves of one side as one number, over the last axis: the three likeliest, then the next three. -> its worth, its doubt, how much each move counts. sign: 1 our moves, -1 theirs."""
+    there = ~xp.isnan(x)
+    q = xp.where(there, rule.prior * xp.maximum(p, -30), -xp.inf)
+    top = q.max(-1, keepdims=True)
+    q = xp.exp(q - xp.where(xp.isinf(top), 0, top))
+    y = xp.where(there, sign * x / rule.soft, -xp.inf)
+    best = y.max(-1, keepdims=True)
+    e = q * xp.exp(y - xp.where(xp.isinf(best), 0, best))
+    total, alike = e.sum(-1, keepdims=True), q[..., :3].sum(-1) + rule.share * q[..., 3:].sum(-1)
+    k = e / xp.maximum(total, 1e-30)
+    w = sign * rule.soft * (xp.where(xp.isinf(best), 0, best)[..., 0] + xp.log(xp.maximum(total[..., 0], 1e-30)) - xp.log(xp.maximum(alike, 1e-30)))
+    return xp.where(there.any(-1), w, xp.nan), (k * xp.where(there, dx, 0)).sum(-1), k
+
+
+def with_own(e, de, v, dv, rule, xp):
+    """What the network says about the board itself counts too. Also: how much what is behind the board counts."""
+    a, b, none = rule.own * de ** 2, (1 - rule.own) * dv ** 2, xp.isnan(e)
+    own = a / xp.maximum(a + b, 1e-12)
+    return xp.where(none, v, (1 - own) * e + own * v), xp.where(none, dv, (1 - own) * de + own * dv), xp.where(none, 0.0, 1 - own)
+
+
+class Settled(NamedTuple):
+    """last (n, B): every board of theirs with all that came of thinking about it; the first K are what the candidates are worth. weight (n, B): how much it counts for its candidate, who (n, B).
+    Of the thoughts that go on (way 0), inner (n, T): how much what lies behind the board counts for the candidate; answers (n, T, 3): the same for our boards after its three replies.
+    looked (n, T, 2): has a thought of way 1, of way 2 come back to it? begun (n, B): has a thought started at this board?"""
+    last: Any
+    weight: Any
+    who: Any
+    inner: Any
+    answers: Any
+    looked: Any
+    begun: Any
+
+
+def settle(m: Mind, rule: Rule, xp=np) -> Settled:
+    (n, T), B = m.at.shape, m.v.shape[1]
+    K, row, places = B - NINE * T, xp.arange(n)[:, None], xp.arange(B)
+    groups = [slice(0, DREAM)] + [slice(s, s + rule.each) for s in range(DREAM, T, rule.each)]           # thoughts of a group do not start from each other's boards
+    same = (m.at[:, :, None] == m.at[:, None, :]) & (m.at >= 0)[:, :, None]
+
+    def of_way(k):
+        """For each thought the one of this way that starts at the same board, -1: none (n, T)."""
+        hit = same & (m.way[:, None, :] == k)
+        return xp.where(hit.any(-1), hit.argmax(-1), -1)
+    first, others, more = (of_way(k) for k in range(3))
+
+    def only(j, x):
+        """x (n, T, ...) of the thoughts j (n, G); NaN: no such thought."""
+        return xp.where((j >= 0).reshape(*j.shape, *[1] * (x.ndim - 2)), x[row, xp.maximum(j, 0)], xp.nan)
+
+    def boards(x, j):
+        """x (n, B) at the nine last boards of the thoughts j (n, G) -> (n, G, 3, 3)"""
+        i = K + NINE * xp.maximum(j, 0)[..., None] + xp.arange(NINE)
+        return xp.where((j >= 0)[..., None], x[row[..., None], i], xp.nan).reshape(*j.shape, 3, 3)
+    last, off, said = m.v, m.d, []
+    for g in reversed(groups):                                       # a thought starts at a board that was there before it, so the later ones are settled first
+        at, r, a = m.at[:, g], others[:, g], more[:, g]
+        j = xp.broadcast_to(xp.arange(T)[g], at.shape)
+
+        def six(x):
+            """Of their six replies our six answers each."""
+            other = boards(x, r)
+            return xp.concatenate([xp.concatenate([boards(x, j), boards(x, a)], -1), xp.concatenate([other, xp.full(other.shape, xp.nan, other.dtype)], -1)], -2)
+        e, de, k2 = merge(six(last), six(off), xp.concatenate([m.q[:, g], only(r, m.q)], -2), 1, rule, xp)
+        w, dw, more2 = with_own(e, de, *(xp.concatenate([x[:, g], only(r, x)], -1) for x in (m.v1, m.d1)), rule, xp)
+        e, de, k1 = merge(w, dw, m.p[row, xp.maximum(at, 0)], -1, rule, xp)
+        w, dw, more1 = with_own(e, de, *(x[row, xp.maximum(at, 0)] for x in (m.v, m.d)), rule, xp)
+        here = (places == at[..., None]) & ((at >= 0) & (m.way[:, g] == 0))[..., None]
+        last, off = (xp.where(here.any(1), xp.where(here, y[..., None], 0).sum(1), x) for x, y in ((last, w), (off, dw)))
+        said.append((more1, k1, more2, k2))
+    weight, who = xp.ones((n, K), m.v.dtype), xp.broadcast_to(xp.arange(K)[None], (n, K))
+    inner, ours, theirs = (xp.zeros((n, 0, *s), m.v.dtype) for s in ((), (6,), (6, 6)))
+    for g, (more1, k1, more2, k2) in zip(groups, reversed(said)):
+        at, way, f = xp.maximum(m.at[:, g], 0), m.way[:, g], first[:, g]
+        i = xp.where((m.at[:, g] >= 0) & (way == 0), weight[row, at] * more1, 0)
+        o = i[..., None] * k1 * more2
+        inner, ours, theirs = (xp.concatenate([x, y], 1) for x, y in ((inner, i), (ours, o), (theirs, o[..., None] * k2)))
+        b, way = theirs[row, xp.maximum(f, 0)], way[..., None, None]
+        b = xp.where(way == 0, b[..., :3, :3], xp.where(way == 1, b[..., 3:, :3], b[..., :3, 3:]))
+        weight = xp.concatenate([weight, xp.where((f >= 0)[..., None, None], b, 0).reshape(n, -1)], 1)
+        who = xp.concatenate([who, xp.repeat(who[row, at], NINE, 1)], 1)
+    begun = ((places == m.at[..., None]) & (m.way == 0)[..., None]).any(1)
+    return Settled(last, xp.where(xp.isnan(m.v), 0, weight), who, inner, ours[..., :3], xp.stack([others >= 0, more >= 0], -1), begun)
+
+
+def score(s: Settled, logp, rule: Rule, xp=np):
+    """What we choose by (n, K); -inf: no such candidate."""
+    worth, there = s.last[:, :logp.shape[1]], xp.isfinite(logp)
+    return xp.where(xp.isnan(worth) | ~there, -xp.inf, worth + rule.trust * xp.where(there, logp, 0))
+
+
+def choice(m: Mind, s: Settled, logp, rule: Rule, xp=np):
+    """The same for the choice itself: only a candidate that was thought about, or after which the game is over, may be played."""
+    K = logp.shape[1]
+    return xp.where(s.begun[:, :K] | (m.d[:, :K] == 0), score(s, logp, rule, xp), -xp.inf)
+
+
+def gains(m: Mind, s: Settled, logp, rule: Rule, xp=np):
+    """How much better our choice gets on average if we think ... (n, B) on from a board, (n, T) of their other replies where a thought has started, (n, T) of our other answers there."""
+    (n, T), row, y = m.at.shape, xp.arange(len(logp))[:, None], score(s, logp, rule, xp)
+    K = y.shape[1]
+    rival = xp.stack([xp.concatenate([y[:, :c], y[:, c + 1:]], 1).max(-1) for c in range(K)], 1)         # the best of the others
+    both = xp.isfinite(y) & xp.isfinite(rival)
+    gap = xp.where(both, xp.abs(xp.where(both, y, 0) - xp.where(both, rival, 0)), xp.inf)
+    wide = xp.maximum(0.5513 * s.weight * xp.maximum(rule.doubt * xp.where(xp.isnan(m.d), 0, m.d), rule.least), 1e-9)               # as for a logistic distribution
+    on = wide * xp.log1p(xp.exp(-gap[row, s.who] / wide))
+    at, leads = xp.maximum(m.at, 0), (m.at >= 0) & (m.way == 0)
+    c = s.who[row, at]
+    best, far = xp.argmax(y, 1)[:, None] == c, gap[row, c]
+
+    def chance(p):
+        """That the best move is one of the next three."""
+        return xp.where(xp.isnan(p[..., 3:]), 0, xp.exp(xp.where(xp.isnan(p[..., 3:]), 0, p[..., 3:]))).sum(-1)
+
+    def one_way(p, size, far):
+        """The change goes one way only and is about `size` if there is one: an exponential distribution."""
+        size = xp.maximum(size, 1e-9)
+        return chance(p) * size * xp.exp(-far / size)
+    d, d1 = (xp.where(xp.isnan(x), 0, x) for x in (m.d[row, at], m.d1))
+    theirs = xp.where(leads & best & ~s.looked[..., 0], one_way(m.p[row, at], rule.theirs * s.inner * d, far), 0)
+    ours = xp.where(leads & ~best & ~s.looked[..., 1], one_way(m.q, rule.ours * s.answers * d1, far[..., None]).sum(-1), 0)
+    free = (m.d > 0) & xp.isfinite(m.p[..., 0]) & ~s.begun
+    return xp.where(free, on, 0), theirs if rule.theirs else theirs * 0, ours if rule.ours else ours * 0
+
+
+def pick(m: Mind, s: Settled, logp, rule: Rule, xp=np, can=None):
+    """Where to think next: the boards (n, each), -1: nowhere, and in which way. can: the same three as `gains`, false: not possible (not recorded)."""
+    g = gains(m, s, logp, rule, xp)
+    if can is not None:
+        g = [xp.where(c, x, 0) for c, x in zip(can, g)]
+    g, (T, B) = xp.concatenate(g, 1), (m.at.shape[1], m.v.shape[1])
+    order = xp.argsort(-g, 1)[:, :rule.each]
+    some, row = xp.take_along_axis(g, order, 1) > rule.enough, xp.arange(len(g))[:, None]
+    way = xp.where(order < B, 0, xp.where(order < B + T, 1, 2))
+    at = xp.where(order < B, order, m.at[row, xp.maximum(order - B, 0) % T])
+    return xp.where(some, at, -1), xp.where(some, way, 0)
+
+
+# ------------------------------------------------------------------ inside the player
+def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
+    """Think `rounds` times, each time `rule.each` thoughts at once; compiled once, as one loop. dream: the first four thoughts. z (n, K + 36, ...): what `see` needs to go on from their boards, moves (n, K + 36, 6): the
+    six likeliest there. see(z, moves, k): the boards after these moves, k rows for each position, one position after the other: the same two things, the log chances of the six (NaN: no such move, or the
+    game is over), win chance of the side to move there, doubt (0: the game is over). -> how things stand in the end (Settled), all that was pictured (Mind)."""
+    import jax
+    import jax.numpy as jnp
+    if not rounds:
+        return settle(dream, rule, jnp), dream
+    n, G = logp.shape[0], rule.each
+    row, T, K = jnp.arange(n)[:, None], DREAM + rounds * G, dream.v.shape[1] - NINE * DREAM
+
+    def longer(x, to, fill):
+        return jnp.concatenate([x, jnp.full((n, to - x.shape[1], *x.shape[2:]), fill, x.dtype)], 1)
+    whole = Mind(*(longer(getattr(dream, k), K + NINE * T if k in "vdp" else T, {"at": -1, "way": 0}.get(k, jnp.nan)) for k in Mind._fields))
+    start = jax.tree.map(lambda x: jnp.where(jnp.isnan(logp[0, 0]), x, x), (whole, jax.tree.map(lambda x: longer(x, K + NINE * T, 0), z), longer(moves, K + NINE * T, 0)))     # x either way: see chessr/thinking.py, go_on
+
+    def once(state, r):
+        m, z, moves = state
+        at, way = pick(m, settle(m, rule, jnp), logp, rule, jnp)
+
+        def after(z, moves, p, next3, ours):
+            """z (N, ...), six moves there and their log chances (N, 6): the boards after three of them, (3 N, ...)."""
+            i = jnp.where(next3, 3, 0)[:, None] + jnp.arange(3)
+            m3, there = jnp.take_along_axis(moves, i, 1).reshape(-1), jnp.isfinite(jnp.take_along_axis(p, i, 1)).reshape(-1)
+            z, moves, p, v, d = see(jax.tree.map(lambda x: jnp.repeat(x, 3, 0), z), m3, len(m3) // n)
+            return z, moves, jnp.where((there & (d > 0))[:, None], p, jnp.nan), jnp.where(there, v if ours else 1 - v, jnp.nan), jnp.where(there, d, jnp.nan)
+        here = jax.tree.map(lambda x: x[row, jnp.maximum(at, 0)].reshape(n * G, *x.shape[2:]), (z, moves, m.p))
+        way0 = way.reshape(-1)
+        z1, m1, q, v1, d1 = after(here[0], here[1], jnp.where((at >= 0).reshape(-1, 1), here[2], jnp.nan), way0 == 1, True)
+        z2, m2, p2, v2, d2 = after(z1, m1, q, jnp.repeat(way0 == 2, 3), False)
+
+        def put(x, y, wide):
+            """y's rows, `wide` for every thought, at the places of this round's thoughts."""
+            return jax.lax.dynamic_update_slice_in_dim(x, y.reshape(n, G * wide, *x.shape[2:]).astype(x.dtype), (K if wide > 1 else 0) + wide * (DREAM + G * r), 1)
+        m = Mind(put(m.v, v2, NINE), put(m.d, d2, NINE), put(m.p, p2, NINE), put(m.at, at, 1), put(m.way, way, 1), put(m.v1, v1, 1), put(m.d1, d1, 1), put(m.q, q, 1))
+        return (m, jax.tree.map(lambda x, y: put(x, y, NINE), z, z2), put(moves, m2, NINE)), None
+    (m, _, _), _ = jax.lax.scan(once, start, jnp.arange(rounds))
+    return settle(m, rule, jnp), m
+
+
+# ------------------------------------------------------------------ trying rules on recorded dreams
+class Record:
+    """What n positions pictured when they thought almost everywhere (scripts/record_wider.py). x: v0 d0 (n, K), p0 (n, K, 6) of the candidates' boards; of the thoughts, in the order they were recorded,
+    at way (n, T), w1 e1 (n, T, 3), q1 (n, T, 3, 6) after their replies, w2 e2 (n, T, 3, 3), p2 (n, T, 3, 3, 6) after our answers; numbered as above. The first four are the dream. more(rows, slots, boards,
+    ways): thinks there and writes it down; None: only what is recorded can be thought."""
+
+    def __init__(self, x: dict, more=None):
+        (n, T), self.K = x["at"].shape, x["v0"].shape[1]
+        self.x, self.more, self.n, self.missed = x, more, n, None
+        self.starts = np.full((n, self.K + NINE * T, 3), -1, np.int32)                    # board, way -> the thought
+        i, k = np.nonzero(x["at"] >= 0)
+        self.starts[i, x["at"][i, k], x["way"][i, k]] = k
+
+    def known(self, names, way):
+        """The thoughts of this way at these boards (n, any), -1: not recorded."""
+        return np.where(names >= 0, self.starts[np.arange(self.n)[:, None], np.maximum(names, 0), way], -1)
+
+    def ready(self, names, way):
+        """Think about these boards (n, any) where nobody did yet."""
+        rows, j = np.nonzero((names >= 0) & (self.known(names, way) < 0))
+        if len(rows):
+            boards, ways, at = names[rows, j], np.broadcast_to(way, names.shape)[rows, j], self.x["at"]
+            slots = (at >= 0).sum(1)[rows] + np.arange(len(rows)) - np.searchsorted(rows, rows)
+            at[rows, slots], self.x["way"][rows, slots], self.starts[rows, boards, ways] = boards, ways, slots
+            self.more(rows, slots, boards, ways)
+
+
+def loops(rec: Record, rule: Rule, rounds: int):
+    """Think `rounds` times the way the rule says; each time, the dream itself first: how things stand (Settled), how many boards each position has cost, all that was pictured (Mind)."""
+    n, K, x, row = rec.n, rec.K, rec.x, np.arange(rec.n)[:, None]
+    names = np.tile(np.arange(K), (n, 1))                                                   # what the record calls our boards
+    m = Mind(x["v0"], x["d0"], x["p0"], np.zeros((n, 0), int), np.zeros((n, 0), int), *(np.zeros((n, 0, *s)) for s in ((3,), (3,), (3, 6))))
+    at, boards = np.where((x["d0"] > 0) & np.isfinite(x["p0"][..., 0]), np.arange(K), -1)[:, :DREAM], 1 + np.isfinite(x["v0"]).sum(1)
+    way = np.zeros(at.shape, int)
+    for r in range(rounds + 1):
+        calls = np.where(at >= 0, names[row, np.maximum(at, 0)], -1)
+        if rec.more:
+            rec.ready(calls, way)
+        k = rec.known(calls, way)
+        assert ((k >= 0) == (at >= 0)).all()
+
+        def of(name):
+            y = x[name][row, np.maximum(k, 0)]
+            return np.where((k >= 0).reshape(*k.shape, *[1] * (y.ndim - 2)), y, np.nan)
+        last = [np.concatenate([old, of(new).reshape(n, -1, *old.shape[2:])], 1) for old, new in ((m.v, "w2"), (m.d, "e2"), (m.p, "p2"))]
+        m = Mind(*last, *(np.concatenate([old, new], 1) for old, new in ((m.at, at), (m.way, way), (m.v1, of("w1")), (m.d1, of("e1")), (m.q, of("q1")))))
+        names = np.concatenate([names, np.where((k >= 0)[..., None], K + NINE * k[..., None] + np.arange(NINE), -1).reshape(n, -1)], 1)
+        boards = boards + np.isfinite(of("w1")).sum((1, 2)) + np.isfinite(of("w2")).sum((1, 2, 3))
+        s = settle(m, rule)
+        yield s, boards.copy(), m
+        if r == rounds:
+            return
+        start = np.where(m.at >= 0, names[row, np.maximum(m.at, 0)], -1)
+        can = None if rec.more else (rec.known(names, 0) >= 0, rec.known(start, 1) >= 0, rec.known(start, 2) >= 0)
+        if rec.missed is not None:                                                         # how often would it have liked to think where the record does not go on?
+            a, w = pick(m, s, x["logp"], rule)
+            rec.missed += int(((a >= 0) & (rec.known(np.where(a >= 0, names[row, np.maximum(a, 0)], -1), w) < 0)).sum())
+        at, way = pick(m, s, x["logp"], rule, can=can)
+
+
+CHANCES, LOGS = ("v0", "d0", "w1", "e1", "w2", "e2", "root_v", "root_d", "sf"), ("p0", "q1", "p2")
+
+
+def packed(x: dict) -> dict:
+    """Two bytes for every number: chances in steps of 1/65534, 65535: nothing there."""
+    out = dict(x)
+    for k in CHANCES:
+        out[k] = np.where(np.isnan(x[k]), 65535, np.rint(np.nan_to_num(x[k]) * 65534)).astype(np.uint16)
+    return out | {k: x[k].astype(np.float16) for k in LOGS} | {"at": x["at"].astype(np.int16), "way": x["way"].astype(np.int8)}
+
+
+def unpacked(x: dict) -> dict:
+    out = {k: np.asarray(v) for k, v in x.items()}
+    for k in CHANCES:
+        out[k] = np.where(out[k] == 65535, np.nan, out[k] / np.float32(65534)).astype(np.float32)
+    return out | {k: out[k].astype(np.float32) for k in LOGS} | {"at": out["at"].astype(np.int64), "way": out["way"].astype(np.int64)}

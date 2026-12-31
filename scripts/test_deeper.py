@@ -173,9 +173,9 @@ def search(a, bs, tops, logp, first, look, say) -> dict:
     return out
 
 
-def share_out(script, a, out):
+def share_out(script, a, out, given=None):
     """A process for each part, those among the graphics cards. The positions are loaded once, here: every process loading all that was ever valued was more than the memory holds."""
-    np.savez(out / "positions.npz", **positions(a))
+    np.savez(out / "positions.npz", **(given or positions(a)))
     try:
         cards = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("GPU ")
     except OSError:
