@@ -1601,6 +1601,8 @@ that board, times a number to be found), times how much this board counts for th
 
 - At least 0.05 less given away, the whole interval above 0, and not more on the 2,000 fresh positions: passed. Then 1,000 games between the two (plan `second-match`), and it is the new way of thinking if the whole interval is above 0.
 - If the best rule in the replay is not even 0.03 better than today's on the openings to try on, it is not built in.
+- Two of the four searches look for rules with 32 thoughts, because thinking longer may pay again when thoughts can come back. If the best of these gives away at least 0.05 less than the best one with 16 on the openings to try on, it is measured in the player as well, against
+  the one with 16 thoughts, and is only used if it gives away at least 0.05 less there too, the whole interval above 0: it costs nearly twice as many boards.
 
 **And could it think of the right move in the first place? (an experiment, written before its numbers are there)** The lesson so far says "Stockfish plays this move" and counts every board the same, although on most boards it hardly matters which move is missed. On the 6,000
 boards above, 72% of the damage is done where the board turns out better for the side to move than the network had thought. So a lesson could count boards by that surprise. [KataGo](https://github.com/lightvector/KataGo/blob/master/docs/KataGoMethods.md) does so for its "optimistic
