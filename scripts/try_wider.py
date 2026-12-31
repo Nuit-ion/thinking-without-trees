@@ -2,6 +2,7 @@
 
     python scripts/try_wider.py data/runs/wider_narrow,data/runs/wider_wide          the rules in KNOWN, on the openings to try on
     python scripts/try_wider.py ... --search 60 --out found.json                     changes the rule of today a little, then the best ones found, again and again
+    python scripts/try_wider.py ... --search 60 --rounds 8 --out found.json          the same for thinking twice as long
     python scripts/try_wider.py ... --confirm found.json                             the best one found, once, on the openings that were kept back
 
 A rule is judged by what the move it chooses gives away per 100 moves, among 4 moves whose values Stockfish has said, against today's rule with as many thoughts. Several records (other networks): the
@@ -109,17 +110,17 @@ def changed(r, rng):
     return replace(r, **{k: new[k] for k in some})
 
 
-def search(crew, minutes, seed, start):
+def search(crew, minutes, seed, start, rounds=ROUNDS):
     """Rules on a quarter of the positions, the better half of them on all; the best six are changed a little, again and again."""
     rng, t0, found, tried = np.random.default_rng(seed), time.time(), [], 0
     while time.time() - t0 < 60 * minutes:
         rule = list(start)[tried] if tried < len(start) else changed(sorted(found, key=lambda f: f[0])[int(rng.integers(min(6, len(found))))][1], rng)
-        lost = crew.judge(rule, 4)[0][-1].mean()
+        lost = crew.judge(rule, 4, rounds)[0][-1].mean()
         tried += 1
         quick = sorted(f[2] for f in found)
         if len(quick) >= 6 and lost > quick[len(quick) // 2]:
             continue
-        got = crew.judge(rule)
+        got = crew.judge(rule, 0, rounds)
         found.append((float(got[0][-1].mean()), rule, float(lost), float(got[1][-1].mean())))
         if found[-1][0] == min(f[0] for f in found):
             print(f"[{(time.time() - t0) / 60:.1f} min] {tried} tried: {found[-1][0]:.3f} with {found[-1][3]:.0f} boards, {rule}", flush=True)
@@ -147,15 +148,16 @@ def main():
         print(best)
         line("the best one found", crew.judge(best, 0, a.rounds), today, a.rounds)
     elif a.search:
-        found = search(crew, a.search, a.seed, [TODAY, *KNOWN.values()])
+        found = search(crew, a.search, a.seed, [TODAY, *KNOWN.values()], a.rounds)
         if a.out:
             Path(a.out).parent.mkdir(parents=True, exist_ok=True)
             Path(a.out).write_text(json.dumps([{"gives away": f[0], "boards": f[3], "rule": asdict(f[1])} for f in found], indent=1))
-        line("today, twice as long", crew.judge(TODAY, 0, 2 * a.rounds), today, 2 * a.rounds)          # does it pay to think longer, if thoughts may also come back?
+        other = 2 * a.rounds if a.rounds <= ROUNDS else a.rounds // 2                                  # does it pay to think longer, if thoughts may also come back?
+        line("today", crew.judge(TODAY, 0, other), today, other)
         for f in found[:5]:
             print(f[1])
             line("", crew.judge(f[1], 0, a.rounds), today, a.rounds)
-            line("twice as long", crew.judge(f[1], 0, 2 * a.rounds), today, 2 * a.rounds)
+            line("", crew.judge(f[1], 0, other), today, other)
     else:
         for name, rule in KNOWN.items():
             line(name, crew.judge(rule, 0, a.rounds), today, a.rounds)
