@@ -66,7 +66,8 @@ def test_the_copies_begin_as_the_network_and_boards_count_as_they_should():
     b["best"] = np.where(np.isfinite(b["value"]), moves[:, :, 0, 2], -1).astype(np.int16)              # let the third move be the answer: its log chance is known here
     ok = b["best"] >= 0
     better = np.where(ok, np.maximum(b["value"] - v, 0), 0)
-    w = {"plain": ok * 1.0, "doubt": ok * d ** 2, "surprise": better, "odds": np.minimum(better / d, 3), "missed": np.where(ok & np.isfinite(b["missed"]), b["missed"], 0)}
+    w = {"plain": ok * 1.0, "doubt": ok * d ** 2, "surprise": better, "odds": np.minimum(better / d, 3), "optimist": ok / (1 + np.exp(-3 * (np.where(ok, b["value"] - v, 0) / d - 1.5))),
+         "missed": np.where(ok & np.isfinite(b["missed"]), b["missed"], 0)}
     assert len({k for k in KINDS if w[k].sum() > 0}) == len(KINDS)
     off = [np.asarray(C.learn(b, 2e-3)) for _ in range(12)]
     np.testing.assert_allclose(off[0], [-(w[k] * np.where(ok, lp[:, :, 0, 2], 0)).sum() / w[k].sum() for k in KINDS], rtol=2e-3)

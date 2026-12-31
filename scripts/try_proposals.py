@@ -11,6 +11,8 @@ boards it does not matter much which move is missed. So every copy sees the same
     doubt      by the square of the network's doubt about who is winning
     surprise   by how much better the board is for the side to move than the network thinks: there must be a move that it does not see
     odds       the same, but measured in doubts, three at most
+    optimist   only boards that are more than about one and a half doubts better: as KataGo weighs the lessons of its "optimistic policy"
+               (https://github.com/lightvector/KataGo/blob/master/docs/KataGoMethods.md)
     missed     by what it cost that the best move was not among those that the dream had looked at, where that is known (3 of a position's 11 boards)
 
 What counts in the end is what is given away per 100 boards if only a copy's three likeliest moves are looked at, on openings that nobody learned from.
@@ -36,7 +38,7 @@ from chessr import encoding as enc, paths  # noqa: E402
 from chessr.baselearn import BOARDS, FLIP, FLIP_MOVE, GROUPS  # noqa: E402
 
 T0 = time.time()
-KINDS = ("plain", "doubt", "surprise", "odds", "missed")
+KINDS = ("plain", "doubt", "surprise", "odds", "optimist", "missed")
 FOLLOWED = 6                                                        # so many of a copy's likeliest moves are written down
 
 
@@ -114,7 +116,8 @@ class Copies:
         def counts(value, v, d, missed):
             """How much every board counts for every copy (copies, boards)."""
             better = jnp.maximum(value - v, 0)
-            by_kind = {"plain": jnp.ones_like(v), "doubt": d ** 2, "surprise": better, "odds": jnp.minimum(better / jnp.maximum(d, 1e-3), 3), "missed": jnp.where(jnp.isnan(missed), 0, missed)}
+            by_kind = {"plain": jnp.ones_like(v), "doubt": d ** 2, "surprise": better, "odds": jnp.minimum(better / jnp.maximum(d, 1e-3), 3),
+                       "optimist": jax.nn.sigmoid(3 * ((value - v) / jnp.maximum(d, 1e-3) - 1.5)), "missed": jnp.where(jnp.isnan(missed), 0, missed)}
             return jnp.stack([by_kind[k] for k in kinds])
 
         def total(x):

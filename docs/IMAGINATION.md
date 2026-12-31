@@ -1603,9 +1603,10 @@ that board, times a number to be found), times how much this board counts for th
 - If the best rule in the replay is not even 0.03 better than today's on the openings to try on, it is not built in.
 
 **And could it think of the right move in the first place? (an experiment, written before its numbers are there)** The lesson so far says "Stockfish plays this move" and counts every board the same, although on most boards it hardly matters which move is missed. On the 6,000
-boards above, 72% of the damage is done where the board turns out better for the side to move than the network had thought. That is what KataGo calls being surprised, and it is something to weigh a lesson by. So the network stays as it is, and only copies of its last layer, the
-one that scores moves, learn on (`scripts/try_proposals.py`, plan `proposals`, 25 minutes on the graphics cards): on the same boards of our own dreams with the same answers, one counting all boards the same, the others by doubt, by surprise, by surprise in doubts, or by what
-the missing move had cost. Then Stockfish (20,000 nodes) says what the moves are worth that they propose, on 4,000 positions of openings that nobody has learned from:
+boards above, 72% of the damage is done where the board turns out better for the side to move than the network had thought. So a lesson could count boards by that surprise. [KataGo](https://github.com/lightvector/KataGo/blob/master/docs/KataGoMethods.md) does so for its "optimistic
+policy": an extra head for moves, taught on positions weighted by how much better things soon went than forecast, measured in the error the forecast itself expected; they put it at 40 to 90 Elo. Here the network stays as it is, and only copies of its last layer, the one that scores
+moves, learn on (`scripts/try_proposals.py`, plan `proposals`, 25 minutes on the graphics cards): on the same boards of our own dreams with the same answers, one counting all boards the same, the others by doubt, by surprise, by surprise in doubts, as KataGo does, or by what the
+missing move had cost. Then Stockfish (20,000 nodes) says what the moves are worth that they propose, on 4,000 positions of openings that nobody has learned from:
 
 - If the three moves of one of the copies, or the network's first two and one of a copy, give away at least a quarter less per 100 boards than the network's own three, the whole interval above 0, the next lesson on the TPU gets this way of counting.
 - If not, the last layer alone cannot do it, and nothing is changed without another trial.
