@@ -45,6 +45,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "wide-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wins"]}),
     "more-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),                    # the same after the second night
     "more-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),
+    **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards"]}) for p, m, limit in (("think-mark", "gpu", 160), ("think-match", "gpu", 240), ("think-small", "cpu", 120))},
     "wide-later-small": ("cpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-small"]}),
     "wins-cards": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}),
     "later-small": ("cpu", 200, {"sets": [OLD], "from": VALUED + [ME + "small"]}),

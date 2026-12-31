@@ -141,6 +141,19 @@ PLANS = {
         *play("mixed_bfloat16", 80, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4])]},
 }
 
+# step 10: today's best player against itself, thinking on where configs/think.json says; first on positions, then in a match
+MINE = f"{data}/runs/school_wins/best.npz"
+
+
+def think(precision, mark, match, minutes):
+    return ([step("test_school.py", "--think", f"{root}/configs/think.json", "--least", 0.15, "--today", NEW, "--planner", MINE, "--run", "think_mark", "--practice", given, "--precision", precision, *mark, minutes=minutes[0])],
+            [step("duel_planners.py", "--name", "think_vs_best", "--new", f"none={MINE}", "--old", f"none={MINE}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
+                  "--think", f"{root}/configs/think.json", *DREAM, "--precision", precision, *match, minutes=minutes[1])])
+
+
+PLANS["think-mark"], PLANS["think-match"] = ({"needs": "Cuda", "steps": s} for s in think("mixed_float16", [], CARDS, (150, 230)))
+PLANS["think-small"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": sum(think("mixed_bfloat16", ["--n", 16, "--n-held-out", 32, "--batch", 16], [*TINY, "--n-openings", 4], (60, 110)), [])}
+
 
 PLANS["wins"] = PLANS["wide"]                                              # under this name the job is waiting for the TPU
 
