@@ -68,8 +68,11 @@ class Rule:
 
 
 def read_rule(path) -> tuple:
-    """A rule and how often it thinks on, from a file: {"rule": {...}, "rounds": 8}."""
+    """A rule and how often it thinks on, from a file: {"rule": {...}, "rounds": 8}. A rule that says how much their other moves count (`theirs`) is one of chessr/wider.py."""
     x = json.loads(Path(path).read_text())
+    if "theirs" in x["rule"]:
+        from . import wider
+        return wider.Rule(**x["rule"]), int(x["rounds"])
     return Rule(**x["rule"]), int(x["rounds"])
 
 

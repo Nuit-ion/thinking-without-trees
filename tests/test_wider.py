@@ -310,3 +310,11 @@ def test_two_cards_think_as_one():
     here = os.path.dirname(os.path.abspath(__file__))
     env = {**os.environ, "XLA_FLAGS": "--xla_force_host_platform_device_count=2", "JAX_PLATFORMS": "cpu", "PYTHONPATH": os.path.dirname(here), "KERAS_BACKEND": "jax"}
     subprocess.run([sys.executable, "-c", TWO_CARDS.format(tests=here)], env=env, check=True, stdin=subprocess.DEVNULL, timeout=300)
+
+
+def test_a_file_says_which_way_to_think(tmp_path):
+    f = tmp_path / "rule.json"
+    f.write_text('{"rule": {"own": 0.2, "theirs": 0.7, "ours": 0.4, "share": 0.1}, "rounds": 6}')
+    assert thinking.read_rule(f) == (Rule(own=0.2, theirs=0.7, ours=0.4, share=0.1), 6)
+    f.write_text('{"rule": {"own": 0.2, "look": "doubt"}, "rounds": 4}')
+    assert thinking.read_rule(f) == (thinking.Rule(own=0.2, look="doubt"), 4)

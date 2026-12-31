@@ -91,13 +91,13 @@ class DreamLearner:
         related: do the second judge's blocks know how squares lie to each other (step 8)? None: as its file says. True: also if it has no use for
         it, so that it can be exchanged for one that has (`other`). related_judge: the first judge has them, all zero (chessr/schoollearn.py).
         wide, wide_judge: the same for a judge twice as wide (step 9).
-        think: None, or (rule, rounds): `tree` thinks on from its last boards so many times (chessr/thinking.py)."""
+        think: None, or (rule, rounds): `tree` thinks on from its last boards so many times (chessr/thinking.py), or also comes back to a board for other moves (chessr/wider.py)."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
         from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
-        from . import thinking
+        from . import thinking, wider
         from .dreamer import build_check
         from .imagine import build_read, build_step, has_relations, is_wide, judge_arrays, load_rules, split
         from .rl import load_for_rl
@@ -275,6 +275,7 @@ class DreamLearner:
             top, slot = jax.lax.top_k(lp, L)
             ok, mv = jnp.isfinite(top), jnp.take_along_axis(legal, slot, 1).astype(jnp.int32)
             z, lg, v1, over1, n_legal, h, (f1, d1, e1) = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
+            z1, lg1 = z, lg
             _, rr = jax.lax.top_k(lg, R)
             p2 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), rr, 1).reshape(-1)
             real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(R) < n_legal[:, None])
@@ -289,9 +290,12 @@ class DreamLearner:
             if think is not None:                                                  # the last boards get the win chances that come of thinking on from them
                 assert (L, R, A) == (thinking.C, thinking.R, thinking.A)
 
+                second = isinstance(think[0], wider.Rule)                          # does it also come back to a board, for the next three moves there?
+                M = 2 * R if second else R
+
                 def likeliest(lg, count, over):
-                    p, first = jax.lax.top_k(jax.nn.log_softmax(lg, -1), R)
-                    return first, jnp.where((jnp.arange(R) < count[:, None]) & ~over[:, None], p, jnp.nan)
+                    p, first = jax.lax.top_k(jax.nn.log_softmax(lg, -1), M)
+                    return first, jnp.where((jnp.arange(M) < count[:, None]) & ~over[:, None], p, jnp.nan)
 
                 def look(z, mv, k):
                     z, lg, v, over, count, _, (_, _, e) = see(z, mv, rep(twice, k), alone=True)       # the second judge leads; what the first one thinks of a thought nobody asks
@@ -303,8 +307,19 @@ class DreamLearner:
                 V1, D1, P1 = level(there2, (L, R), b, e2, p2)
                 V2, D2, P2 = level(there3, (L, R, A), d, e3, p3)
                 first, p = likeliest(lg3, n_last, over3 | ~there3.reshape(-1))
-                last = {"z": z.reshape(n, L * R * A, *z.shape[1:]), "moves": first.reshape(n, L * R * A, R), "p": p.reshape(n, L * R * A, R)}
-                thought, _ = thinking.go_on(thinking.Dream(V0, V1, V2, D0, D1, D2, P1, P2), jnp.where(ok, top, -jnp.inf), last, look, *think)
+                if second:
+                    first1, p1 = likeliest(lg1, n_legal, over1 | ~ok.reshape(-1))
+                    _, own = likeliest(lg, n_own, over2 | ~there2)
+
+                    def theirs(*x):                                                # after the candidates, then after our answers
+                        return jnp.concatenate([y.reshape(n, -1, *y.shape[1:]) for y in x], 1)
+                    dreamt = wider.Mind(jnp.concatenate([V0, V2.reshape(n, -1)], 1), jnp.concatenate([D0, D2.reshape(n, -1)], 1), theirs(p1, p), jnp.where(jnp.isfinite(p1[:, 0]).reshape(n, L), jnp.arange(L), -1),
+                                        jnp.zeros((n, L), jnp.int32), V1, D1, own.reshape(n, L, R, M))
+                    settled, _ = wider.go_on(dreamt, jnp.where(ok, top, -jnp.inf), theirs(z1, z), theirs(first1, first), look, *think)
+                    thought = thinking.Settled(settled.last[:, :L], settled.last[:, L:], None)
+                else:
+                    last = {"z": z.reshape(n, L * R * A, *z.shape[1:]), "moves": first.reshape(n, L * R * A, R), "p": p.reshape(n, L * R * A, R)}
+                    thought, _ = thinking.go_on(thinking.Dream(V0, V1, V2, D0, D1, D2, P1, P2), jnp.where(ok, top, -jnp.inf), last, look, *think)
                 d = jnp.where(there3, thought.last[:, :L * R * A].reshape(d.shape), d)
             c = jnp.where(over2, v2, jnp.where(there3, d, -jnp.inf).max(-1))
             end = jnp.where(there2, c, jnp.inf).reshape(n * L, R).min(-1)

@@ -3,6 +3,7 @@
     python scripts/test_school.py --new school=data/runs/school/school.npz --precision mixed_float16
     python scripts/test_school.py --new wide=data/runs/wide/school.npz --today data/runs/school/school.npz --planner data/runs/school_wins/best.npz --run wide ...
     python scripts/test_school.py --think configs/think.json --least 0.15 ...          step 10: no new network, today's dream goes on where it matters
+    python scripts/test_school.py --think configs/second.json --today-thinks configs/think.json --least 0.05 ...          it does so already, and now also asks what else could be played
 
 As scripts/test_base.py: the simple rule chooses on today's dream (4 candidates, 3 replies, 3 answers), once with the network of today's best player, once
 with each new one; both are judge and name the moves. Positions: the 20,000 of the openings that were kept out of the lessons, they decide the mark; and the 2,000 of
@@ -43,6 +44,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--new", default="", help="name=weights, several: a=...,b=...")
     ap.add_argument("--think", help="a rule for thinking on (chessr/thinking.py): every network also with a dream that goes on, `today` too")
+    ap.add_argument("--today-thinks", help="with --think: the rule by which `today` thinks on already")
     ap.add_argument("--today", default=str(paths.RUNS / "practised/winner.npz"))
     ap.add_argument("--run", default="school", help="where the result goes")
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
@@ -73,7 +75,8 @@ def main():
     def dreamer(think=None):
         return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, **room_for(a.today, *files.values()))
     think = read_rule(a.think) if a.think else None
-    m, goes_on = dreamer(), dreamer(think) if think else None
+    now = read_rule(a.today_thinks) if a.today_thinks else None
+    m, goes_on = dreamer(now), dreamer(think) if think else None
     if a.precision != "float32":                                             # only the dream
         keras.config.set_dtype_policy("float32")
     planner, z = Plan(0, replies=3, answers=3), np.load(a.planner)
@@ -93,7 +96,7 @@ def main():
         z = m.net(fz, "step", [jnp.repeat(m.net(fz, "encode", tokens.astype(jnp.int32)), 4, 0), jnp.maximum(moves, 0).reshape(-1)])
         v = m.net(fz, "valuer", [z, jnp.zeros((z.shape[0], enc.N_MOVES), jnp.float32)])["value"]
         return 1 - m.wp(v.astype(jnp.float32)).reshape(-1, 4)
-    glance, plain = m.split(glance, 1), chooser(m)
+    glance, plain = m.split(glance, 1), chooser(m, now[0].trust if now else 0.02)
     sets, got, seen = positions(a.check, a.practice, a.n, a.n_held_out), {}, {}
     players = {"today": (m.fz, plain), **{k: (m.other(f, True), plain) for k, f in files.items()}}
     if goes_on:
