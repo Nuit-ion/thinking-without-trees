@@ -33,7 +33,9 @@ class PlanLearner:
         import jax.numpy as jnp
         import keras
         self._jax, self.arms, self.names = jax, arms, list(arms)
-        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer, replies=replies, answers=answers, rules=rules, lead=lead, related=related, wide=wide, think=think)
+        plain_rules = all(str(path).startswith("rule:") for _, _, path in arms.values())                   # then nobody needs the first judge's eyes, if the second one leads
+        self.m = m = DreamLearner(base, imagination, precision, seed=seed, valuer=valuer, replies=replies, answers=answers, rules=rules, lead=lead, related=related, wide=wide, think=think,
+                                  eyes=not (plain_rules and lead and valuer is not None))
         if precision != "float32":                                    # only the dream: learning in half precision loses small gradients
             keras.config.set_dtype_policy("float32")
         keys = KEYS + (("line",) if answers > 1 else ())
@@ -85,12 +87,17 @@ class PlanLearner:
             x = m.tree(tv, fz, tokens, legal, twice)
             feat, res = x.pop("feat"), []
             x.pop("replies"), x.pop("best")
-            for n in self.names:
-                y = {**{k: x[k] for k in keys if k != "seen"}, "seen": self._read(n, ps[n], feat)}
-                lp, new, c = think(n, ps[n], y, notes)
-                res.append((lp, new, c, y["seen"]))
             row = jnp.arange(len(tokens))
-            lp, new, c, seen = (v[0] if len(v) == 1 else jnp.stack(v)[arm, row] for v in zip(*res))
+            if self.m.eyes:
+                for n in self.names:
+                    y = {**{k: x[k] for k in keys if k != "seen"}, "seen": self._read(n, ps[n], feat)}
+                    lp, new, c = think(n, ps[n], y, notes)
+                    res.append((lp, new, c, y["seen"]))
+                lp, new, c, seen = (v[0] if len(v) == 1 else jnp.stack(v)[arm, row] for v in zip(*res))
+            else:                                                                       # nobody plans: the rule by itself, as `plain` planners would choose, but from as many moves as it looks at
+                trust = jnp.asarray([float(str(path).split(":")[1]) for _, _, path in arms.values()])[arm][:, None]
+                lp = jax.nn.log_softmax(jnp.where(x["ok"], (x["q"] + trust * x["logp"]) / 0.02 / temperature, -jnp.inf), -1)
+                new, c, seen = notes, jnp.zeros(len(tokens)), jnp.zeros((len(tokens), 0))
             k = jnp.where(greedy, lp.argmax(-1), jax.random.categorical(key, lp, axis=-1))
             out = {"seen": seen.astype(jnp.float16), "value": x["value"], "there": x["there"], "over": x["over"],
                    "logp": x["logp"], "q": x["q"], "ok": x["ok"]}

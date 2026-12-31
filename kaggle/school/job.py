@@ -68,10 +68,19 @@ def made_by(job):
 
 AGAIN = ["--run", "wide_more", "--wide", "--start", WIDE, "--earlier", f"{made_by('chessr-school-lesson')}:back,{made_by('chessr-school-wins')}", "--often", 1]
 SATURDAY, HOURS_LEFT = 1798848000, 2.7
+
+
+def taught_by(teacher):
+    """The folders with this teacher's answers, of all the machines on which Stockfish has looked again."""
+    return ",".join(sorted(glob.glob(f"{given}/**/data/teachers/{teacher}", recursive=True))) or f"{given}/nothing"
+
+
+PUPIL = ["--gigabytes", 0, "--only-earlier", "--workers", 0, "--shape", "28,18,96", "--lr", 1e-4, "--warmup", 300, "--readers", 4, "--n-shards", 24, "--room", 3_000_000, "--room-old", 3_000_000, "--look", 512, "--checks", 8]
+PUPILS = [f"short={data}/runs/pupil_short/last.npz", f"long={data}/runs/pupil_long/last.npz", "--start", NEW, "--record", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--finer", f"{data}/runs/finer"]
 LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/school_wins/best.npz"}
 AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
 SECOND = ["--new", f"wide_more={MORE}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark", "--practice", given, "--think", f"{root}/configs/think.json"]          # with today's dream, and with one that thinks on
-SECOND_THOUGHTS = ["--think", f"{root}/configs/second.json", "--today-thinks", f"{root}/configs/think.json", "--least", 0.05, "--today", NEW, "--planner", LATER["planner"], "--run", "second_mark", "--practice", given]
+SECOND_THOUGHTS = ["--think", f"{root}/configs/second.json", "--today-thinks", f"{root}/configs/think.json", "--least", 0, "--today", NEW, "--planner", LATER["planner"], "--run", "second_mark", "--practice", given, "--plain"]
 PROPOSED = "optimist"                                                                           # the copy that proposes best (scripts/try_proposals.py read)
 PROPOSALS = f"{data}/runs/school_{PROPOSED}/school.npz"                                         # step 8's network with it
 
@@ -80,7 +89,7 @@ def proposals_mark(*args, minutes):
     """The network with the copy put in against the one of today, both thinking on by today's rule."""
     return [step("with_proposals.py", "--judge", NEW, "--copies", f"{data}/runs/proposals/copies.npz", "--kind", PROPOSED, "--out", PROPOSALS, minutes=10),
             step("test_school.py", "--new", f"{PROPOSED}={PROPOSALS}", "--today-thinks", f"{root}/configs/think.json", "--least", 0.05, "--today", NEW, "--planner", LATER["planner"], "--run", "proposals_mark",
-                 "--practice", given, *args, minutes=minutes)]
+                 "--practice", given, "--plain", *args, minutes=minutes)]
 
 
 PLANS = {
@@ -119,10 +128,24 @@ PLANS = {
                                                                           "--workers", 1, "--batch", 64, "--block", 16, "--until", 420, minutes=450)]} for k in range(5)},
     **{f"wider-{name}": {"needs": "Cuda", "steps": [step("record_wider.py", "--judge", judge, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--run", f"wider_{name}", "--precision", "mixed_float16",
                                                          "--until", u, minutes=u + 20)]} for name, judge, u in (("narrow", NEW, 45), ("wide", WIDE, 60))},
+    # eight candidates instead of four, with rules that stop where a thought is not worth it; then, on a free processor, Stockfish says what all eight are worth, with 100,000 nodes each
+    "eight": {"needs": "Cuda", "steps": [step("record_wider.py", "--judge", NEW, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--candidates", 8, "--run", "eight_narrow",
+                                              "--precision", "mixed_float16", "--block", 512, "--until", 22, minutes=34)]},
+    **{f"eight-labels-{k}": {"steps": [step("label_candidates.py", f"{data}/runs/eight_narrow", "--run", "eight_labels", "--share", f"{k}/2", "--until", 150, minutes=165)]} for k in range(2)},
+    # rules for eight candidates and for four, looked for on the same dreams, with the same boards, starting from the same rules; two searches each
+    **{f"eight-lab-{k}": {"steps": [step("try_wider.py", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--candidates", (8, 4)[k % 2], "--workers", 4, "--search", 50, "--seed", 20 + k // 2,
+                                         "--rounds", 12, "--boards", 150, "--today", f"{root}/configs/second.json", "--start", ",".join(f"{data}/runs/uneven_lab_{i}/found.json" for i in range(2)),
+                                         "--out", f"{data}/runs/eight_lab_{k}/found.json", minutes=70)]} for k in range(4)},
+    "eight-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [
+        step("record_wider.py", "--judge", NEW, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--candidates", 8, "--run", "eight_narrow", "--share", "0/800", "--workers", 2, "--batch", 64, "--block", 8, minutes=45),
+        step("label_candidates.py", f"{data}/runs/eight_narrow", "--run", "eight_labels", minutes=55)]},
     # rules for second thoughts, tried on that record: several searches at once, each with its own luck
     **{f"second-lab-{k}": {"steps": [step("try_wider.py", f"{data}/runs/wider_narrow", "--workers", 4, "--search", 60, "--seed", k, "--rounds", 8 if k > 1 else 4,
                                           "--out", f"{data}/runs/second_lab_{k}/found.json", minutes=100)]} for k in range(4)},                                         # the last two: for thinking twice as long
-    # second thoughts: the rule that the lab has found (configs/second.json) in the player itself, against today's way of thinking on
+    # thinking longer where it matters: the same search for rules that stop where a thought is not worth it, from the best rules of the searches above (16 thoughts everywhere; 32)
+    **{f"uneven-lab-{k}": {"steps": [step("try_wider.py", f"{data}/runs/wider_narrow", "--workers", 4, "--search", 50, "--seed", 10 + k, "--rounds", 12, "--boards", 150,
+                                          "--start", ",".join(f"{data}/runs/second_lab_{i}/found.json" for i in ((0, 1), (2,))[k]), "--out", f"{data}/runs/uneven_lab_{k}/found.json", minutes=70)]} for k in range(2)},
+    # second thoughts, and thinking longer where it matters: the rule that the lab has found (configs/second.json) in the player itself, against today's way of thinking on
     "second-mark": {"needs": "Cuda", "steps": [step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)]},
     "second-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
@@ -140,6 +163,8 @@ PLANS = {
         *play("mixed_bfloat16", 130, [*TINY, "--lessons", 30, "--batch", 8, "--keep-every", 1], [*TINY, "--n-openings", 4], **LATER)]},
     "tests": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_fastwide.py", "tests/test_wide.py", "tests/test_schoollearn.py", minutes=100)]},
     "tests-dreams": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_wider.py", "tests/test_record_wider.py", "tests/test_dreamlearn.py", "tests/test_thinking.py", "tests/test_record_thoughts.py", "tests/test_dream_wider.py", "-k", "not pictures", minutes=105)]},
+    "tests-uneven": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dream_wider.py", "tests/test_wider.py", "tests/test_duel_planners.py", minutes=100)]},       # with the real network: too much for the laptop
+    "tests-eight": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dream_wider.py", "tests/test_duel_planners.py", "-s", minutes=100)]},
     "tests-pictures": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dreamlearn.py", "-k", "pictures", "-s", minutes=60)]},         # the slow part of them
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
     "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "14,18,250", "--lr", 2.8e-4,
@@ -155,6 +180,17 @@ PLANS = {
     # short lessons on the graphics cards, to compare: with and without relations between squares, and with Muon instead of AdamW
     **{f"trial-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--until", 230, "--steps", 20000, "--lr", 1.4e-4, "--shape", "6,18,338", "--run", f"trial_{name}", *FEW, *more, minutes=240, again=True)]}
        for name, more in (("related", []), ("plain", ["--plain"]), ("muon", ["--muon"]))},
+    # has the network outgrown its teacher? Stockfish looks again, for longer, at boards of step 9's first night, which step 8's network has not seen; then that network learns from them with the old answers and
+    # with the new ones, and is asked about boards whose worth is known better than either
+    **{f"teacher-{k}": {"steps": [step("relabel.py", made_by("chessr-school-wins"), "--nodes", 20000, "--share", f"{k}/5", "--until", 690, minutes=705)]} for k in range(5)},
+    **{f"pupil-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--start", NEW, "--run", f"pupil_{name}", *PUPIL, "--earlier", taught_by(name), "--until", 150, minutes=165, again=True)]}
+       for name in ("short", "long")},
+    "pupils-mark": {"needs": "Cuda", "steps": [step("check_pupils.py", *PUPILS, "--precision", "mixed_float16", minutes=30)]},
+    "teacher-small": {**FOUR, "steps": [
+        step("relabel.py", made_by("chessr-school-wins"), "--nodes", 20000, "--most", 240, "--shard", 60, minutes=20),
+        *(learn("--start", NEW, "--run", f"pupil_{name}", *LITTLE, "--gigabytes", 0, "--only-earlier", "--earlier", f"{data}/teachers/{name}", "--workers", 0, "--steps", 12, "--shape", "2,1,1", "--until", end, minutes=end + 8)
+          for name, end in (("short", 45), ("long", 70))),
+        step("check_pupils.py", *PUPILS, "--precision", "mixed_bfloat16", "--n", 24, "--batch", 32, minutes=100)]},
     # what they choose on the held-out positions
     "trial-mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", ",".join(f"{x}={data}/runs/trial_{x}/school.npz" for x in ("related", "plain")), "--run", "trial_mark",
                                                    "--practice", given, "--precision", "mixed_float16", minutes=150)]},
@@ -198,9 +234,11 @@ PLANS["think-plain"], PLANS["think-plain-small"] = ({**where, "steps": [step(
         ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 100)))
 for part in (0, 1):                                                        # the same in two halves, for what is left of a week's hours: it counts when both are there (scripts/join_match.py)
     PLANS[f"think-plain-{part}"] = {"needs": "Cuda", "steps": [{**x, "args": [*x["args"], "--part", f"{part}/2"], "minutes": 130} for x in PLANS["think-plain"]["steps"]]}
-# second thoughts against thinking on as it is, both without a planner: this one learned with the short dream
+# the new way of thinking (configs/second.json) by its rule alone, because the planner has learned with the short dream, against today's best player, planner and all
+with open(f"{root}/configs/second.json") as f:
+    BY_RULE = f"none=rule:{json.load(f)['rule']['trust']}"
 PLANS["second-match"], PLANS["second-match-small"] = ({**where, "steps": [step(
-    "duel_planners.py", "--name", "second_vs_think", "--new", "none=rule:0.0042", "--old", "none=rule:0.0042", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
+    "duel_planners.py", "--name", "second_vs_think", "--new", BY_RULE, "--old", f"none={LATER['planner']}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
     "--think", f"{root}/configs/second.json", "--old-think", f"{root}/configs/think.json", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
         ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 110)))
 # today's network with the last layer of the copy that proposes best (PROPOSED) against today's network; both think on in the same way, no planner on either side

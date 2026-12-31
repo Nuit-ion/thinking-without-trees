@@ -45,6 +45,7 @@ def main():
     ap.add_argument("--new", default="", help="name=weights, several: a=...,b=...")
     ap.add_argument("--think", help="a rule for thinking on (chessr/thinking.py): every network also with a dream that goes on, `today` too")
     ap.add_argument("--today-thinks", help="with --think: the rule by which `today` thinks on already")
+    ap.add_argument("--plain", action="store_true", help="only the plain rule on every side, no planner: a fifth faster")
     ap.add_argument("--today", default=str(paths.RUNS / "practised/winner.npz"))
     ap.add_argument("--run", default="school", help="where the result goes")
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
@@ -73,7 +74,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
 
     def dreamer(think=None):
-        return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, **room_for(a.today, *files.values()))
+        return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, eyes=not a.plain, **room_for(a.today, *files.values()))
     think = read_rule(a.think) if a.think else None
     now = read_rule(a.today_thinks) if a.today_thinks else None
     m, goes_on = dreamer(now), dreamer(think) if think else None
@@ -85,10 +86,11 @@ def main():
 
     def chooser(m, trust=0.02):
         def choose(p, tv, fz, tokens, legal, twice):
-            """The rule's move, the planner's move, the four candidates."""
-            x, row = m.tree(tv, fz, tokens, legal, twice), jnp.arange(len(tokens))
+            """The rule's move, the planner's move, the four candidates, how many boards were pictured."""
+            x, row = m.tree(tv, fz, tokens, legal, twice, count=True), jnp.arange(len(tokens))
             rule = jnp.where(x["ok"], x["q"] + trust * x["logp"], -jnp.inf)
-            return x["move"][row, rule.argmax(-1)], x["move"][row, planner.stateless_call(p, [], x)[0][0].argmax(-1)], x["move"]
+            boards = x.pop("boards")
+            return x["move"][row, rule.argmax(-1)], None if a.plain else x["move"][row, planner.stateless_call(p, [], x)[0][0].argmax(-1)], x["move"], boards
         return m.split(choose, 3)                                            # one program for every network: only the weights change
 
     def glance(fz, tokens, moves):
@@ -104,10 +106,15 @@ def main():
         players |= {"today, thinking": (goes_on.fz, thinking), **{f"{k}, thinking": (goes_on.other(f, True), thinking) for k, f in files.items()}}
     t, mv = sets["fresh"][1][0], candidates(a.check, a.n)
     for who, (fz, choose) in players.items():
+        boards = []
+
         def look(*rows):
-            rule, plan, tried = jax.device_get(choose(p, m.tv, fz, *rows))
-            return {who: rule, f"{who} + planner": plan}, tried
+            rule, plan, tried, cost = jax.device_get(choose(p, m.tv, fz, *rows))
+            boards.append(cost)
+            return {who: rule} | ({} if a.plain else {f"{who} + planner": plan}), tried
         got[who] = chosen_by(who, look, sets, a.batch)
+        boards = np.concatenate(boards)
+        print(f"  {who}: {boards.mean():.0f} boards a position; quarters {', '.join(f'{x:.0f}' for x in np.quantile(boards, [0.25, 0.5, 0.75]))}, at most {boards.max()}", flush=True)
         if who.endswith("thinking"):
             continue
         full = np.concatenate([np.arange(len(t)), np.zeros(-len(t) % a.batch, int)])
@@ -117,6 +124,7 @@ def main():
     pairs = [x for v in new for x in (("today", v), ("today + planner", f"{v} + planner"))] 
     if goes_on:                                                              # and does a new network still help if both think on?
         pairs += [x for v in files for x in ((v, f"{v}, thinking"), ("today, thinking", f"{v}, thinking"), ("today, thinking + planner", f"{v}, thinking + planner"))]
+    pairs = [p for p in pairs if not a.plain or not any(who.endswith("+ planner") for who in p)]
     pool, rng, result = stockfish(a.workers), np.random.default_rng(0), {"files": files}
     for where in sets:
         result[where] = compared(where, sets[where], {k: v for g in got.values() for k, v in g[where][0].items()}, {who: g[where][1] for who, g in got.items()}, pairs, pool, rng, out)

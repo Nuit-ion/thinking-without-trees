@@ -1,15 +1,18 @@
 {
  "rule": {
-  "own": 0.124,
+  "own": 0.128,
   "soft": 0.0175,
-  "prior": 0.114,
-  "trust": 0.0042,
-  "doubt": 1.53,
-  "least": 0.0264,
-  "theirs": 1.0,
-  "ours": 1.0,
-  "share": 0.0
+  "prior": 0.191,
+  "trust": 0.00378,
+  "each": 4,
+  "doubt": 1.73,
+  "least": 0.00972,
+  "theirs": 0.639,
+  "ours": 0.385,
+  "share": 0.859,
+  "enough": 0.000754,
+  "candidates": 4
  },
- "rounds": 4,
- "note": "not yet chosen: only for the rehearsal"
+ "rounds": 12,
+ "note": "thinking longer where it matters, with second thoughts: the middle of the best thirty rules of three searches, confirmed on the openings kept back (docs/IMAGINATION.md, 2027-01-01)"
 }

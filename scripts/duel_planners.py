@@ -143,7 +143,9 @@ def main():
                 for s in range(0, len(rows), size):
                     r = rows[s:s + size]
                     i = np.concatenate([r, np.repeat(r[:1], size - len(r))])
-                    x = side.act(tokens[i], legal[i], twice[i], np.zeros((size, 0, 256), np.float32), np.full(size, who, np.int32), greedy=True, fz=fz)
+                    may = legal[i]                                    # a copy; those that only fill the batch have one move and so nothing to think about
+                    may[len(r):, 1:] = -1
+                    x = side.act(tokens[i], may, twice[i], np.zeros((size, 0, 256), np.float32), np.full(size, who, np.int32), greedy=True, fz=fz)
                     move[r], after[r] = x[0][:len(r)], x[6][:len(r)]
             memory.moved(uid[first], after[first])                    # against Stockfish nobody asks it about the board after its move
             return move

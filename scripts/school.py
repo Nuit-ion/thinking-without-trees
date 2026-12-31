@@ -120,7 +120,7 @@ class Library:
         self.singles, self.roots, self.wait, self.held, self.count = data.Stream(), [], {}, [], {}
         self.families, self.old, self.had = data.Shelf(a.room, 1), data.Shelf(a.room_old, 2, fresh=True), np.zeros(0, np.int64)
         self.new, self.valued = data.Shelf(a.room_new, 3, often=a.often, fresh=True), 0
-        self.folder, self.ahead, self.known = Path(a.folder), a.ahead, set()
+        self.folder, self.ahead, self.known, self.only_earlier = Path(a.folder), a.ahead, set(), a.only_earlier
         practice = [("practice", str(f), 0) for x in a.practice.split(",") for f in below(x, "valued_*.npz")]
         shards = [("families", str(f), 0) for x in a.shards.split(",") for f in below(x, a.shard_files)]
         shards = [shards[i] for i in rng.permutation(len(shards))[:a.n_shards or None]] if int(a.shape.split(",")[1]) else []
@@ -133,7 +133,7 @@ class Library:
         had = dict(x.split() for x in note.read_text().splitlines()) if note.exists() else {}
         known = {line.split()[0] for x in folders for f in below(x, "fetched.txt") for line in f.read_text().splitlines()} | set(had)
         files, total, before = [], 0, sum(map(int, had.values()))
-        for i, n in self.sizes(rng.permutation(data.N_FILES)):
+        for i, n in self.sizes(rng.permutation(data.N_FILES)) if a.gigabytes else ():
             if n <= a.largest * 1e6 and before + total + n <= a.gigabytes * 1e9 and len(files) < (a.n_files or 10 ** 9) and data.URL.format(i) not in known:
                 files, total = files + [("singles", data.URL.format(i), n)], total + n
         say(f"{len(practice)} files of practice, {len(earlier)} of earlier lessons, {len(shards)} of our own positions, {len(files)} of DeepMind's ({total / 1e9:.2f} GB"
@@ -194,7 +194,8 @@ class Library:
                 x = {k: v[first] for k, v in x.items()}
                 self.had = np.concatenate([self.had, x["index"]])
                 away = self.held_out(x["opening"])
-                self.old.add({k: x[k][~away] for k in ROWS})
+                if not self.only_earlier:
+                    self.old.add({k: x[k][~away] for k in ROWS})
                 self.held.append({k: x[k][away & x["own"]] for k in (*ROWS, "index")})
             else:
                 name, n = x
@@ -586,13 +587,14 @@ def main():
     ap.add_argument("--at-once", type=int, default=8, help="steps handed over to the devices in one go")
     ap.add_argument("--earlier", default="", help="where the tempted_*.npz and fetched.txt of earlier lessons are, any depth below; several: a,b. a:back: its files "
                     "from back to front, so that those come first that a lesson with `a` alone did not get to")
+    ap.add_argument("--only-earlier", action="store_true", help="step 7's practice only serves to measure; what tempts the network comes from --earlier alone")
     ap.add_argument("--n-earlier", type=int, default=0, help="only so many of those files, of each folder (0: all)")
     ap.add_argument("--room-old", type=int, default=32_000_000, help="rows of step 7 and of earlier lessons, at most")
     ap.add_argument("--practice", default=str(paths.DATA / "kaggle"), help="where step 7's valued_*.npz are, any depth below; several: a,b")
     ap.add_argument("--shards", default=str(paths.DATA / "shards_v1"), help="where our own positions are, any depth below; several: a,b")
     ap.add_argument("--shard-files", default="train-*.tfrecord*")
     ap.add_argument("--n-shards", type=int, default=0, help="only so many of them (0: all)")
-    ap.add_argument("--gigabytes", type=float, default=78, help="of DeepMind's files, at most, all attempts of a job together")
+    ap.add_argument("--gigabytes", type=float, default=78, help="of DeepMind's files, at most, all attempts of a job together (0: none, single moves of our own positions instead)")
     ap.add_argument("--largest", type=float, default=1e4, help="only files up to so many megabytes")
     ap.add_argument("--n-files", type=int, default=0)
     ap.add_argument("--roots", default=str(paths.DATA / "practice/roots.npz"))

@@ -114,7 +114,7 @@ def compared(where, positions, chosen: dict, tried: dict, pairs, pool, rng, out)
     np.savez_compressed(out / f"choices_{where.replace(' ', '_')}.npz", names=list(chosen), moves=np.stack(list(chosen.values())), away=np.stack(list(away.values())), group=group)
     groups, mean = int(group.max() + 1), drawer(group, rng)
     r = {"positions": n, "openings": groups, "gives away": {k: float(v.mean()) for k, v in away.items()},
-         "new moves tried": {k: float(np.mean([(~np.isin(x, y)).sum() for x, y in zip(tried[k], tried[first])])) for k in tried},
+         "new moves tried": {k: float(np.mean([(~np.isin(x[x >= 0], y)).sum() for x, y in zip(tried[k], tried[first])])) for k in tried},
          "less": {f"{y} than {x}": mean(away[x] - away[y]) for x, y in pairs}}
     print(f"{where}, {n:,} positions of {groups:,} {'games' if where == 'fresh' else 'openings'}, given away per 100 moves: " + ", ".join(f"{k} {v:.2f}" for k, v in r["gives away"].items()), flush=True)
     for k, v in r["less"].items():

@@ -42,13 +42,23 @@ def after(b, move):
     return c
 
 
-def test_everything_recorded_is_what_a_plain_walk_finds(monkeypatch):
+@pytest.mark.parametrize("candidates", [0, 8])
+def test_everything_recorded_is_what_a_plain_walk_finds(candidates):
     bs = [b for b in boards(60, 1, (10, 110)) if len(list(b.legal_moves)) > 5][:7]
     n, rng = len(bs), np.random.default_rng(2)
     d = {"tokens": np.stack([enc.encode_board(b) for b in bs]), "group": np.arange(n), "moves": np.stack([rng.permutation(enc.legal_move_indices(b))[:4] for b in bs]), "sf": rng.random((n, 4))}
     d["moves"][2, 3], d["sf"][2, 3] = -1, np.nan
-    x, said = rw.block(d, np.arange(n), made_up)
-    assert said == sorted(said) and said[-1] > 20 and (np.bincount(x["way"][x["at"] >= 0]) > 3 * n).all()
+    x, said = rw.block(d, np.arange(n), made_up, candidates)
+    assert said == sorted(said) and said[-1] > 20 and (np.bincount(x["way"][x["at"] >= 0]) > (0 if candidates else 3 * n)).all()
+    C = candidates or 4
+    if candidates:
+        assert len(said) == 5 and (np.isin(x["at"], range(4, 8)) & (x["way"] == 0)).sum() > n               # somebody has thought about the fifth to eighth
+        assert ((x["at"][:, :4] == np.arange(4)) & (x["way"][:, :4] == 0)).all()                             # the dream is about the first four
+        for i, b in enumerate(bs):
+            for m, y in zip(x["moves"][i], x["sf"][i]):
+                k = np.flatnonzero(d["moves"][i] == m)
+                assert np.isnan(y) if not len(k) or m < 0 else y == d["sf"][i, k[0]]
+        assert (np.diff(x["logp"][:, :6]) <= 0).all()
     seen = 0
 
     def same(place, names, b, ours):
@@ -62,7 +72,9 @@ def test_everything_recorded_is_what_a_plain_walk_finds(monkeypatch):
     for i, t in enumerate(d["tokens"]):
         root, there = enc.decode_board(t), {}
         lp = dict(zip(enc.legal_move_indices(root).tolist(), made_up(t[None], [enc.legal_move_indices(root)], True)[4][0]))
-        for c, m in enumerate(d["moves"][i]):
+        if candidates:
+            assert {int(m) for m in x["moves"][i] if m >= 0} == set(sorted(lp, key=lambda m: -lp[m])[:8])
+        for c, m in enumerate(x["moves"][i] if candidates else d["moves"][i]):
             if m < 0:
                 assert np.isnan(x["v0"][i, c]) and x["logp"][i, c] == -np.inf
                 continue
@@ -77,8 +89,8 @@ def test_everything_recorded_is_what_a_plain_walk_finds(monkeypatch):
             for r, m1 in enumerate(replies):
                 b1 = after(there[start], m1)
                 for a, m2 in enumerate(same((i, k, r), ("w1", "e1", "q1"), b1, True)[3 * (way == 2):][:3]):
-                    there[4 + NINE * k + 3 * r + a] = after(b1, m2)
-                    same((i, k, r, a), ("w2", "e2", "p2"), there[4 + NINE * k + 3 * r + a], False)
+                    there[C + NINE * k + 3 * r + a] = after(b1, m2)
+                    same((i, k, r, a), ("w2", "e2", "p2"), there[C + NINE * k + 3 * r + a], False)
                     count += 1
             assert np.isfinite(x["w1"][i, k]).sum() == len(replies) and np.isfinite(x["w2"][i, k]).sum() == count
-    assert seen == sum(np.isfinite(x[k]).sum() for k in ("v0", "w1", "w2")) > 300 * n
+    assert seen == sum(np.isfinite(x[k]).sum() for k in ("v0", "w1", "w2")) > (200 if candidates else 300) * n

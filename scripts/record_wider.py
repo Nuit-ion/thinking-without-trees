@@ -4,12 +4,16 @@
 
 As scripts/record_thoughts.py, with six moves of every board instead of three: every position gets today's dream (4 moves whose values Stockfish has said, 3 replies to each, 3 answers to each reply), then all
 the thoughts that the rules in ASKED want, one rule after the other. Real boards. What is kept of each: chessr/wider.py, Record.
+
+With --candidates 8 the candidates are the network's own likeliest moves (what Stockfish says of them is kept where it is known: scripts/label_candidates.py asks it about all of them), the dream still begins
+with the first four, and the rules are those of UNEVEN, which stop where a thought is not worth it; then the first of them again for a player who only knows four candidates.
 """
 from __future__ import annotations
 
 import argparse
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -19,15 +23,17 @@ import numpy as np  # noqa: E402
 
 from chessr import encoding as enc, paths  # noqa: E402
 from chessr.arena import MAX_LEGAL  # noqa: E402
-from chessr.wider import DREAM, NINE, Record, Rule, loops, packed  # noqa: E402
+from chessr.wider import DREAM, NINE, Record, Rule, fewer, loops, packed  # noqa: E402
 from record_thoughts import encoded, facts, over  # noqa: E402
 from test_deeper import handed_out, numbers, share_out  # noqa: E402
 
 T0 = time.time()
-SIX, C = 6, 4
+SIX = 6
 ASKED = [(Rule(), 8), (Rule(theirs=0.5, ours=0.5), 8), (Rule(theirs=2.0, ours=2.0), 8), (Rule(theirs=1.0, ours=1.0, share=1.0), 6), (Rule(own=0.3, soft=0.03, prior=0.5, theirs=1.0, ours=1.0, share=0.5), 6),
          (Rule(theirs=8.0, ours=8.0), 4)]                             # and how many times
-ROOM = DREAM + sum(rule.each * times for rule, times in ASKED)
+FOUND = Rule(own=0.128, soft=0.0175, prior=0.149, trust=0.00393, doubt=1.55, least=0.00805, theirs=0.432, ours=0.316, share=0.945, enough=0.0002, candidates=8)      # the middle of the best twenty (scripts/try_wider.py --boards 150), and more thoughts
+UNEVEN = [(FOUND, 12), (replace(FOUND, doubt=2.4, least=0.03, trust=0.002, enough=0.0005), 12), (replace(FOUND, theirs=1.2, ours=1.0, enough=0.0004), 12),
+          (replace(FOUND, soft=0.011, prior=0.4, own=0.2, trust=0.008, enough=0.0004), 12)]
 SHARD = 8192                                                        # positions in a file
 
 
@@ -95,7 +101,7 @@ def looker(a):
 class Recorder:
     """Dreams about real boards, kept as chessr/wider.py wants them. tops: the candidates of each position, logp (n, K) their log chances."""
 
-    def __init__(self, bs, tops, logp, look, room=ROOM):
+    def __init__(self, bs, tops, logp, look, room):
         n, K = logp.shape
         self.bs, self.look, self.K = bs, look, K
         shapes = {"w1": (3,), "e1": (3,), "q1": (3, SIX), "w2": (3, 3), "e2": (3, 3), "p2": (3, 3, SIX)}
@@ -122,23 +128,27 @@ class Recorder:
         self.last |= {(i, self.K + NINE * k + 3 * r + a): (path, f) for (i, k, r, a, path), f in zip(todo, first)}
 
 
-def block(d, mine, look) -> dict:
+def block(d, mine, look, candidates=0) -> dict:
+    """candidates: 0, the four whose values are known; otherwise so many, the likeliest ones."""
     bs = [enc.decode_board(t) for t in d["tokens"][mine]]
     legal = [list(b.legal_moves) for b in bs]
     ids = [numbers(b, ms) for b, ms in zip(bs, legal)]
     w, e, _, _, lp = look(d["tokens"][mine], ids, whole=True)
-    tops, logp, sf = [], np.full((len(bs), C), -np.inf), np.full((len(bs), C), np.nan)
+    C = candidates or 4
+    tops, logp, sf, number = [], np.full((len(bs), C), -np.inf), np.full((len(bs), C), np.nan), np.full((len(bs), C), -1, np.int16)
     for j, (i, ms, k, p) in enumerate(zip(mine, legal, ids, lp)):
-        by = {int(x): (m, y) for x, m, y in zip(k, ms, p)}
-        four = [(by[int(x)], v) for x, v in zip(d["moves"][i], d["sf"][i]) if x >= 0]
-        tops.append([m for (m, _), _ in four])
-        logp[j, :len(four)], sf[j, :len(four)] = [y for (_, y), _ in four], [v for _, v in four]
-    r, said = Recorder(bs, tops, logp, look), []
-    for rule, times in ASKED:
+        by, known = {int(x): (m, y) for x, m, y in zip(k, ms, p)}, {int(x): v for x, v in zip(d["moves"][i], d["sf"][i]) if x >= 0}
+        those = [int(k[x]) for x in np.argsort(-p[:len(ms)], kind="stable")[:C]] if candidates else list(known)
+        tops.append([by[x][0] for x in those])
+        logp[j, :len(those)], sf[j, :len(those)], number[j, :len(those)] = [by[x][1] for x in those], [known.get(x, np.nan) for x in those], those
+    asked = [*UNEVEN, (replace(FOUND, candidates=4), 12)] if candidates else ASKED
+    r, said = Recorder(bs, tops, logp, look, DREAM + sum(rule.each * times for rule, times in asked)), []
+    for rule, times in asked:
+        r.rec.x = fewer(r.x, rule.candidates)
         for _ in loops(r.rec, rule, times):
             pass
         said.append((r.x["at"] >= 0).sum() / len(bs))
-    return r.x | {"root_v": w, "root_d": e, "sf": sf, "group": d["group"][mine], "index": mine}, said
+    return r.x | {"root_v": w, "root_d": e, "sf": sf, "moves": number, "group": d["group"][mine], "index": mine}, said
 
 
 def part(a, out):
@@ -154,7 +164,7 @@ def part(a, out):
         if time.time() - T0 > 60 * a.until:
             return say(f"time is over: {s:,} of {len(mine):,} positions")
         t = time.time()
-        x, said = block(d, mine[s:s + a.block], look)
+        x, said = block(d, mine[s:s + a.block], look, a.candidates)
         np.savez(out / f"part_{a.part}_{s:05d}.npz", **packed(x))
         n, boards = len(x["at"]), sum(np.isfinite(x[k]).sum() for k in ("v0", "w1", "w2"))
         say(f"{s + n:,} positions; {boards / n:.0f} boards each, {boards / (time.time() - t):.0f} a second; thoughts after each rule {[round(float(y), 1) for y in said]}; ways {np.bincount(x['way'][x['at'] >= 0], minlength=3)}")
@@ -188,6 +198,7 @@ def main():
     ap.add_argument("--practice", default=str(paths.DATA / "practice"), help="where step 7's valued_*.npz are, any depth below")
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--positions", default="", help="the positions.npz of an earlier record: the same positions, and the same openings are kept back")
+    ap.add_argument("--candidates", type=int, default=0, help="so many of the likeliest moves instead of the four whose values are known")
     ap.add_argument("--only", choices=["all", "try", "back"], default="all", help="positions of the openings to try rules on, or of those kept back")
     ap.add_argument("--share", default="0/1", help="k/n: of these every n-th, from the k-th on")
     ap.add_argument("--n", type=int, default=20000)

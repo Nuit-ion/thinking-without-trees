@@ -1626,6 +1626,8 @@ chance fell):
 - *By many middling slips, not by a few blunders.* In the 151 games lost against 3,000 nodes it gave away 1.21 in all: 10% of that in moves that cost 0.3 or more, 19% in moves of 0.15 to 0.3, 36% in moves of 0.05 to 0.15 (five a game), the rest in small change.
 - *In the middle game.* The lost games were last level with 21 pieces on the board (half of them with 16 to 25). With 17 to 24 pieces it gives away 2.45 per 100 moves, Stockfish with 3,000 nodes 2.14; with 8 or fewer 0.67 against 0.75, so endgames are no special weakness.
 - *Overall it moved about as well as Stockfish with 3,000 nodes* (1.49 against 1.41 per 100 moves, and 42.5% of the points); Stockfish with 10,000 nodes gives away 0.88 against it.
+- *The player that thinks on, in its own 400 games against 3,000 nodes (added the same day):* 1.44 against Stockfish's 1.60 per 100 moves. It has gained where many pieces are on the board: 2.10 instead of 2.45 with 17 to 24, 1.81 instead of 2.04 with more. With 16 or fewer nothing has changed (1.26 and
+  0.74), but 400 games are few for that: on the 12,870 positions of the openings to try on, thinking on gives away 0.18 less with 9 to 16 pieces [0.10, 0.25] and 0.12 less with 8 or fewer [0.05, 0.21], where with more pieces it is 0.32 to 0.39. It loses in the same way as before, by middling slips in the middle game: the lost games were last level with 20 pieces, and the move that cost the balance gave away 0.22 (middle).
 
 **The change.** So far every thought goes deeper: it starts at one of the last boards and follows the three likeliest replies and our three likeliest answers. Now a thought may also come back to a board where one has already started, and ask one of two questions
 (`chessr/wider.py`):
@@ -1703,6 +1705,17 @@ ones, no planner on either side) against the player that thinks on by today's ru
 - Passed if it gives away less, the whole interval above 0, and pictures no more boards.
 - Then 1,000 games between the two (plan `second-match`). If the whole interval is above 0, it is the new way of thinking. If 0 lies inside and the lower end is not below -15 Elo, it is taken as well, because it costs less; otherwise not.
 
+**What the replay found** (2027-01-01). Three searches of 50 minutes from different starts looked at 500 rules on all positions. The best ones are very different in their numbers and alike in what they give away (0.586 to 0.590), so nothing hangs on a single number. I took the middle of
+the best thirty instead of the best one, and looked at the openings kept back once:
+
+| positions | today: 16 thoughts everywhere | longer where it matters | less given away |
+|---|---|---|---|
+| 12,870 of the openings to try on | 0.641 with 206 boards | 0.592 with 143 boards | 0.049 [0.026, 0.073] |
+| **6,858 of the openings kept back** | 0.711 with 205 boards | **0.645 with 146 boards** | **0.067 [0.028, 0.105]** |
+| the 3,000 of these with 1,000,000 nodes a move | 0.767 | 0.735 | 0.032 [-0.022, +0.089] |
+
+*Confirmed: better and a third cheaper.* On average it takes 8 thoughts instead of 16: seven that go on, one that asks "what else could they play?" and, every other position, one "what else could we play?". It goes into the player.
+
 ### The fifth to eighth move (2027-01-01, the plan, written before any number is there)
 
 **The blind spot that is left.** The player has only ever chosen among the four moves that the network finds likeliest. The best of these four gives away 0.22 per 100 moves, the best of the likeliest eight next to nothing (measured in December), and thinking on gives away about 0.7 *within*
@@ -1718,3 +1731,29 @@ four of them and one that knows all.
 
 **How it will be read.** The rules for both are searched for on the openings to try on, with the same 150 boards on average. Eight candidates go into the player if they give away less on the openings kept back, looked at once, with the whole interval above 0. Then the mark in the player and the match of
 the section before this one are played with everything together: thinking longer where it matters, second thoughts and eight candidates against today's best player.
+
+### The pupil has caught up with its teacher (2027-01-01, a measurement, and a plan written before its numbers are there)
+
+**The measurement.** The network has learned what a board is worth from Stockfish's answers, and more than half of its lesson, the boards that tempt it, was answered with 5,000 nodes. In step 8 that was the right choice: such answers were far better than the network's own, and there were 3.6 times as
+many of them as with 20,000. Now the finer ruler (1,000,000 nodes) can measure teacher and pupil by the same yardstick, on 700 of its positions, four candidates each:
+
+| who | error between the candidates | gives away per 100 moves | repeats of the teacher's mistake (5,000 nodes) |
+|---|---|---|---|
+| Stockfish, 2,000 nodes | 0.059 | 1.13 | |
+| **Stockfish, 5,000 nodes: the teacher** | **0.050** | **0.86** | |
+| Stockfish, 20,000 nodes | 0.037 | 0.62 | |
+| Stockfish, 60,000 nodes | 0.028 | 0.45 | |
+| step 8's network, one look | 0.078 | 1.77 | 93% [83%, 102%] |
+| the same after the short dream | 0.067 | 1.29 | 87% |
+| **the same, thinking on as today** | **0.054** | **0.86** | 73% |
+| the same, thinking on where it matters | 0.054 | 0.75 | 72% |
+
+- *The player that thinks on now chooses as well as the teacher of its network, or better.* What it learns from it can still make its first look better. But where 5,000 nodes are wrong the network is wrong as well, almost as far, and thinking on mends only a quarter of that.
+- *This does not say that the teacher is to blame.* What takes more than 5,000 nodes to see is hard to see at one look, whoever the teacher was. Only a lesson with better answers can tell.
+
+**The trial.** The first night of step 9 left 18 million positions with their eleven boards, answered with 5,000 nodes, that step 8's network has never seen. Stockfish looks at some of them again, with 20,000 nodes for every board, on Kaggle's free processors, about 25,000 positions an hour and machine
+(`scripts/relabel.py`, plans `teacher-0..4`). Then step 8's network goes on learning twice on the graphics cards, from the same positions, everything else alike: once with the short answers, once with the long ones (plans `pupil-short`, `pupil-long`). The measure is the error between
+the moves of a position, against 100,000 nodes on the positions of the section before this one (`eight`, eight moves each) and against 1,000,000 nodes on the finer ruler's.
+
+**How it will be read.** The pupil of the long answers is less wrong than the pupil of the short ones by at least 1% of the error, the whole interval above 0, on the first of these sets, and not more wrong on the second: then the next lesson on the TPU gets answers of 20,000 nodes. Its chips are the limit with
+the wide network, not its processors, so that costs nothing but a smaller number of new positions (7 instead of 18 million a night). Otherwise 5,000 nodes stay.

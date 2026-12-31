@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 
 from chessr import thinking
-from chessr.wider import DREAM, NINE, Mind, Record, Rule, choice, gains, go_on, loops, packed, pick, score, settle, unpacked
+from chessr.wider import DREAM, NINE, Mind, Record, Rule, choice, gains, go_on, loops, packed, pick, score, settle, share_out, unpacked
+from chessr.wider import thinking as while_it_pays
 
 N = 24
 DEEP = Rule()
@@ -255,12 +256,76 @@ def test_a_record_says_the_same_again(rule):
         np.testing.assert_allclose(small[k], g.x[k], atol=1e-5, rtol=2e-3 if k in ("p0", "q1", "p2") else 0)
 
 
+@pytest.mark.parametrize("enough", [1e-7, 0.002, 0.01])
+@pytest.mark.parametrize("rule", RULES[:4])
+def test_who_has_nothing_to_gain_leaves_and_nothing_changes(rule, enough):
+    """Positions that leave because no thought is worth it are as they would be had they stayed; the higher the price of a thought, the fewer there are."""
+    g, rule = Game(), replace(rule, enough=enough)
+    rec = Record(g.x, g.more)
+    list(loops(rec, rule, 5))
+    whole, some = Record(g.x), Record(g.x)
+    whole.missed = some.missed = 0
+    stayed, left = list(loops(whole, rule, 5)), list(while_it_pays(some, rule, 5))
+    final = {}
+    for (a, x, m), (rows, b, y, k) in zip(stayed, left):
+        for u, v in ((a.last, b.last), (a.weight, b.weight), (m.v, k.v), (x, y)):
+            np.testing.assert_array_equal(u[rows], v)
+        final |= {i: (b.last[j, :4], y[j]) for j, i in enumerate(rows)}
+    end, boards, _ = stayed[-1]
+    for i in range(N):
+        np.testing.assert_array_equal(final[i][0], end.last[i, :4])
+        assert final[i][1] == boards[i]
+    here = [len(rows) for rows, *_ in left]
+    assert here[0] == N and here == sorted(here, reverse=True) and (enough < 0.01 or here[-1] < N / 2 or len(here) < 6) and whole.missed == some.missed == 0
+
+
 @pytest.mark.parametrize("rule", RULES)
 @pytest.mark.parametrize("K", [4, 6])
 def test_the_player_thinks_as_the_record_says(rule, K):
     """The compiled loop inside the player against the recorded way."""
     jnp = pytest.importorskip("jax.numpy")
     g, _, want, boards, m = thought(rule, 5, K=K)
+    first, z, moves = beginning(g, m, K)
+    got, t = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), lambda z, mv, k: scrambled(jnp, z, mv), rule, 5)
+    close = np.isclose(got.last[:, :K], want.last[:, :K], atol=1e-4, equal_nan=True).all(1)
+    assert close.mean() > 0.9 and (np.asarray(t.way) == m.way).all(1).mean() > 0.85             # a tie may be broken the other way in half the digits
+    assert np.isfinite(np.asarray(t.v)).sum() + np.isfinite(np.asarray(t.v1)).sum() + N == pytest.approx(boards.sum(), rel=0.03)
+    none, _ = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), None, rule, 0)
+    np.testing.assert_allclose(none.last, settle(Mind(*map(np.asarray, first)), rule).last, atol=1e-5)
+
+
+@pytest.mark.parametrize("width, K", [(4, 4), (12, 4), (96, 4), (12, 8)])
+@pytest.mark.parametrize("rule", [replace(DEEP, enough=0.003), replace(WIDE, enough=0.002), replace(RULES[2], enough=0.01), replace(RULES[3], enough=0.004), replace(RULES[4], enough=0.02)])
+def test_thoughts_are_shared_out_and_nobody_notices(rule, width, K):
+    """Every position thinks as if it were alone, whatever the others do and however few thoughts are pictured at once; easy ones are done sooner. With eight candidates it also thinks about a fifth."""
+    jnp = pytest.importorskip("jax.numpy")
+    g, _, want, boards, m = thought(rule, 6, K=K)
+    first, z, moves = beginning(g, m, K)
+    assert K == 4 or (np.isin(m.at, range(4, K)) & (m.way == 0)).any(1).sum() > 5
+    asked = []
+
+    def see(z, mv, who):
+        asked.append(len(mv))
+        assert who.shape == mv.shape
+        return scrambled(jnp, z, mv)
+    got, t = share_out(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), see, rule, 6, width)
+    assert set(asked) == {3 * width, 9 * width}
+    close = np.isclose(got.last[:, :K], want.last[:, :K], atol=1e-4, equal_nan=True).all(1)
+    may = [np.isfinite(np.asarray(choice(x, y, g.logp, rule))) for x, y in ((t, got), (m, want))]
+    assert (may[0] == may[1]).all(1)[close].all() and (may[0].sum(1) > 4).any() == (K > 4)          # only what was thought about may be played
+    same = (np.asarray(t.at) == m.at).all(1) & (np.asarray(t.way) == m.way).all(1)
+    assert close.mean() > 0.9 and same.mean() > 0.85
+    cost = 1 + np.isfinite(np.asarray(t.v)).sum(1) + np.isfinite(np.asarray(t.v1)).sum((1, 2))
+    np.testing.assert_array_equal(cost[same], boards[same])
+    thoughts = (m.at >= 0).sum(1) - (m.at[:, :DREAM] >= 0).sum(1)
+    assert thoughts.min() < rule.each and thoughts.max() >= 2 * rule.each                           # some think much longer than others
+    again, _ = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), see, rule, 6)
+    np.testing.assert_allclose(again.last, got.last, atol=1e-6)
+
+
+def beginning(g, m, K):
+    """What the compiled loop begins with: the dream of these positions, what is needed to go on from its boards."""
+    jnp = pytest.importorskip("jax.numpy")
     first = Mind(*(jnp.asarray(getattr(m, k)[:, :K + NINE * DREAM if k in "vdp" else DREAM], jnp.int32 if k in ("at", "way") else jnp.float32) for k in Mind._fields))
     z, moves = np.zeros((N, K + 36), np.uint32), np.zeros((N, K + 36, 6), np.int32)
     slot = {(i, b): k for i in range(N) for k, b in enumerate(g.x["at"][i]) if b >= 0 and g.x["way"][i, k] == 0}
@@ -271,12 +336,7 @@ def test_the_player_thinks_as_the_record_says(rule, K):
             if m.at[i, j] >= 0:
                 for r in range(9):
                     z[i, K + 9 * j + r], moves[i, K + 9 * j + r] = g.there[i, K + 9 * slot[i, m.at[i, j]] + r][:2]
-    got, t = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), lambda z, mv, k: scrambled(jnp, z, mv), rule, 5)
-    close = np.isclose(got.last[:, :K], want.last[:, :K], atol=1e-4, equal_nan=True).all(1)
-    assert close.mean() > 0.9 and (np.asarray(t.way) == m.way).all(1).mean() > 0.85             # a tie may be broken the other way in half the digits
-    assert np.isfinite(np.asarray(t.v)).sum() + np.isfinite(np.asarray(t.v1)).sum() + N == pytest.approx(boards.sum(), rel=0.03)
-    none, _ = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), None, rule, 0)
-    np.testing.assert_allclose(none.last, settle(Mind(*map(np.asarray, first)), rule).last, atol=1e-5)
+    return first, z, moves
 
 
 TWO_CARDS = """
@@ -289,7 +349,7 @@ from chessr.dreamlearn import DreamLearner
 from chessr.wider import Mind, go_on
 import test_wider as T
 assert len(jax.devices()) == 2
-for rule in (T.WIDE, T.DEEP):
+for rule in (T.WIDE, T.DEEP, T.replace(T.WIDE, enough=0.001)):
     g, _, _, _, m = T.thought(rule, 0)
     rng = np.random.default_rng(3)
     rows = [np.asarray(x, np.int32 if k in ("at", "way") else np.float32) for k, x in zip(Mind._fields, m)] + [g.logp, rng.integers(0, 2 ** 32, (T.N, 40), np.uint32), rng.integers(0, 1000, (T.N, 40, 6))]
@@ -298,7 +358,7 @@ for rule in (T.WIDE, T.DEEP):
         s, t = go_on(Mind(*x[:8]), *x[8:], lambda z, moves, k: T.scrambled(jnp, z, moves), rule, 3)
         return s.last, t
     one, two = jax.jit(f)(*rows), jax.jit(DreamLearner.mapped(SimpleNamespace(mesh=Mesh(np.array(jax.devices()), ("b",))), f, 0, len(rows)))(*rows)
-    assert (np.asarray(one[1].at) >= 0).sum() > 8 * T.N
+    assert (np.asarray(one[1].at) >= 0).sum() > (8 if rule.enough < 1e-6 else 6) * T.N
     for a, b in zip(jax.tree.leaves(one), jax.tree.leaves(two)):
         np.testing.assert_allclose(a, b, atol=1e-5)
 """

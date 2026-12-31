@@ -1,6 +1,7 @@
 """Second thoughts inside the player: a dream that comes back to its boards for other moves is worth exactly what the recorder finds with the same rule if it walks to every picture alone."""
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 BASE, RUN = str(paths.RUNS / "rl_long/last.keras"), str(paths.RUNS / "imagine_gpu/winner")
 
 
+def test_a_plain_rule_needs_nobodys_eyes():
+    """Without a planner the first judge is not asked; the moves and what they are worth stay the same."""
+    school, rules = paths.RUNS / "school/school.npz", paths.RUNS / "fair_rules/rules.npz"
+    if not school.exists() or not (paths.EVAL / "longer/positions.json").exists():
+        pytest.skip("needs step 8's network and step 3d's positions")
+    import chessr.planlearn as pl
+    from chessr.dreamlearn import DreamLearner
+    from chessr.wider import Rule
+    from test_fair import load
+    _, _, _, t, l, _ = load(paths.EVAL / "longer", 16)
+    asked, got = [], []
+
+    def learner(*x, eyes, **more):
+        asked.append(eyes)
+        return DreamLearner(*x, eyes=eyes or len(asked) == 1, **more)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(pl, "DreamLearner", learner)
+        for _ in range(2):
+            L = pl.PlanLearner(BASE, RUN, {"new": (0, False, "rule:0.0042")}, valuer=str(school), lead=True, rules=str(rules), replies=3, answers=3, think=(Rule(theirs=1.0, ours=1.0, share=1.0, enough=0.003), 2))
+            got.append(L.act(t, l, np.zeros((16, 8, 2), np.uint32), np.zeros((16, 0, 256), np.float32), np.zeros(16, np.int32), greedy=True))
+    assert asked == [False, False]                                    # the first time it was asked all the same
+    np.testing.assert_array_equal(got[0][0], got[1][0])
+    for k in ("q", "logp", "value", "there", "over"):
+        np.testing.assert_allclose(got[0][7][k], got[1][7][k], atol=2e-4, err_msg=k)
+    assert np.abs(got[0][7]["line"][..., 2]).max() > 0 and not got[1][7]["line"][..., 2].any()
+    np.testing.assert_allclose(got[0][2], got[1][2], atol=0.05)      # and just as sure of it
+
+
 def test_second_thoughts_in_pictures_are_a_plain_walk_through_them(monkeypatch):
     school, rules = paths.RUNS / "school/school.npz", paths.RUNS / "fair_rules/rules.npz"
     if not school.exists() or not (paths.EVAL / "longer/positions.json").exists():
@@ -20,20 +49,23 @@ def test_second_thoughts_in_pictures_are_a_plain_walk_through_them(monkeypatch):
     import jax.numpy as jnp
     import record_wider as rw
     from chessr.dreamlearn import DreamLearner
-    from chessr.wider import Rule, loops
+    from chessr.wider import Rule, choice, loops
     from test_fair import load
     _, _, _, t, l, _ = load(paths.EVAL / "longer", 16)
     bs = [enc.decode_board(x) for x in t]                             # without the history of the game
-    thinks = {"none": (Rule(), 0), "deep": (Rule(), 3), "wide": (Rule(theirs=3.0, ours=3.0, share=0.5, soft=0.03, prior=0.4), 3)}
+    wide = Rule(theirs=3.0, ours=3.0, share=0.5, soft=0.03, prior=0.4)
+    thinks = {"none": (Rule(), 0), "deep": (Rule(), 3), "wide": (wide, 3), "uneven": (replace(wide, enough=0.003), 5),             # every position as long as it needs
+              "eight": (replace(wide, enough=0.003, candidates=8), 5)}                                                               # and with eight moves to choose from
     twice, got = np.zeros((len(bs), 8, 2), np.uint32), {}
     for name in ("plain", *thinks):
-        m = DreamLearner(BASE, RUN, valuer=str(school), lead=True, rules=str(rules), replies=3, answers=3, think=thinks.get(name))
-        x = jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice))
+        m = DreamLearner(BASE, RUN, valuer=str(school), lead=True, rules=str(rules), replies=3, answers=3, think=thinks.get(name), eyes=name != "eight")
+        x = jax.device_get(jax.jit(lambda *x: m.tree(*x, count=True))(m.tv, m.fz, t, l, twice))
         got[name] = {k: v for k, v in x.items() if k != "feat"}
     ok, logp = got["plain"]["ok"], np.where(got["plain"]["ok"], got["plain"]["logp"], -np.inf)
     for k in ("move", "there", "over", "logp"):
         for name in thinks:
-            np.testing.assert_allclose(got[name][k], got["plain"][k], atol=1e-4, err_msg=k)
+            if name != "eight" or k in ("there", "over"):
+                np.testing.assert_allclose(got[name][k], got["plain"][k], atol=1e-4, err_msg=k)
 
     @jax.jit
     def follow(fz, tokens, path):
@@ -62,17 +94,33 @@ def test_second_thoughts_in_pictures_are_a_plain_walk_through_them(monkeypatch):
         return v if ours else 1 - v, d, np.where((np.arange(6) < count[:, None]) & (d > 0)[:, None], lp, np.nan), [a[:n].tolist() for a, n in zip(first, count)]
     see, off = rw.see, {}
     look = rw.looker(argparse.Namespace(base=BASE, imagination=RUN, precision="float32", judge=str(school), batch=64))
+    chances = look(t, [[int(k) for k in x if k >= 0] for x in l], whole=True)[4]
+    order = np.argsort(-chances, 1, kind="stable")[:, :8]
+    chances = np.take_along_axis(chances, order, 1)
+    eight = [[int(l[i, j]) for j, c in zip(o, cs) if np.isfinite(c)] for i, (o, cs) in enumerate(zip(order, chances))]
+    known = [{int(k) for k in ks[o]} for ks, o in zip(got["eight"]["move"], got["eight"]["ok"])]
+    assert all(k <= set(e) for k, e in zip(known, eight)) and sum(len(k) > 4 for k in known) > 3          # it has thought about a fifth move here and there
     for where, tops in (("pictures", [[int(k) for k in ks[o]] for ks, o in zip(got["plain"]["move"], ok)]),
                         ("real boards", [[enc.index_to_move(int(k), b.turn) for k in ks[o]] for b, ks, o in zip(bs, got["plain"]["move"], ok)])):
         monkeypatch.setattr(rw, "see", walk if where == "pictures" else see)
-        r = rw.Recorder(bs, tops, logp, look)
+        r = rw.Recorder(bs, tops, logp, look, 200)
         for name, think in thinks.items():
+            there, chance = ok, logp
+            if name == "eight":
+                those = eight if where == "pictures" else [[enc.index_to_move(k, b.turn) for k in ks] for b, ks in zip(bs, eight)]
+                r, chance = rw.Recorder(bs, those, chances, look, 200), chances
             *_, (s, cost, mind) = loops(r.rec, *think)
-            x = off[where, name] = np.abs(s.last[:, :4] - got[name]["q"])[ok]
+            if name == "eight":
+                may = np.isfinite(choice(mind, s, chance, think[0]))
+                assert where != "pictures" or (may == got[name]["ok"]).mean() > 0.95
+                there = may & got[name]["ok"]
+            x = off[where, name] = np.abs(s.last[:, :there.shape[1]] - got[name]["q"])[there]
             ways = np.bincount(mind.way[mind.at >= 0], minlength=3)
             print(f"{where}, {name}: off by {x.mean():.5f} on average, {np.median(x):.5f} in the middle, at most", np.round(np.sort(x)[::-1][:6], 4), "boards", cost.mean().round(1), "ways", ways, flush=True)
-            assert name != "wide" or (ways > 10).all()
+            assert name in ("none", "deep") or (ways > 10).all()
+            assert where != "pictures" or (cost == got[name]["boards"]).mean() > 0.8, (name, cost, got[name]["boards"])
+            assert name not in ("uneven", "eight") or cost.min() < 64 and cost.max() > 150
     for name in thinks:
         assert np.quantile(off["pictures", name], 0.9) < 2e-3 and off["pictures", name].mean() < 2e-3, name
         assert off["real boards", name].mean() < 0.03, name
-        assert name == "none" or np.abs(got[name]["q"] - got["none"]["q"])[ok].mean() > 0.01
+        assert name in ("none", "eight") or np.abs(got[name]["q"] - got["none"]["q"])[ok].mean() > 0.01

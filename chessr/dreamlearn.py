@@ -80,7 +80,7 @@ class DreamLearner:
     def __init__(self, base, run, precision: str = "float32", lr: float = 5e-5, warmup: int = 200, value_weight: float = 0.5,
                  imagined: float = 0.5, lines: int = 4, replies: int = 2, plies: int = 3, trust: float = 0.02, seed: int = 0,
                  decay: float = 0.01, valuer=None, answers: int = 1, rules=None, lead: bool | None = None, related: bool | None = None,
-                 related_judge: bool = False, wide: bool | None = None, wide_judge: bool = False, think=None):
+                 related_judge: bool = False, wide: bool | None = None, wide_judge: bool = False, think=None, eyes: bool = True):
         """valuer: None, or a second judge that gives the win chances in dreams (step 4): "copy" of the old one, or the
         path of its weights (JudgeLearner.save), or several paths: judges that answer with one voice (`chorus`). The moves the
         dream follows and the judge's state stay the old judge's.
@@ -91,7 +91,9 @@ class DreamLearner:
         related: do the second judge's blocks know how squares lie to each other (step 8)? None: as its file says. True: also if it has no use for
         it, so that it can be exchanged for one that has (`other`). related_judge: the first judge has them, all zero (chessr/schoollearn.py).
         wide, wide_judge: the same for a judge twice as wide (step 9).
-        think: None, or (rule, rounds): `tree` thinks on from its last boards so many times (chessr/thinking.py), or also comes back to a board for other moves (chessr/wider.py)."""
+        think: None, or (rule, rounds): `tree` thinks on from its last boards so many times (chessr/thinking.py), or also comes back to a board for other moves (chessr/wider.py).
+        eyes: False, there is no planner that needs the first judge's eyes, and the second one leads: the first one is not asked at all, `tree` says zero for what it would have seen. Only then may the rule of
+        `think` look at more candidates than there are lines: `tree` then says of all of them what they are worth ("ok": of those that may be played)."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -133,7 +135,10 @@ class DreamLearner:
             nets["valuer"] = self.valuer_net = judges[0] if len(judges) == 1 else chorus(judges)
             self.fz["valuer"] = put(self.valuer_net.variables)
         assert think is None or lead                                                          # only the judge that leads is asked about thoughts
-        self.think = think
+        assert eyes or lead and valuer is not None
+        known = getattr(think[0], "candidates", lines) if think else lines                    # moves that the player may choose from
+        assert known == lines or known > lines and not eyes
+        self.think, self.eyes = think, eyes
         if lead is not None:
             assert valuer is not None
             self.fz["lead"] = jax.device_put(np.bool_(lead), same)
@@ -246,14 +251,14 @@ class DreamLearner:
             move = jnp.take_along_axis(legal, pick[:, None], 1)[:, 0].astype(jnp.int16)
             return move, jnp.exp(pi).astype(jnp.float16), value.astype(jnp.float32), v0.astype(jnp.float32), h, q, slot
 
-        def tree(tv, fz, tokens, legal, twice, leaves=False):
+        def tree(tv, fz, tokens, legal, twice, leaves=False, count=False):
             """The same dream, every board of it: what chessr/planner.py reads. Boards in the order root, after each
             candidate (L), after each reply (L R), after each answer of ours (L R A). A candidate is worth what its worst
             reply leaves us, a reply what our best answer makes of it. line: for every board the log probability of the
             move that led there / 3; how far it is from deciding: the outcome of a reply above the worst one's, of an
             answer below the best one's, of the judge's first look above the candidate's; and by how much the old judge
             likes it better than the second one (where they differ, both are often wrong). leaves=True adds what
-            `extend` needs to dream on from each of the L R line endings (step 5)."""
+            `extend` needs to dream on from each of the L R line endings (step 5). count=True adds how many boards were pictured for each position."""
             n, L, R, A = tokens.shape[0], lines, replies, answers
             assert plies == 3 and (A == 1 or not leaves)
 
@@ -268,22 +273,25 @@ class DreamLearner:
 
             def look_again(z, alone):                # the judge's last state; the compiler merges it with picture's call
                 return judged(tv, z, rulebook(fz, z)[1].astype(jnp.float32), fz, alone)
-            z = net(fz, "encode", tokens.astype(jnp.int32))
-            logits, v0, f0, d0 = judged(tv, z, mask_of(legal), fz)
+            root = z = net(fz, "encode", tokens.astype(jnp.int32))
+            logits, v0, f0, d0 = judged(tv, z, mask_of(legal), fz, not eyes)
             lp = jnp.where(legal >= 0, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
             lp = jax.nn.log_softmax(lp, -1)
-            top, slot = jax.lax.top_k(lp, L)
-            ok, mv = jnp.isfinite(top), jnp.take_along_axis(legal, slot, 1).astype(jnp.int32)
-            z, lg, v1, over1, n_legal, h, (f1, d1, e1) = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L))
+            top_all, slot = jax.lax.top_k(lp, known)
+            ok_all, mv_all = jnp.isfinite(top_all), jnp.take_along_axis(legal, slot, 1).astype(jnp.int32)
+            top, ok, mv = top_all[:, :L], ok_all[:, :L], mv_all[:, :L]
+            z, lg, v1, over1, n_legal, h, (f1, d1, e1) = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L), not eyes)
             z1, lg1 = z, lg
             _, rr = jax.lax.top_k(lg, R)
             p2 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), rr, 1).reshape(-1)
             real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(R) < n_legal[:, None])
             tw = rep(rep(twice, L), R)
-            z, lg, v2, over2, n_own, _, (f2, d2, e2) = see(rep(z, R), rr.reshape(-1), tw)
+            z, lg, v2, over2, n_own, _, (f2, d2, e2) = see(rep(z, R), rr.reshape(-1), tw, not eyes)
             _, best = jax.lax.top_k(lg, A)                                                     # (n L R, A)
             p3 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), best, 1)
-            z, lg3, v3, over3, n_last, _, (f3, d3, e3) = see(rep(z, A), best.reshape(-1), rep(tw, A))
+            z, lg3, v3, over3, n_last, _, (f3, d3, e3) = see(rep(z, A), best.reshape(-1), rep(tw, A), not eyes)
+            if not eyes:
+                (f0, d0), (f1, d1), (f2, d2), (f3, d3) = ((jnp.zeros((k, *judge.output["feat"].shape[1:]), jnp.float32), jnp.zeros(k)) for k in (n, n * L, n * L * R, n * L * R * A))
             there2 = real.reshape(-1)
             there3 = (there2 & ~over2)[:, None] & (jnp.arange(A) < n_own[:, None])
             a, b, d = 1 - v1, v2, (1 - v3).reshape(-1, A)                          # for the player
@@ -291,14 +299,15 @@ class DreamLearner:
                 assert (L, R, A) == (thinking.C, thinking.R, thinking.A)
 
                 second = isinstance(think[0], wider.Rule)                          # does it also come back to a board, for the next three moves there?
+                assert second or known == L
                 M = 2 * R if second else R
 
                 def likeliest(lg, count, over):
                     p, first = jax.lax.top_k(jax.nn.log_softmax(lg, -1), M)
                     return first, jnp.where((jnp.arange(M) < count[:, None]) & ~over[:, None], p, jnp.nan)
 
-                def look(z, mv, k):
-                    z, lg, v, over, count, _, (_, _, e) = see(z, mv, rep(twice, k), alone=True)       # the second judge leads; what the first one thinks of a thought nobody asks
+                def look(z, mv, k):                                                # k: so many rows for each position, or each row's position
+                    z, lg, v, over, count, _, (_, _, e) = see(z, mv, rep(twice, k) if isinstance(k, int) else twice[k], alone=True)       # the second judge leads; what the first one thinks of a thought nobody asks
                     return z, *likeliest(lg, count, over), v, e
 
                 def level(there, shape, *x):
@@ -310,16 +319,26 @@ class DreamLearner:
                 if second:
                     first1, p1 = likeliest(lg1, n_legal, over1 | ~ok.reshape(-1))
                     _, own = likeliest(lg, n_own, over2 | ~there2)
+                    parts, after = [[z1, first1, p1, V0, D0], [z, first, p, V2.reshape(n, -1), D2.reshape(n, -1)]], [h]
+                    if known > L:                                                  # a glance at the boards after the other candidates
+                        rest, there = known - L, ok_all[:, L:]
+                        zx, lgx, vx, overx, n_x, hx, (_, _, ex) = see(rep(root, rest), jnp.maximum(mv_all[:, L:], 0).reshape(-1), rep(twice, rest), alone=True)
+                        parts.insert(1, [zx, *likeliest(lgx, n_x, overx | ~there.reshape(-1)), *level(there, (rest,), 1 - vx, ex)])
+                        after.append(hx)
+                    zs, firsts, ps, vs, ds = zip(*parts)
 
-                    def theirs(*x):                                                # after the candidates, then after our answers
+                    def theirs(x):                                                 # after the candidates, then after our answers
                         return jnp.concatenate([y.reshape(n, -1, *y.shape[1:]) for y in x], 1)
-                    dreamt = wider.Mind(jnp.concatenate([V0, V2.reshape(n, -1)], 1), jnp.concatenate([D0, D2.reshape(n, -1)], 1), theirs(p1, p), jnp.where(jnp.isfinite(p1[:, 0]).reshape(n, L), jnp.arange(L), -1),
-                                        jnp.zeros((n, L), jnp.int32), V1, D1, own.reshape(n, L, R, M))
-                    settled, _ = wider.go_on(dreamt, jnp.where(ok, top, -jnp.inf), theirs(z1, z), theirs(first1, first), look, *think)
-                    thought = thinking.Settled(settled.last[:, :L], settled.last[:, L:], None)
+                    dreamt = wider.Mind(jnp.concatenate(vs, 1), jnp.concatenate(ds, 1), theirs(ps), jnp.where(jnp.isfinite(p1[:, 0]).reshape(n, L), jnp.arange(L), -1), jnp.zeros((n, L), jnp.int32), V1, D1,
+                                        own.reshape(n, L, R, M))
+                    chances = jnp.where(ok_all, top_all, -jnp.inf)
+                    settled, pictured = wider.go_on(dreamt, chances, theirs(zs), theirs(firsts), look, *think)
+                    on = jnp.isfinite(pictured.v[:, known + L * R * A:]).sum(1) + jnp.isfinite(pictured.v1[:, L:]).sum((1, 2)) + ok_all[:, L:].sum(1)
+                    thought = thinking.Settled(settled.last[:, :L], settled.last[:, known:], None)
                 else:
                     last = {"z": z.reshape(n, L * R * A, *z.shape[1:]), "moves": first.reshape(n, L * R * A, R), "p": p.reshape(n, L * R * A, R)}
-                    thought, _ = thinking.go_on(thinking.Dream(V0, V1, V2, D0, D1, D2, P1, P2), jnp.where(ok, top, -jnp.inf), last, look, *think)
+                    thought, pictured = thinking.go_on(thinking.Dream(V0, V1, V2, D0, D1, D2, P1, P2), jnp.where(ok, top, -jnp.inf), last, look, *think)
+                    on = sum(jnp.isfinite(pictured[k]).reshape(n, -1).sum(1) for k in ("v1", "v2") if pictured)
                 d = jnp.where(there3, thought.last[:, :L * R * A].reshape(d.shape), d)
             c = jnp.where(over2, v2, jnp.where(there3, d, -jnp.inf).max(-1))
             end = jnp.where(there2, c, jnp.inf).reshape(n * L, R).min(-1)
@@ -336,9 +355,13 @@ class DreamLearner:
             more = {} if not leaves else {"leaf_z": z.reshape(n, L * R, *z.shape[1:]), "leaf_lg": lg3.reshape(n, L * R, -1),
                                           "leaf_tw": tw.reshape(n, L * R, *tw.shape[1:]), "leaf_out": jnp.where(there2, c, jnp.inf).reshape(n, L * R),
                                           "leaf_alive": (there3 & ~over3).reshape(n, L * R)}
-            return more | {"feat": feat, "value": row(wp(v0), a, b, d), "there": row(jnp.ones(n, bool), ok, there2, there3),
-                    "over": row(jnp.zeros(n, bool), over1, over2, over3), "logp": jnp.where(ok, top, 0.0), "q": jnp.where(ok, q, 0.0),
-                    "ok": ok, "move": jnp.where(ok, mv, -1), "after": h.reshape(n, L, 2),
+            chosen = {"logp": jnp.where(ok, top, 0.0), "q": jnp.where(ok, q, 0.0), "ok": ok, "move": jnp.where(ok, mv, -1), "after": h.reshape(n, L, 2)}
+            if known > L:
+                may = jnp.isfinite(wider.choice(pictured, settled, chances, think[0], jnp))
+                chosen = {"logp": jnp.where(may, top_all, 0.0), "q": jnp.where(may, settled.last[:, :known], 0.0), "ok": may, "move": jnp.where(may, mv_all, -1), "after": theirs(after)}
+            if count:
+                more["boards"] = row(jnp.ones(n, bool), ok, there2, there3).sum(1) + (0 if think is None else on)
+            return more | chosen | {"feat": feat, "value": row(wp(v0), a, b, d), "there": row(jnp.ones(n, bool), ok, there2, there3), "over": row(jnp.zeros(n, bool), over1, over2, over3),
                     "line": jnp.stack([row(jnp.zeros(n), *chance) / 3, row(jnp.zeros(n), *gap), row(*doubt)], -1),
                     "replies": rr.reshape(n, L, R).astype(jnp.int32),
                     "best": best.reshape(n, L, R, *((A,) if A > 1 else ())).astype(jnp.int32)}
