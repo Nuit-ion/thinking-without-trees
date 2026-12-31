@@ -1527,6 +1527,10 @@ games of its own. Given away per 100 moves:
   on both sides, so that thinking on is the only difference. A planner that learns while it reads the longer dream comes after that.
 - *Speed:* 58 positions a second with today's dream, 13 thinking on; asking only the judge that leads should make that about 18.
 
+**Is today's planner still worth its place? (written before the games are played)** After the match, if there are graphics card hours left this week: 1,000 games between two players that both think on, in one and the same dream. One goes by the rule alone
+(`rule:0.0042`, no planner), the other by today's planner. If one of them is better, the whole interval beside 0, it is the one to go on with; if neither is, the planner stays. Only games can say it: learning from wins
+has made players stronger before without changing what they give away.
+
 ### Lessons where there is doubt (2026-12-31, a change of step 9's second night, written while that job still waits for its TPU)
 
 **What the recording also shows** (`scripts/where_to_learn.py`, only the openings to try on). Both networks have judged the same 9,008 positions, step 8's and the wide one, which began as its copy and learned for one night. The boards after

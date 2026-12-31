@@ -122,6 +122,12 @@ class Plan(layers.Layer):
                 "n_heads": self.n_heads, "n_blocks": self.n_blocks, "n_read": self.n_read, "trust": self.trust, "answers": self.answers}
 
 
+def plain(net: Plan, trust: float) -> list:
+    """Weights for a freshly built planner that corrects nothing: it takes the move whose worst outcome + trust * log policy is highest, as the dream's own rule does."""
+    assert not np.any(net.out.kernel) and not np.any(net.out.bias) and trust > 0
+    return [np.float32([np.log(trust / net.trust) / 20, 0]) if v is net.scale else np.asarray(v) for v in net.trainable_variables]
+
+
 def widen(weights: list, old: Plan, new: Plan) -> list:
     """weights: a trained planner's, in the order of old.trainable_variables (`old` and `new` are built, same notes). The
     same for `new`, which reads a wider dream: a further reply is introduced as the last one the old planner knew, and

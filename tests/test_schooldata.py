@@ -161,5 +161,8 @@ def test_a_step_is_put_together_from_all_sources_or_from_what_there_is():
     b = lib.batch((8, 6, 20), rng)
     assert {k.split("_")[0] for k in b} == {"p", "f", "s"} and (b["s_value"] == 0.25).all() and (b["p_tokens"][:, 0] == 1).all()
     assert b["p_tokens"].shape == (8, 68) and b["f_moves"].shape == (6, KIDS) and all(f"p_{c}" in b for c in (*ROWS, "flip"))
+    b = lib.batch((8, 6, 20), rng, 3)                                                        # three times as many to choose from, with a lot for each; the singles are taken as they come
+    assert b["p_tokens"].shape == (24, 68) and b["f_moves"].shape == (18, KIDS) and b["s_tokens"].shape == (20, 68)
+    assert b["p_lot"].shape == (24,) and b["f_lot"].shape == (18,) and b["p_lot"].dtype == np.float32 and 0 <= b["p_lot"].min() < b["p_lot"].max() < 1 and "s_lot" not in b
     lib.new.add(practice(9, 3))                                                              # new practice: seven in eight of the practice, each at most twice on average
     assert [int((lib.batch((8, 6, 20), rng)["p_tokens"][:, 0] == 3).sum()) for _ in range(4)] == [7, 7, 0, 0]

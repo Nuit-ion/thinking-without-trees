@@ -14,7 +14,8 @@ Step 9: if one of the two judges is twice as wide, each side has a dream of its 
 --part 3/10 plays only the openings 3, 13, 23, ... (3,4/10: also 4, 14, ...) and says no result: ten machines can share a match
 (scripts/join_match.py). On a machine without a graphics card: --exact --group 1.
 
-A planner is <version>=<weights>, version none (no scratchpad) or kept (it goes along through the game).
+A planner is <version>=<weights>, version none (no scratchpad) or kept (it goes along through the game). none=rule:0.0042: no planner, the dream's own rule, with that much trust
+in the first impression.
 Result: data/matches/<name>/ as written by scripts/arena.py (score of the new one). --mark: Elo it has to reach.
 """
 from __future__ import annotations
@@ -92,6 +93,9 @@ def main():
     if a.dream and not a.same_dream:                                  # two shapes of dream: each side has its own
         sides = [(PlanLearner(a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=a.valuer, rules=a.rules, **shape), 0, None),
                  (PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision), 0, None)]
+    elif a.old_thinks and a.old_leads and a.new_judge == a.valuer:    # one and the same dream, and both think on in it: only the planners differ
+        L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, lead=True, think=read_rule(a.think), **shape)
+        sides = [(L, 0, None), (L, 1, None)]
     elif a.new_judge and (a.think or is_wide(a.new_judge) != is_wide(a.valuer)):      # the same shape of dream, but not of network, or only one goes on
         sides = [(PlanLearner(a.base, a.imagination, {n: arms[n]}, a.precision, valuer=judge, rules=a.rules, lead=lead, think=think, **shape), 0, None)
                  for n, judge, lead, think in (("new", a.new_judge, True, read_rule(a.think) if a.think else None), ("old", a.valuer, a.old_leads, read_rule(a.think) if a.old_thinks else None))]

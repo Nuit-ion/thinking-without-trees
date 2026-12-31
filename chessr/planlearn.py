@@ -15,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 
 from .dreamlearn import DreamLearner
-from .planner import Plan, widen
+from .planner import Plan, plain, widen
 from .rl import gae
 
 KEYS = ("seen", "value", "there", "over", "logp", "q", "ok")         # what a planner reads (with several answers also "line")
@@ -25,7 +25,7 @@ class PlanLearner:
     def __init__(self, base, imagination, arms: dict, precision: str = "float32", temperature: float = 0.25, lr: float = 1e-4,
                  clip: float = 0.2, critic_weight: float = 0.25, warmup: int = 100, seed: int = 0, valuer=None, replies: int = 2,
                  answers: int = 1, rules=None, share: bool = True, lead: bool | None = None, related: bool | None = None, wide: bool | None = None, think=None):
-        """arms: name -> (number of notes, kept?, path of its weights). replies, answers: the shape of the dream; rules: its
+        """arms: name -> (number of notes, kept?, path of its weights; "rule:0.0042": no planner, the dream's own rule with that trust in the first impression). replies, answers: the shape of the dream; rules: its
         closer look at what is allowed (step 6b); lead: does the second judge name the moves too (step 7)? related: does it know how squares lie to
         each other (step 8; None: as its file says), is it twice as wide (step 9)? think: does the dream go on (DreamLearner)? share=False: every device does all of a learning step on its own, only to
         show what that does (scripts/check_copies.py)."""
@@ -42,8 +42,8 @@ class PlanLearner:
         for n, (notes, kept, path) in arms.items():
             net = Plan(notes, replies=replies, answers=answers, name=f"plan_{n}")
             net.build()
-            z = np.load(path)
-            w = [z[f"a{i}"] for i in range(sum(k[0] == "a" for k in z.files))]
+            z = {} if str(path).startswith("rule:") else np.load(path)
+            w = [z[f"a{i}"] for i in range(sum(k[0] == "a" for k in z.files))] if z else plain(net, float(path.split(":")[1]))
             if len(w) != len(net.trainable_variables):                # a planner of today's dream, put on a wider one (step 6)
                 was = Plan(notes)
                 was.build()

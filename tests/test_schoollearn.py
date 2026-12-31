@@ -156,6 +156,45 @@ def test_in_portions_it_is_the_same_step():
     assert max(float(np.abs(x - y).max()) for x, y in zip(*(s[1] for s in seen))) < 5e-5
 
 
+@needs_model
+@pytest.mark.parametrize("nf", [4, 0])
+def test_it_learns_where_it_is_in_doubt(nf):
+    """With a pool the network glances at the positions and takes those it is in doubt about: the same step as if it had been given just these."""
+    import jax
+    from chessr.schoollearn import SchoolLearner
+    rng = np.random.default_rng(11)
+    b, _ = batch(rng, 3, max(nf, 1), 6)
+    b = {c: v[:nf] if c[0] == "f" else v for c, v in b.items()}
+    for c in "sfp":
+        b[c + "_flip"] = (b[c + "_tokens"][:, 64] == 0) & (rng.random(len(b[c + "_tokens"])) < 0.5)
+    lot = {c: rng.random(len(b[c + "_tokens"]), np.float32) for c in "pf"}
+    L = SchoolLearner(BASE, IMAGINE, START, RULES, pool=2)
+    log = {k: float(v) for k, v in L.update(L.spread(b | {f"{c}_lot": x for c, x in lot.items()}), 3e-4).items()}
+    after = jax.device_get(L.p)
+    del L
+    L, seen = SchoolLearner(BASE, IMAGINE, START, RULES), {}
+    L.prepare("grade", np.zeros((3, 68), np.uint8), np.zeros((3, 12), np.int16), np.zeros((3, BOARDS), np.int16))
+    L.prepare("glance", np.zeros((3, 68), np.uint8))
+    rows, chosen, doubts = {c: v for c, v in b.items() if c[0] == "s"}, [], []
+    for c in "pf":
+        t, f = b[c + "_tokens"], b[c + "_flip"]
+        if not len(t):
+            rows |= {k: v for k, v in b.items() if k[0] == c}
+            continue
+        t = np.where(f[:, None], np.concatenate([t[:, FLIP[:64]], t[:, 64:65], np.where(t[:, 65:66] > 0, 9 - t[:, 65:66], 0), t[:, 66:]], 1), t).astype(np.uint8)
+        d = L.look("glance", (t,), 3)[0]
+        assert d.shape == (len(t),) and (d > 0).all() and (d < 0.5).all() and d.std() > 0
+        best = np.argsort(-(2 * np.log(d) - np.log(-np.log(lot[c]))))[:len(t) // 2]
+        rows |= {k: v[best] for k, v in b.items() if k[0] == c}
+        chosen, doubts, seen[c] = [*chosen, *d[best]], [*doubts, *d], best
+    want = {k: float(v) for k, v in L.update(L.spread(rows), 3e-4).items()}
+    assert log.pop("doubt offered") == pytest.approx(np.mean(doubts), rel=1e-3) and log.pop("doubt chosen") == pytest.approx(np.mean(chosen), rel=1e-3)
+    assert set(log) == set(want) and len(set(seen["p"])) == 3
+    for k in want:
+        np.testing.assert_allclose(log[k], want[k], rtol=2e-3, atol=1e-5, err_msg=k)
+    assert max(float(np.abs(x - y).max()) for x, y in zip(after, jax.device_get(L.p))) < 5e-5
+
+
 def test_the_ways_through_a_step_can_be_changed():
     """The lesson tries several ways to go through its steps and stays with the fastest (scripts/school.py): the weights must not notice."""
     import jax

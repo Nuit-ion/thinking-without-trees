@@ -6,6 +6,7 @@ start), and there are three kinds of rows in every step (chessr/schooldata.py):
     singles    s_tokens (n, 68), s_move (n,), s_value (n,), s_flip (n,)
     families   f_tokens (n, 68), f_legal (n, 235), f_moves (n, 5), f_value (n, 6), f_flip (n,)
     practice   p_tokens (n, 68), p_moves (n, 12), p_value (n, 11), p_over (n, 11), p_best (n, 11), p_flip (n,)
+With a pool there are more rows of families and practice than a step has room for, and it takes those about whose position the network is in doubt.
 flip: show this row with left and right swapped (only where nobody may castle).
 Lessons: value (who is winning, on every board), between (how the boards after the moves of one position compare: families and practice), policy
 (Stockfish's move: in the positions of the families, on all boards of the practice).
@@ -37,11 +38,13 @@ def first_copy(mapped):
 
 class SchoolLearner:
     def __init__(self, base, imagination, start, rules, precision: str = "float32", related: bool = True, between: float = 60.0, policy: float = 1.0,
-                 decay: float = 0.01, wide: bool = False, portions: int = 1):
+                 decay: float = 0.01, wide: bool = False, portions: int = 1, pool: int = 1):
         """start: the judge it begins as (step 7's). between, policy: how much these lessons count beside the value, as in chessr/baselearn.py.
         wide: it is twice as wide (step 9). It begins by saying what `start` says, with a new half drawn by lot, unless `start` is as wide already.
         portions: a device goes through its rows of a step in so many portions, one after the other, and takes the step with the sum of what they teach. That is the
-        same step, but what is calculated in between fits into the fast memory of a TPU. Every kind of rows has to be divisible by it."""
+        same step, but what is calculated in between fits into the fast memory of a TPU. Every kind of rows has to be divisible by it.
+        pool: practice and families come with so many times the rows a step has room for, and a number p_lot, f_lot between 0 and 1 for each. A device glances at its positions
+        and learns from those the network is in doubt about (`chosen`)."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -54,6 +57,7 @@ class SchoolLearner:
         zeros = jax.device_put([np.zeros(x.shape, np.float32) for x in self.p], m.same)
         self.opt = jax.device_put((zeros, zeros, np.zeros((), np.int32), np.float32(2.0 ** 13 if half else 1.0), np.zeros((), np.int32)), m.same)
         edges, sigma, mirror = jnp.linspace(0, 1, bins + 1), 0.75 / bins, jnp.asarray(FLIP_MOVE)
+        centers = (jnp.arange(bins) + 0.5) / bins
 
         def board(t, flip):
             """Left and right swapped where `flip` says so."""
@@ -89,6 +93,29 @@ class SchoolLearner:
             if k:
                 parts.insert(0, [x.reshape(k, -1) for x in jax.lax.map(lambda x: say(w, *x), tuple(x[:k].reshape(-1, size, *x.shape[1:]) for x in (z, legal)))])
             return dict(zip(("value", "policy"), map(jnp.concatenate, zip(*parts))))
+
+        def doubt(w, fz, tokens, size=64):
+            """How unsure the network is about who is winning in these positions: how wide its answer is spread. w: the weights, `opened`."""
+            z, k = net(fz, "encode", tokens.astype(jnp.int32)), len(tokens) // size * size
+
+            def width(z):
+                v = say(w, z, jnp.zeros((1, enc.N_MOVES), jnp.float32), 1)[0].astype(jnp.float32)
+                return jnp.sqrt((jax.nn.softmax(v, -1) * (centers - m.wp(v)[:, None]) ** 2).sum(-1))
+            parts = [jax.lax.map(width, z[:k].reshape(-1, size, *z.shape[1:])).reshape(-1)] if k else []
+            return jnp.concatenate(parts + ([width(z[k:])] if k < len(z) else []))
+
+        def chosen(w, fz, b):
+            """Of practice and families one row in `pool`: a row's chance to be among them grows with the square of the doubt about its position. In the most doubtful third of the
+            positions lie two thirds of the network's errors, and two thirds of what a lesson teaches (docs/IMAGINATION.md, "Lessons where there is doubt"); to look at one costs a
+            thirtieth of learning from its eleven boards. Only the position decides, never what Stockfish says about it: a network that is taught more often where
+            it does not know stays honest about how much it does not know. -> the rows of a step, the mean doubt about all positions and about these."""
+            n = [b[c + "_tokens"].shape[0] for c in "pf"]
+            d = doubt(w, fz, jnp.concatenate([board(b[c + "_tokens"], b[c + "_flip"]) for c in "pf"]))
+            lot = jnp.clip(jnp.concatenate([b["p_lot"], b["f_lot"]]), 1e-9, 1 - 1e-7)
+            score = 2 * jnp.log(jnp.maximum(d, 1e-4)) - jnp.log(-jnp.log(lot))                   # the largest of these: drawn by lot without putting back, with weights d ** 2
+            best = [jax.lax.top_k(x, len(x) // pool)[1] for x in jnp.split(score, [n[0]])]
+            rows = {k: v if k[0] == "s" else v[best["pf".index(k[0])]] for k, v in b.items() if k not in ("p_lot", "f_lot")}
+            return rows, {"doubt offered": d.mean(), "doubt chosen": d[jnp.concatenate([best[0], n[0] + best[1]])].mean()}
 
         def seems_allowed(fz, z):
             return net(fz, "read", z)["legal"] + net(fz, "rules", z)["legal"] > 0
@@ -145,6 +172,8 @@ class SchoolLearner:
             def own(x):
                 """Every device has its own of it from here on. Without this JAX would add up the gradients of all devices in every single portion."""
                 return jax.tree.map(lambda v: jax.lax.pcast(v, ("b",), to="varying"), x) if m.n_dev > 1 else x
+            w, back = jax.vjp(opened, own(p))
+            b, glance = chosen(w, fz, b) if pool > 1 else (b, {})
             ns, nf, k = (b[c + "_tokens"].shape[0] // portions for c in "sfp")
             assert all(b[c + "_tokens"].shape[0] == portions * n for c, n in zip("sfp", (ns, nf, k))), "the rows cannot be divided among the portions"
             asked = k * BOARDS + nf                                     # boards that are asked for a move
@@ -175,7 +204,6 @@ class SchoolLearner:
             n = total({c: x.sum().astype(jnp.float32) for c, x in jax.vmap(counted)(seen[3], seen[5]).items()})
             many = jnp.maximum(n["between families"] + n["between practice"], 1)
             n = {c: jnp.maximum(x, 1) for c, x in n.items()}
-            w, back = jax.vjp(opened, own(p))
             nothing = own((jax.tree.map(lambda x: jnp.zeros(x.shape, jnp.float32), w), {c: jnp.zeros((), jnp.float32) for c in n}))
 
             def portion(w, x):
@@ -191,9 +219,9 @@ class SchoolLearner:
             g, x = jax.lax.scan(one, nothing, seen)[0]
             # added up over the devices once, and last of all: what a device still adds up by itself after that it may round in its own way, and then its copy of the weights
             # goes its own way too (tests/test_schoollearn.py)
-            g, x = total((back(jax.tree.map(lambda x, y: x.astype(y.dtype), g, w))[0], x))
+            g, x, glance = total((back(jax.tree.map(lambda x, y: x.astype(y.dtype), g, w))[0], x, glance))
             log = {c: x[c] / n[c] for c in ("value", "policy", "policy practice")} | {"between": (x["between families"] + x["between practice"]) / many}
-            return g, log | {c: jnp.sqrt(x[c] / n[c]) for c in x if c not in log}
+            return g, log | {c: jnp.sqrt(x[c] / n[c]) for c in x if c not in log} | {c: v / m.n_dev for c, v in glance.items()}
 
         def train(p, opt, fz, b, rate, portions=portions):
             mu, nu, t, scale, good = opt
@@ -256,12 +284,16 @@ class SchoolLearner:
                     lot.append(which)
                     z = net(fz, "step", [z, jnp.maximum(played, 0)])
             return jnp.concatenate([*out, jnp.stack(lot, 1)], 1).astype(jnp.int16), chance
+
+        def glance(p, fz, tokens):
+            """The doubt about each position (`doubt`)."""
+            return doubt(opened(p), fz, tokens),
         self._agree, self.updates = first_copy(m.mapped) if m.n_dev > 1 else None, 0
         self._train, self._several, self._pictures = jax.jit(train), jax.jit(several), pictures
         self._in_portions = lambda k: jax.jit(partial(several, portions=k), out_shardings=m.same)
         self.ways, self.way = {}, None
         self.spread_steps = NamedSharding(m.mesh, PartitionSpec(None, "b"))
-        self._programs = {"grade": (grade, 3), "name": (name, 3)}
+        self._programs = {"grade": (grade, 3), "name": (name, 3), "glance": (glance, 1)}
         self._ready = {}
 
     # ------------------------------------------------------------------ learning
@@ -297,7 +329,7 @@ class SchoolLearner:
         self._ready[what] = made
 
     def look(self, what: str, rows, size: int) -> list:
-        """"grade": (tokens, moves, best) or "name": (tokens, legal, lots), any number of rows, `size` at a time (the size it was prepared for)."""
+        """"grade": (tokens, moves, best), "name": (tokens, legal, lots) or "glance": (tokens,), any number of rows, `size` at a time (the size it was prepared for)."""
         n, parts = len(rows[0]), []
         for i in range(0, n, size):
             x = [r[i:i + size] for r in rows]

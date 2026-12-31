@@ -36,7 +36,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "shapes-small": ("cpu", 60, {"sets": [OLD], "from": VALUED + [ME + "lesson"]}),
     "wins": ("tpu", 535, WAITING),
     **{p: ("cpu", 110, WAITING) for p in ("wide-small", "wide-small-again")},
-    **{p: ("cpu", 110, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins"]}) for p in ("tests", "tests-dreams", "tests-pictures")},
+    **{p: ("cpu", 110, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins"]}) for p in ("tests", "tests-dreams", "tests-pictures", "tests-doubt")},
     "wide-more": ("tpu", 535, MORE),
     "wide-more-small": ("cpu", 110, MORE),
     "wide-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wins"]}),
@@ -45,7 +45,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "wide-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wins"]}),
     "more-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),                    # the same after the second night
     "more-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),
-    **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards"]}) for p, m, limit in (("think-mark", "gpu", 160), ("think-match", "gpu", 240), ("think-stockfish", "gpu", 120), ("think-small", "cpu", 120))},
+    **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards"]}) for p, m, limit in (("think-mark", "gpu", 160), ("think-match", "gpu", 240), ("think-stockfish", "gpu", 120), ("think-small", "cpu", 120),
+                                                                                                                                ("think-plain", "gpu", 170), ("think-plain-small", "cpu", 110))},
     "mistakes": ("cpu", 110, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}),
     "wide-later-small": ("cpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-small"]}),
     "wins-cards": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}),

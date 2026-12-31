@@ -231,9 +231,10 @@ class Library:
             n -= len(x["tokens"])
         return {k: np.concatenate([o[k] for o in out]) for k in out[0]} if out else None
 
-    def batch(self, shape, rng) -> dict | None:
-        """Rows for one step: practice (one in eight at least from step 7 and earlier lessons, the others new), families, singles."""
-        k, nf, ns = shape
+    def batch(self, shape, rng, pool: int = 1) -> dict | None:
+        """Rows for one step: practice (one in eight at least from step 7 and earlier lessons, the others new), families, singles. pool: of the first two so many times as many,
+        with a lot for each; the network takes those it can learn most from."""
+        k, nf, ns = shape[0] * pool, shape[1] * pool, shape[2]
         if not self.old.n or any(self.wait.get(name) and not getattr(self, name).n for name in ("singles", "families")):
             return None                                          # nothing is taken off a shelf before there is something of everything
         new = self.new.draw(k - k // 8)
@@ -253,6 +254,8 @@ class Library:
         for c in parts:
             t = b[f"{c}_tokens"]
             b[f"{c}_flip"] = (rng.random(len(t)) < 0.5) & (t[:, 64] == 0)
+            if pool > 1 and c != "s":
+                b[f"{c}_lot"] = rng.random(len(t), np.float32)
         return b
 
 
@@ -279,12 +282,12 @@ def learn(a):
 
     from chessr.schoollearn import SchoolLearner
     devices = len(jax.devices())
-    L = SchoolLearner(a.base, a.imagination, a.start, a.rules, a.precision, related=not a.plain, between=a.between, policy=a.policy, wide=a.wide)
+    L = SchoolLearner(a.base, a.imagination, a.start, a.rules, a.precision, related=not a.plain, between=a.between, policy=a.policy, wide=a.wide, pool=a.pool)
     per_step = devices * (shape[0] * BOARDS + shape[1] * (1 + data.KIDS) + shape[2])
     say(f"{jax.devices()}: {per_step:,} boards a step, {sum(x.size for x in L.p) / 1e6:.1f} million weights learn")
 
     # what the devices look at besides the lesson is compiled meanwhile
-    look = {"grade": a.look // devices * devices, "name": 8 * a.look // devices * devices}
+    look = {"grade": a.look // devices * devices, "name": 8 * a.look // devices * devices, "glance": 8 * a.look // devices * devices}
 
     def prepare(what, *rows):
         try:
@@ -294,9 +297,10 @@ def learn(a):
             say(f"cannot {what}: {e!r}"[:1500])
     n = look["grade"]
     last = {what: threading.Thread(target=prepare, args=(what, *rows), daemon=True) for what, rows in (("grade", (np.zeros((n, 68), np.uint8), np.zeros((n, 12), np.int16), np.zeros((n, BOARDS), np.int16))),
-                                                                                                       ("name", (np.zeros((8 * n, 68), np.uint8), np.zeros((8 * n, 235), np.uint8), np.zeros((8 * n, 2), np.float32))))}
+                                                                                                       ("name", (np.zeros((8 * n, 68), np.uint8), np.zeros((8 * n, 235), np.uint8), np.zeros((8 * n, 2), np.float32))),
+                                                                                                       ("glance", (np.zeros((8 * n, 68), np.uint8),)))}
     for what, thread in last.items():
-        if what == "grade" or a.workers:
+        if what == "grade" or a.workers and (what == "name" or a.glance > 1):
             thread.start()
 
     rng, ready, over = np.random.default_rng(1), queue.Queue(8), threading.Event()
@@ -304,7 +308,7 @@ def learn(a):
     def feed():
         try:
             while not over.is_set():
-                b = lib.batch([x * devices * a.at_once for x in shape], rng)
+                b = lib.batch([x * devices * a.at_once for x in shape], rng, a.pool)
                 if b is None:
                     time.sleep(0.5)
                     continue
@@ -453,7 +457,12 @@ def learn(a):
             recent, said, steps_said = [], time.time(), i
         wait = time.time() - last_named                           # new names every now and then, and sooner if Stockfish would run out of work
         if "name" in L._ready and lib.roots and (done < 0.97 or len(ends) > 1) and (wait > 60 * a.name_every or wait > 120 and given - lib.valued < a.name // 4 <= sum(len(x["tokens"]) for x in lib.roots)):
-            x, s = lib.some_roots(a.name), time.time()
+            x, s = lib.some_roots(a.name * (a.glance if "glance" in L._ready else 1)), time.time()
+            if a.glance > 1 and "glance" in L._ready:              # of so many times as many positions those it is most in doubt about: Stockfish's time is better spent there
+                d, lot, there = L.look("glance", (x["tokens"],), look["glance"])[0], np.random.default_rng((10, named)).random(len(x["tokens"])), len(x["tokens"])
+                pick = np.sort(np.argsort(-(2 * np.log(np.maximum(d, 1e-4)) - np.log(-np.log(np.clip(lot, 1e-12, 1 - 1e-12)))))[:max(there // a.glance, 1)])
+                x = {k: v[pick] for k, v in x.items()}
+                say(f"glanced at {there:,} positions, {time.time() - s:.0f}s: mean doubt {d.mean():.4f}, about the {len(pick):,} chosen ones {d[pick].mean():.4f}")
             moves, chance = L.look("name", (x["tokens"], x["legal"], np.random.default_rng((8, named)).random((len(x["tokens"]), 2), np.float32)), look["name"])
             keep = (chance > 0.03) & (chance < 0.97) | (np.random.default_rng((9, named)).random(len(chance)) < 0.25)    # few that are as good as decided
             f = Path(a.folder) / f"grown_{named:03d}.npz"
@@ -567,6 +576,8 @@ def main():
     ap.add_argument("--start", default=str(paths.RUNS / "practised/winner.npz"), help="the judge it begins as")
     ap.add_argument("--plain", action="store_true", help="without relations between squares, for comparison")
     ap.add_argument("--wide", action="store_true", help="twice as wide (step 9)")
+    ap.add_argument("--pool", type=int, default=1, help="look at so many times as many positions of practice and families as a step has room for, and learn from those the network is in doubt about")
+    ap.add_argument("--glance", type=int, default=1, help="the same for the new positions that Stockfish gets")
     ap.add_argument("--portions", default="1", help="a device goes through its rows of a step in so many portions (chessr/schoollearn.py); --shape has to be divisible by it. "
                     "Several, as in 8,4,1: whichever turns out to be the fastest")
     ap.add_argument("--calls", type=int, default=6, help="how many calls each of these ways is timed for; the first one does not count")

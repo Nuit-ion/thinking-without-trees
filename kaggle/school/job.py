@@ -75,10 +75,11 @@ PLANS = {
     "wide": {"needs": "TpuDevice", "steps": [learn(*GROW, "--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 49, "--workers", max(CORES - 64, 1), "--shape", "26,0,226",
                                                    "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},
     "wide-more": {"needs": "TpuDevice", "steps": [learn(*AGAIN, "--precision", "mixed_bfloat16", "--until", "516" if SATURDAY - T0 < 3600 * HOURS_LEFT else "150,516", "--gigabytes", 8,
-                                                        "--root-share", 0.35, "--room-old", 46_000_000, "--workers", max(CORES - 64, 1), "--shape", "24,24,104", "--portions", "8,4,1",
-                                                        "--film", "--lr", 1.5e-4, "--warmup", 2000, minutes=528, again=True)]},
+                                                        "--root-share", 1, "--room-old", 46_000_000, "--workers", max(CORES - 64, 1), "--shape", "24,24,104", "--portions", "8,4,1",
+                                                        "--pool", 4, "--glance", 3, "--often", 4, "--film", "--lr", 1.5e-4, "--warmup", 2000, minutes=528, again=True)]},
     "wide-more-small": {**FOUR, "steps": [learn(*AGAIN, "--steps", 16, "--at-once", 2, *LITTLE, "--until", "45,80", "--shortest", 1, "--n-earlier", 3, "--name", 128, "--n-files", 1,
-                                                 "--name-every", 5, "--shape", "2,2,4", "--portions", "2,1", "--calls", 3, "--film", minutes=95, again=True)]},
+                                                 "--name-every", 5, "--shape", "2,2,4", "--portions", "2,1", "--calls", 3, "--pool", 4, "--glance", 3, "--often", 4, "--film", minutes=95, again=True)]},
+    "tests-doubt": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_schoollearn.py", "tests/test_schooldata.py", "-k", "doubt or put_together or portions or grades", minutes=60)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
     # after it: mark 1, then the planner's lesson and mark 2; and both in miniature, with the network of the small lesson
@@ -158,6 +159,11 @@ PLANS["think-mark"], PLANS["think-match"] = ({"needs": "Cuda", "steps": s} for s
 # and against Stockfish, a measuring stick: 200 openings with both colours, 3,000 nodes a move
 PLANS["think-stockfish"] = {"needs": "Cuda", "steps": [step("duel_planners.py", "--name", "think_vs_stockfish", "--new", f"none={MINE}", "--old", f"none={MINE}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads",
                                                             "--new-judge", NEW, "--think", f"{root}/configs/think.json", *DREAM, "--precision", "mixed_float16", "--n-openings", 200, "--sf-nodes", 3000, *CARDS, minutes=110)]}
+# both think on in one and the same dream: the rule of configs/think.json alone (its trust in the first impression is 0.0042) against today's planner, which learned with the short dream
+PLANS["think-plain"], PLANS["think-plain-small"] = ({**where, "steps": [step(
+    "duel_planners.py", "--name", "plain_vs_planner", "--new", "none=rule:0.0042", "--old", f"none={MINE}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
+    "--think", f"{root}/configs/think.json", "--old-thinks", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
+        ({"needs": "Cuda"}, "mixed_float16", CARDS, 165), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 100)))
 # where it still goes wrong, and what was missing there
 PLANS["mistakes"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/thoughts_narrow", "--judge", NEW, "--think", f"{root}/configs/think.json", minutes=100)]}
 PLANS["think-small"] = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": sum(think("mixed_bfloat16", ["--n", 16, "--n-held-out", 32, "--batch", 16], [*TINY, "--n-openings", 4], (60, 110)), [])}
@@ -210,6 +216,8 @@ def smaller(args, times) -> list:
     if "--portions" in args:                                                # they have to divide the rows
         ways = dict.fromkeys(max(1, int(x) // 2 ** times) for x in last("--portions").split(","))
         more += ["--portions", ",".join(str(k) for k in ways if all(x % k == 0 for x in shape)) or "1"]
+    if "--pool" in args:                                                    # what is new is the first suspect: without it, and every new row once
+        more += ["--pool", "1", "--glance", "1", "--often", "1"]
     return more
 
 
