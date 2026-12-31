@@ -1569,6 +1569,8 @@ best move and on the chosen one, and then along its best play, asking the networ
   labels say, and there is a finer ruler now: `scripts/finer_labels.py` lets Stockfish look for 1,000,000 nodes at all four candidates of 3,000 positions.
 - *Thinking longer in the same way does not help any more.* With 24, 32 or 48 thoughts the rule gives away as much as with 16 (0.62 with step 8's network, 0.59 with the wide one; the differences are below 0.01, although three thoughts in four that it wanted
   beyond 16 were recorded).
+- *Choosing more cleverly where to think does not help either.* Today's rule asks of every board "would this one thought change my mind?". The other question, "by how much would it shrink what I must expect to lose by choosing now, unsure as I am about both moves
+  altogether?", gives away as much (twelve versions, all within 0.02 of today's rule, with both networks). Four thoughts at once are the best number: one or two at a time are 0.02 to 0.03 worse, all sixteen at once 0.1 worse.
 - *Most of the real damage comes from moves that were never pictured:*
 
 | What was missing | share of what is lost | share of the mistakes |
