@@ -117,10 +117,10 @@ PLANS = {
         step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
     # can the network learn to propose the moves it misses? Only copies of its last layer learn; then Stockfish says, on a free processor, what the moves are worth that they propose
     "proposals": {"needs": "Cuda", "steps": [step("try_proposals.py", "learn", "--judge", NEW, "--practice", given, "--precision", "mixed_float16", "--until", 25, minutes=45)]},
-    "proposals-value": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("try_proposals.py", "value", "--until", 150, minutes=165), step("try_proposals.py", "read", minutes=10)]},
+    "proposals-value": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("try_proposals.py", "value", "--until", 150, minutes=165), step("try_proposals.py", "read", minutes=178)]},
     "proposals-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("try_proposals.py", "learn", "--judge", NEW, "--practice", given, "--precision", "mixed_bfloat16", "--until", 12, "--batch", 6, "--n-test", 48, "--say-every", 5, minutes=60),
-        step("try_proposals.py", "value", "--until", 10, minutes=20), step("try_proposals.py", "read", minutes=10)]},
+        step("try_proposals.py", "value", "--until", 10, minutes=80), step("try_proposals.py", "read", minutes=95)]},
     "wide-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **LATER)},
     "wide-later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),
