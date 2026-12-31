@@ -1562,24 +1562,27 @@ not worth its extra work, and that will be said here. The marks of step 9 stay w
 
 ### Second thoughts (2026-12-31, the plan, written before its numbers are there)
 
-**What is missing when the player that thinks on still goes wrong** (`scripts/check_mistakes.py`; nothing is trained). 400 of the positions in which it seems to lose more than 0.02 were looked at again: Stockfish with 1,000,000 nodes on the
-best move and on the chosen one, and then along its best play, asking the network about every board on the way. (This was done with the rule in which every depth counts the same. The same check with the confirmed rule, on 1,200 positions, is running.)
+**What is missing when the player that thinks on still goes wrong** (`scripts/check_mistakes.py`; nothing is trained). 750 of the positions in which it seems to lose more than 0.02 were looked at again: Stockfish with 1,000,000 nodes on the
+best move and on the chosen one, and then along its best play, asking the network about every board on the way.
 
-- *More than half of these mistakes are none.* By the labels (20,000 nodes) 0.053 is given away in each of them, by the longer look 0.026; only 46% are real, and in 24% the player's move is even the better one. So there is less left to gain than our
+- *More than half of these mistakes are none.* By the labels (20,000 nodes) 0.054 is given away in each of them, by the longer look 0.028; only 43% are real, and in 27% the player's move is even the better one. So there is less left to gain than our
   labels say, and there is a finer ruler now: `scripts/finer_labels.py` lets Stockfish look for 1,000,000 nodes at all four candidates of 3,000 positions.
+- *Thinking longer in the same way does not help any more.* With 24, 32 or 48 thoughts the rule gives away as much as with 16 (0.62 with step 8's network, 0.59 with the wide one; the differences are below 0.01, although three thoughts in four that it wanted
+  beyond 16 were recorded).
 - *Most of the real damage comes from moves that were never pictured:*
 
 | What was missing | share of what is lost | share of the mistakes |
 |---|---|---|
-| **a move on the way was not among the few the dream looks at** | **57%** | **47%** |
-| the network does not see it within the next half-moves either | 23% | 31% |
-| the board was in the dream and did not count enough | 15% | 16% |
-| all moves were proposed, but no thought went there | 5% | 6% |
+| **a move on the way was not among the few the dream looks at** | **48%** | **42%** |
+| the network does not see it within the next 12 half-moves either | 22% | 29% |
+| all moves were proposed, but no thought went there | 22% | 20% |
+| the board was in the dream and did not count enough | 9% | 9% |
+
+- *The missing move is seldom far away.* Three quarters of the damage done by missing moves (75%) is done by the network's 4th to 6th choice, and nearly three quarters (73%) by a reply of the opponent's, half of it by the very first one.
 
 - *On an average board it is a small thing.* 120,000 positions named by the wide network, Stockfish with 5,000 nodes: the best move is among the 4 candidates in 92.5%, among the 3 replies in 88.1%, among our 3 answers in 88.6%. It costs 0.04, 0.14 and 0.15 per 100
   boards, but nearly all of that lies in a few boards.
-- *The missing move is seldom far away, and the network knows where to look for it.* 6,000 boards whose best reply the wide network does not have among its three, seen by step 8's network: half of them (51%) are its 4th to 6th choice and make up 45% of the damage;
-  the 7th to 9th make up 16%, all later ones 10%, and the other 30% it would have had among its own three. And 84% of the damage is done where its doubt about the board is above 0.06, on 29% of these boards.
+- *The network knows where to look for them.* 6,000 boards whose best reply the wide network does not have among its three, seen by step 8's network: 84% of the damage is done where its doubt about the board is above 0.06, on 29% of these boards.
 - *It cannot be calculated away.* If a reply may be missing, a move is worth a little less than the dream says. True, but this explains 1.5% of the dream's squared error (0.7% with the wide network). The missing moves have to be pictured.
 
 **The change.** So far every thought goes deeper: it starts at one of the last boards and follows the three likeliest replies and our three likeliest answers. Now a thought may also come back to a board where one has already started, and ask one of two questions
@@ -1597,4 +1600,12 @@ that board, times a number to be found), times how much this board counts for th
 **How it will be read.** The best rule goes into the player and is measured there once (plan `second-mark`), against the player that thinks on by today's rule, with as many thoughts, on the 10,000 held-out positions, no planner on either side:
 
 - At least 0.05 less given away, the whole interval above 0: passed. Then 1,000 games between the two (plan `second-match`), and it is the new way of thinking if the whole interval is above 0.
-- If the best rule in the replay is not even 0.03 better than today's on the openings to try on, it is not built in, and proposing better moves in the first place is next: a lesson for the network about replies it does not think of.
+- If the best rule in the replay is not even 0.03 better than today's on the openings to try on, it is not built in.
+
+**And could it think of the right move in the first place? (an experiment, written before its numbers are there)** The lesson so far says "Stockfish plays this move" and counts every board the same, although on most boards it hardly matters which move is missed. On the 6,000
+boards above, 72% of the damage is done where the board turns out better for the side to move than the network had thought. That is what KataGo calls being surprised, and it is something to weigh a lesson by. So the network stays as it is, and only copies of its last layer, the
+one that scores moves, learn on (`scripts/try_proposals.py`, plan `proposals`, 25 minutes on the graphics cards): on the same boards of our own dreams with the same answers, one counting all boards the same, the others by doubt, by surprise, by surprise in doubts, or by what
+the missing move had cost. Then Stockfish (20,000 nodes) says what the moves are worth that they propose, on 4,000 positions of openings that nobody has learned from:
+
+- If the three moves of one of the copies, or the network's first two and one of a copy, give away at least a quarter less per 100 boards than the network's own three, the whole interval above 0, the next lesson on the TPU gets this way of counting.
+- If not, the last layer alone cannot do it, and nothing is changed without another trial.
