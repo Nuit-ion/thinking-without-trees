@@ -1500,3 +1500,14 @@ So the limit is now 243 boards, however many thoughts that makes (32 of the smal
 
 **The rule that is tested, once:** own 0.124 by doubt, soft 0.0175 with move chances to the power 0.114, trust 0.0042; four thoughts at a time, four times, where a surprise of 1.53 times the network's doubt (0.0264 at least) would do most to change the
 choice (`configs/think.json`).
+
+**Result (2026-12-31): it holds.** 11,674 positions of the 300 openings kept back, given away per 100 moves:
+
+| | today's dream | thinking on | less |
+|---|---|---|---|
+| step 8's network | 1.017 | 0.708 | 0.309 |
+| wide network | 0.924 | 0.652 | 0.272 |
+| **together** | 0.979 | 0.685 | **0.294** [0.237, 0.349] |
+
+That is what it was on the openings to try on (0.305), so the search among 3,942 rules has not fooled itself, and it is about twice the 0.15 that was asked for. 0.192 of it comes with the first four thoughts, 0.259 with eight. The tree search
+above, on other positions, gained 0.18 (wide) and 0.29 (step 8's network) with as many boards. So the player gets this rule, and a match decides.
