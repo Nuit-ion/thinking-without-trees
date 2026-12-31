@@ -46,12 +46,14 @@ class Thought(NamedTuple):
 
 @dataclass(frozen=True)
 class Rule:
-    """What a board is worth. own: how much its own win chance counts beside what the dream behind it says; by_doubt: more if the boards behind it are the more doubtful ones. soft: 0, the best move of
+    """What a board is worth. own: how much its own win chance counts beside what the dream behind it says; by_doubt: more if the boards behind it are the more doubtful ones; by_depth: less, the more half-moves
+    the dream goes on behind it (own 0.5: every depth counts the same). soft: 0, the best move of
     a side counts alone; more than 0, moves that are worse by so much still count, by their chance to the power `prior`.
     Where to think on. look: "line", at the board that weighs most for a candidate, for the best candidates; "doubt", where a surprise would do most to change our choice. each: so many thoughts at once.
     doubt: the network's own doubt times this, but at least `least`. enough: so little gained on average is not worth a thought. trust: how much the log chance of a candidate counts beside its worth."""
     own: float = 0.0
     by_doubt: bool = False
+    by_depth: bool = False
     soft: float = 0.0
     prior: float = 0.0
     look: str = "line"
@@ -68,8 +70,8 @@ def read_rule(path) -> tuple:
     return Rule(**x["rule"]), int(x["rounds"])
 
 
-def merge(x, dx, p, ours, rule, xp):
-    """The moves of one side as one number: its worth, its doubt, and how much each move counts for it. NaN: no such move."""
+def merge(x, dx, nx, p, ours, rule, xp):
+    """The moves of one side as one number: its worth, its doubt, over how many half-moves it was found, and how much each move counts for it. NaN: no such move."""
     there, sign = ~xp.isnan(x), 1 if ours else -1
     y = xp.where(there, sign * x, -xp.inf)
     if rule.soft:
@@ -86,17 +88,14 @@ def merge(x, dx, p, ours, rule, xp):
     else:
         k = (xp.arange(x.shape[-1]) == y.argmax(-1)[..., None]) & there
         w = sign * y.max(-1)
-    return xp.where(there.any(-1), w, xp.nan), (k * xp.where(there, dx, 0)).sum(-1), k * 1.0
+    return xp.where(there.any(-1), w, xp.nan), (k * xp.where(there, dx, 0)).sum(-1), (k * nx).sum(-1), k * 1.0
 
 
-def with_own(e, de, v, dv, rule, xp):
+def with_own(e, de, ne, v, dv, rule, xp):
     """What the network says about the board itself counts too. Also: how much what is behind the board counts."""
-    own = rule.own
-    if rule.by_doubt:
-        a, b = own * de ** 2, (1 - own) * dv ** 2
-        own = a / xp.maximum(a + b, 1e-12)
-    none = xp.isnan(e)
-    return xp.where(none, v, (1 - own) * e + own * v), xp.where(none, dv, (1 - own) * de + own * dv), xp.where(none, 0, 1 - own)
+    a, b = rule.own * (de ** 2 if rule.by_doubt else 1.0), (1 - rule.own) * (dv ** 2 if rule.by_doubt else 1.0) * (ne if rule.by_depth else 1.0)
+    own, none = a / xp.maximum(a + b, 1e-12), xp.isnan(e)
+    return xp.where(none, v, (1 - own) * e + own * v), xp.where(none, dv, (1 - own) * de + own * dv), xp.where(none, 1.0, 1.0 + ne), xp.where(none, 0.0, 1 - own)
 
 
 def at_place(x, at, xp):
@@ -114,22 +113,23 @@ class Settled(NamedTuple):
 def settle(d: Dream, thoughts: list, rule: Rule, xp=np) -> Settled:
     n = d.v0.shape[0]
     last, off = (xp.concatenate([a.reshape(n, -1)] + [b.reshape(n, -1) for b in more], 1) for a, more in ((d.v2, [t.v2 for t in thoughts]), (d.d2, [t.d2 for t in thoughts])))
-    said, unsure, places, counts = last, off, xp.arange(last.shape[1])[None], [None] * len(thoughts)
+    said, unsure, places, counts, far = last, off, xp.arange(last.shape[1])[None], [None] * len(thoughts), xp.ones(last.shape, d.v0.dtype)
 
     def behind(s, shape, v1, d1, p1, p2):
-        """From last boards to the board before the replies: its worth without its own win chance, its doubt, how much every last board counts."""
-        e, de, k2 = merge(last[:, s:s + shape[0]].reshape(n, *shape[1:]), off[:, s:s + shape[0]].reshape(n, *shape[1:]), p2, True, rule, xp)
-        w, dw, more = with_own(e, de, v1, d1, rule, xp)
-        e, de, k1 = merge(w, dw, p1, False, rule, xp)
-        return e, de, (k1 * more)[..., None] * k2
+        """From last boards to the board before the replies: its worth without its own win chance, its doubt, how far the dream went, how much every last board counts."""
+        e, de, ne, k2 = merge(*(x[:, s:s + shape[0]].reshape(n, *shape[1:]) for x in (last, off, far)), p2, True, rule, xp)
+        w, dw, nw, more = with_own(e, de, ne, v1, d1, rule, xp)
+        e, de, ne, k1 = merge(w, dw, nw, p1, False, rule, xp)
+        return e, de, ne, (k1 * more)[..., None] * k2
     for j in reversed(range(len(thoughts))):                    # a thought starts at a board that was there before it, so the later ones are settled first
         t = thoughts[j]
-        e, de, k = behind(FIRST + MORE * j, (MORE, R, A), t.v1, t.d1, t.p1, t.p2)
-        w, dw, more = with_own(e, de, at_place(said, t.at, xp), at_place(unsure, t.at, xp), rule, xp)
+        e, de, ne, k = behind(FIRST + MORE * j, (MORE, R, A), t.v1, t.d1, t.p1, t.p2)
+        w, dw, nw, more = with_own(e, de, ne, at_place(said, t.at, xp), at_place(unsure, t.at, xp), rule, xp)
         here = (places == t.at[:, None]) & (t.at >= 0)[:, None]
-        last, off, counts[j] = xp.where(here, w[:, None], last), xp.where(here, dw[:, None], off), more[:, None] * k.reshape(n, MORE)
-    e, de, k = behind(0, (FIRST, C, R, A), d.v1, d.d1, d.p1, d.p2)
-    worth, _, more = with_own(e, de, d.v0, d.d0, rule, xp)
+        last, off, far = (xp.where(here, y[:, None], x) for x, y in ((last, w), (off, dw), (far, nw)))
+        counts[j] = more[:, None] * k.reshape(n, MORE)
+    e, de, ne, k = behind(0, (FIRST, C, R, A), d.v1, d.d1, d.p1, d.p2)
+    worth, _, _, more = with_own(e, de, ne, d.v0, d.d0, rule, xp)
     weight = (more[..., None, None] * k).reshape(n, FIRST)
     for t, k in zip(thoughts, counts):
         weight = xp.concatenate([weight, xp.where(t.at >= 0, at_place(weight, t.at, xp), 0)[:, None] * k], 1)

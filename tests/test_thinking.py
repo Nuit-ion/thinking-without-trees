@@ -8,7 +8,7 @@ from chessr.thinking import FIRST, MORE, Dream, Record, Rule, Thought, candidate
 
 N = 40
 HARD, SOFT = Rule(own=0.3), Rule(own=0.3, soft=0.1, prior=0.7, by_doubt=True)
-RULES = [Rule(), HARD, Rule(soft=0.05), Rule(own=0.5, by_doubt=True), SOFT]
+RULES = [Rule(), HARD, Rule(soft=0.05), Rule(own=0.5, by_doubt=True), SOFT, Rule(own=0.5, by_depth=True), Rule(own=0.4, by_depth=True, by_doubt=True, soft=0.05)]
 
 
 class Board:
@@ -19,21 +19,33 @@ class Board:
 
 
 def plain(b, rule):
-    """(worth, doubt) of a board, one after the other."""
+    """(worth, doubt, over how many half-moves) of a board, one after the other."""
     if not b.kids:
-        return b.v, b.d
+        return b.v, b.d, 1
     said, sign = [plain(k, rule) for k in b.kids], 1 if b.ours else -1
     if rule.soft:
         q = [math.exp(rule.prior * k.p) for k in b.kids]
-        parts = [y / sum(q) * math.exp(sign * w / rule.soft) for y, (w, _) in zip(q, said)]
+        parts = [y / sum(q) * math.exp(sign * w / rule.soft) for y, (w, _, _) in zip(q, said)]
         e, count = sign * rule.soft * math.log(sum(parts)), [y / sum(parts) for y in parts]
     else:
         best = max(range(len(said)), key=lambda i: sign * said[i][0])
         e, count = said[best][0], [float(i == best) for i in range(len(said))]
-    de, own = sum(c * d for c, (_, d) in zip(count, said)), rule.own
+    de, far = (sum(c * x[k] for c, x in zip(count, said)) for k in (1, 2))
+    mine, theirs = rule.own, 1 - rule.own
     if rule.by_doubt:
-        own = own * de ** 2 / (own * de ** 2 + (1 - own) * b.d ** 2)
-    return (1 - own) * e + own * b.v, (1 - own) * de + own * b.d
+        mine, theirs = mine / b.d ** 2, theirs / de ** 2
+    if rule.by_depth:
+        theirs = theirs * far
+    own = mine / (mine + theirs)
+    return (1 - own) * e + own * b.v, (1 - own) * de + own * b.d, 1 + far
+
+
+def test_every_depth_counts_the_same():
+    """by_depth with own 0.5, a single line of moves: the average of all boards on it."""
+    end = Board(0.2, 0.1, 0, True)
+    for k, v in enumerate((0.7, 0.4, 0.9, 0.6)):
+        end = Board(v, 0.1, 0, k % 2 == 1, [end])
+    assert plain(end, Rule(own=0.5, by_depth=True))[0] == pytest.approx(np.mean([0.2, 0.7, 0.4, 0.9, 0.6]))
 
 
 def made_up(rng, n_thoughts, doubt=0.1):
@@ -209,7 +221,7 @@ def scrambled(jnp, z, moves):
     return z, (jnp.stack([part(8), part(9), part(10)], -1) * 1000).astype(jnp.int32), jnp.where((e > 0)[..., None], p, jnp.nan), v, e
 
 
-@pytest.mark.parametrize("rule", [Rule(own=0.3, soft=0.05, prior=0.5, look="doubt", each=3), Rule(look="line", each=2), Rule(own=0.4, by_doubt=True, soft=0.02, look="doubt", each=1)])
+@pytest.mark.parametrize("rule", [Rule(own=0.3, soft=0.05, prior=0.5, look="doubt", each=3), Rule(look="line", each=2), Rule(own=0.4, by_doubt=True, by_depth=True, soft=0.02, look="doubt", each=1)])
 def test_the_player_thinks_on_as_the_record_says(rule):
     """The compiled loop inside the player against the recorded way, in a made-up game."""
     jnp = pytest.importorskip("jax.numpy")

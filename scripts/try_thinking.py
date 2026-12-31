@@ -32,6 +32,8 @@ KNOWN = {
     "doubt, own a third": Rule(own=1 / 3, look="doubt", each=2),
     "doubt, own a third, soft": Rule(own=1 / 3, soft=0.03, prior=0.5, look="doubt", each=2),
     "doubt, own by doubt, soft": Rule(own=0.5, by_doubt=True, soft=0.03, prior=0.5, look="doubt", each=2),
+    "doubt, every depth the same, soft": Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, look="doubt", each=2),
+    "two lines, every depth the same, soft": Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, each=2),
     "doubt, own a third, soft, 4 at once": Rule(own=1 / 3, soft=0.03, prior=0.5, look="doubt", each=4),
 }
 
@@ -122,7 +124,7 @@ def line(name, lost, boards, group, today, missed, rounds):
 def drawn(rng):
     """A rule by lot."""
     look = ["line", "doubt", "doubt", "doubt"][rng.integers(4)]
-    return Rule(own=float(rng.uniform(0, 0.7)), by_doubt=bool(rng.random() < 0.4), soft=float(rng.choice([0, 1, 1, 1]) * np.exp(rng.uniform(np.log(0.004), np.log(0.15)))), prior=float(rng.uniform(0, 1.2)),
+    return Rule(own=float(rng.uniform(0, 0.7)), by_doubt=bool(rng.random() < 0.4), by_depth=bool(rng.random() < 0.5), soft=float(rng.choice([0, 1, 1, 1]) * np.exp(rng.uniform(np.log(0.004), np.log(0.15)))), prior=float(rng.uniform(0, 1.2)),
                 look=look, each=int(rng.choice([1, 2, 4])), doubt=float(np.exp(rng.uniform(np.log(0.3), np.log(4)))) if look == "doubt" else 1.0,
                 least=float(rng.choice([0, 0.01, 0.03, 0.06])) if look == "doubt" else 0.0, trust=float(rng.choice([0.005, 0.01, 0.02, 0.03])))
 
@@ -131,8 +133,8 @@ def changed(r, rng):
     """A little different."""
     new = {"own": float(np.clip(r.own + rng.normal(0, 0.1), 0, 0.9)), "soft": float(np.clip(r.soft * np.exp(rng.normal(0, 0.4)) if r.soft else rng.choice([0, 0.01]), 0, 0.5)), "prior": float(np.clip(r.prior + rng.normal(0, 0.25), 0, 2)),
            "doubt": float(r.doubt * np.exp(rng.normal(0, 0.4))), "least": float(np.clip(r.least + rng.normal(0, 0.015), 0, 0.2)), "trust": float(np.clip(r.trust * np.exp(rng.normal(0, 0.4)), 0, 0.1)),
-           "by_doubt": not r.by_doubt, "each": int(rng.choice([1, 2, 4])), "look": "line" if r.look == "doubt" else "doubt"}
-    some = [k for k in new if rng.random() < {"by_doubt": 0.1, "each": 0.15, "look": 0.05}.get(k, 0.35)] or ["own"]
+           "by_doubt": not r.by_doubt, "by_depth": not r.by_depth, "each": int(rng.choice([1, 2, 4])), "look": "line" if r.look == "doubt" else "doubt"}
+    some = [k for k in new if rng.random() < {"by_doubt": 0.1, "by_depth": 0.1, "each": 0.15, "look": 0.05}.get(k, 0.35)] or ["own"]
     return replace(r, **{k: new[k] for k in some})
 
 
