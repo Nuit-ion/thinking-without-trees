@@ -1387,3 +1387,25 @@ How it will be read:
 - If nothing reaches 0.10, the network stays what is worth working on.
 
 What is chosen here is only the plan; a match decides, as always.
+
+**Result (31 December, 2 x T4, 2.2 hours): it does pay, and the second case holds: the search gets there, the loops do not.** Three of the eight processes were stopped for lack of memory before their first position, so there are 9,838
+positions for the wide network and 14,757 for step 8's; they had been dealt out by lot. Given away per 100 moves, in brackets how much less than with today's dream:
+
+| | Boards | The wide network | Step 8's network |
+|---|---|---|---|
+| The likeliest move, one look | 1 | 1.73 | 1.92 |
+| **Today's dream** | 51 | **0.85** | **0.98** |
+| Loops, the favourite's line, 4 times | 97 | 0.77 (0.08 [0.03, 0.12]) | 0.91 (0.06 [0.02, 0.11]) |
+| the same, 16 times | 236 | 0.76 (0.09 [0.04, 0.14]) | 0.86 (0.12 [0.07, 0.17]) |
+| Loops, the runner-up's line too, twice | 97 | 0.77 (0.08 [0.04, 0.12]) | 0.84 (0.14 [0.09, 0.18]) |
+| the same, 8 times | 236 | 0.74 (0.11 [0.05, 0.16]) | 0.84 (0.13 [0.09, 0.18]) |
+| the same with 2 replies and 2 answers, 16 times | 237 | 0.83 (0.02 [-0.03, 0.07]) | 0.94 (0.04 [-0.01, 0.09]) |
+| Search, worst reply | 100 | 0.74 (0.11 [0.06, 0.17]) | 0.75 (0.23 [0.17, 0.28]) |
+| Search, worst reply | 200 | 0.67 (**0.18** [0.12, 0.24]) | 0.69 (**0.29** [0.24, 0.34]) |
+| Search, worst reply | 400 | 0.62 (0.23 [0.17, 0.28]) | 0.63 (0.35 [0.29, 0.40]) |
+
+- *Thinking further is worth about as much as a whole step of teaching:* 0.20 less were worth 80 Elo in step 7. The gain is smaller for the better network, and with 400 boards both choose equally well.
+- *The loops stop getting better after about 100 boards, the search does not.* The deepest loops even get worse again. They gain where the first two moves are close (0.17 less) and lose that again where today's favourite is clearly
+  ahead: there a deep board that is judged wrongly talks us out of a good move.
+- *Looked at afterwards, a lead only:* the loops believe the one board at the end of a line, the search averages over many. If the loops' judgements after 0, 1, 2, 4, 8 and 16 rounds are simply averaged, without one more board, they give away
+  0.15 [0.11, 0.19] less with the wide network instead of 0.09, and 0.18 [0.14, 0.22] instead of 0.12 with step 8's; all three kinds of loops together 0.17 and 0.22. So they do look in useful places. What they lack is doubt.
