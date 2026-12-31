@@ -323,37 +323,75 @@ def test_a_big_dream_contains_every_smaller_one():
 
 
 @needs_model
-def test_thinking_on_in_pictures_is_thinking_on_on_real_boards():
-    """Step 10. Without a thought it is the same dream. With thoughts, a candidate is worth what the recorder finds on real boards with the same judge and the same rule."""
+def test_thinking_on_in_pictures_is_a_plain_walk_through_them():
+    """Step 10. Without a thought it is the same dream. With thoughts, a candidate is worth exactly what the recorder finds with the same rule if it walks to every board alone, picture by picture from the
+    root. On real boards it finds about the same: the judge reads a picture some 0.014 differently from the real board (step 6), and a thinking dream is no further off than that."""
     import argparse
     import sys
     from pathlib import Path
 
     import jax
+    import jax.numpy as jnp
     from chessr.thinking import Rule, loops
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
     import record_thoughts as rt
     school, rules = paths.RUNS / "school/school.npz", paths.RUNS / "fair_rules/rules.npz"
-    if not school.exists():
-        pytest.skip("needs step 8's network")
-    bs = boards(9)[:-1]                                               # not the one with a history
-    t, l = (np.stack(x) for x in zip(*(row(b) for b in bs)))
+    if not school.exists() or not (paths.EVAL / "longer/positions.json").exists():
+        pytest.skip("needs step 8's network and step 3d's positions")
+    from test_fair import load
+    _, _, _, t, l, _ = load(paths.EVAL / "longer", 24)
+    bs = [enc.decode_board(x) for x in t]                             # without the history of the game
     rule, twice, got = Rule(own=0.3, soft=0.03, prior=0.5, look="doubt", each=2), np.zeros((len(bs), 8, 2), np.uint32), {}
     for name, think in (("plain", None), ("none", (Rule(), 0)), ("some", (rule, 3))):
         m = DreamLearner(BASE, RUN, valuer=school, lead=True, rules=rules, replies=3, answers=3, think=think)
         x = jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice))
         got[name] = {k: v for k, v in x.items() if k != "feat"}
-    ok = got["plain"]["ok"]
+    ok, logp = got["plain"]["ok"], np.where(got["plain"]["ok"], got["plain"]["logp"], -np.inf)
     for k in ("q", "value", "line"):
         np.testing.assert_allclose(got["none"][k], got["plain"][k], atol=1e-4, err_msg=k)
     for k in ("move", "there", "over", "logp"):
         np.testing.assert_allclose(got["some"][k], got["plain"][k], atol=1e-4, err_msg=k)
+
+    @jax.jit
+    def follow(fz, tokens, path):
+        """The last picture of each path (-1: no more moves): win chance of the side to move, doubt, three likeliest moves, how many there are."""
+        z = m.net(fz, "encode", tokens.astype(jnp.int32))
+        for mv in path.T:
+            z = jnp.where((mv >= 0)[:, None, None], m.net(fz, "step", [z, jnp.maximum(mv, 0)]), z)
+        s, r, check = m.net(fz, "read", z), m.net(fz, "rules", z), m.net(fz, "check", z)[:, 0]
+        may = s["legal"] + r["legal"] > 0
+        said = m.net(fz, "valuer", [z, may.astype(jnp.float32)])
+        p, w = jax.nn.softmax(said["value"], -1), m.wp(said["value"])
+        off = jnp.sqrt((p * ((jnp.arange(p.shape[-1]) + 0.5) / p.shape[-1] - w[:, None]) ** 2).sum(-1))
+        lp, first = jax.lax.top_k(jax.nn.log_softmax(jnp.where(may, said["policy"], -jnp.inf), -1), 3)
+        over = ~may.any(-1)
+        return jnp.where(over, jnp.where(check + r["check"] > 0, 0.0, 0.5), w), jnp.where(over, 0.0, jnp.maximum(off, 1e-3)), first, lp, may.sum(-1)
+
+    def walk(_, todo, ours, __):
+        """As rt.see, for pictures; a move is its number in the vocabulary."""
+        out, size = [], 64
+        for k in range(0, len(todo), size):
+            some = todo[k:k + size]
+            path = np.full((size, 9), -1, np.int32)
+            for row, (_, p) in zip(path, some):
+                row[:len(p)] = p
+            out.append([x[:len(some)] for x in jax.device_get(follow(m.fz, t[[i for i, _ in some] + [0] * (size - len(some))], path))])
+        v, d, first, lp, count = (np.concatenate(x) for x in zip(*out))
+        return v if ours else 1 - v, d, [(a[:n].tolist(), b[:n].tolist()) for a, b, n in zip(first, lp, count)]
+    see, off = rt.see, {}
     look = rt.looker(argparse.Namespace(base=BASE, imagination=RUN, precision="float32", judge=str(school), batch=64))
-    tops = [[enc.index_to_move(int(k), b.turn) for k in ks[o]] for b, ks, o in zip(bs, got["plain"]["move"], ok)]
-    r = rt.Recorder(bs, tops, np.where(ok, got["plain"]["logp"], -np.inf), look)
-    for rounds, name in ((0, "none"), (3, "some")):
-        *_, (s, cost) = loops(r.rec, Rule() if name == "none" else rule, rounds)
-        off = np.abs(s.worth - got[name]["q"])[ok]
-        print(name, "pictured against real:", np.round(np.sort(off)[::-1][:8], 3), "average", off.mean().round(4), "boards", cost.mean())
-        assert np.median(off) < 0.01 and off.mean() < 0.02
+    for where, tops in (("pictures", [[int(k) for k in ks[o]] for ks, o in zip(got["plain"]["move"], ok)]),
+                        ("real boards", [[enc.index_to_move(int(k), b.turn) for k in ks[o]] for b, ks, o in zip(bs, got["plain"]["move"], ok)])):
+        rt.see = walk if where == "pictures" else see
+        try:
+            r = rt.Recorder(bs, tops, logp, look)
+            for rounds, name in ((0, "none"), (3, "some")):
+                *_, (s, cost) = loops(r.rec, Rule() if name == "none" else rule, rounds)
+                x = off[where, name] = np.abs(s.worth - got[name]["q"])[ok]
+                print(f"{where}, {name}: off by {x.mean():.5f} on average, {np.median(x):.5f} in the middle, at most", np.round(np.sort(x)[::-1][:6], 4), "boards", cost.mean().round(1), flush=True)
+        finally:
+            rt.see = see
+    for name in ("none", "some"):
+        assert np.quantile(off["pictures", name], 0.9) < 2e-3 and off["pictures", name].mean() < 2e-3, name
+        assert off["real boards", name].mean() < 0.03, name
     assert np.abs(got["some"]["q"] - got["none"]["q"])[ok].mean() > 0.01 and cost.mean() > 80

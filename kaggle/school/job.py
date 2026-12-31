@@ -94,6 +94,8 @@ PLANS = {
     # dreams that go on almost everywhere, to try rules on: positions the measurement above has not used
     "thoughts": {"needs": "Cuda", "steps": [step("record_thoughts.py", "--judge", judge, "--practice", given, "--run", f"thoughts_{name}", "--precision", "mixed_float16", "--until", 90, minutes=m)
                                             for name, judge, m in (("narrow", NEW, 115), ("wide", WIDE, 230))]},
+    # does the judge read a picture as well as a real board, the further the dream goes?
+    "drift": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_drift.py", "--judges", f"narrow={NEW},wide={WIDE}", "--practice", given, minutes=100)]},
     # rules for thinking on, tried on the recording: several searches at once, each from another start, and the same with the best one on the openings kept back
     **{f"lab-{k}": {"steps": [step("try_thinking.py", ",".join(f"{data}/runs/thoughts_{n}" for n in ("narrow", "wide")), "--workers", 4, "--search", 50, "--seed", k, "--out", f"{data}/runs/lab_{k}/found.json", minutes=75)]}
        for k in range(4)},

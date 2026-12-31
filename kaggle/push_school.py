@@ -40,7 +40,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "wide-more": ("tpu", 535, MORE),
     "wide-more-small": ("cpu", 110, MORE),
     "wide-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wins"]}),
-    **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}) for p, m, limit in (("deeper", "gpu", 270), ("deeper-small", "cpu", 110), ("thoughts", "gpu", 245), ("thoughts-small", "cpu", 90))},
+    **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}) for p, m, limit in (("deeper", "gpu", 270), ("deeper-small", "cpu", 110), ("thoughts", "gpu", 245), ("thoughts-small", "cpu", 90), ("drift", "cpu", 110))},
     **{f"lab-{k}": ("cpu", 80, {"sets": [OLD], "from": [ME + "thoughts"]}) for k in range(4)},
     "wide-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wins"]}),
     "more-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),                    # the same after the second night
