@@ -1480,3 +1480,23 @@ away 0.967 with step 8's network and 0.862 with the wide one), with at most 192 
   [Epistemic MCTS](https://arxiv.org/abs/2210.13455).
 
 So the limit is now 243 boards, however many thoughts that makes (32 of the small ones); before it said 16 thoughts. Everything else stays as written above: the openings kept back are opened once, for one rule.
+
+**Correction (the same evening, the openings kept back are still closed).** "Little left to tune" is true only close to the rule drawn up by hand. Four wide searches (free processors, 50 minutes each, 3,942 rules, thoughts of 3 replies and
+3 answers as planned) started from different places and ended in one and the same other place, and it is clearly better. All 50 best rules look alike:
+
+| Rule, on the openings to try on | boards | step 8's network | wide network | together |
+|---|---|---|---|---|
+| every depth counts the same, 16 thoughts of 3 and 3 | 235 | 0.267 less | 0.211 less | 0.244 less |
+| the same with 32 thoughts of 2 and 2, its numbers searched for as well | 223 | | | 0.283 |
+| **the best of the searches, 16 thoughts of 3 and 3** | 203 | 0.327 | 0.274 | **0.305** [0.266, 0.342] |
+
+- *A board's own word counts about an eighth* beside what the dream behind it says, and more where the boards behind it are the more doubtful ones. So the last board of a line keeps the most weight, and the ones before it still count, less and
+  less the further up they are, as in the [λ-return](https://doi.org/10.1007/BF00115009) of learning from later predictions. Both ways out are worse: 0.734 is given away if only the last boards count, 0.691 if the own word counts a third, 0.625 with
+  an eighth.
+- *The first impression of a move counts a fifth of what it does today* (0.004 for the log chance instead of 0.02).
+- *Small thoughts gain nothing here* (0.651 with 2 and 2 at the same number of boards), so the change of the limit above is withdrawn: at most 16 thoughts, 243 boards, as it was planned.
+- *Today's 53 boards say more than the player hears:* the rule gives away 0.059 less [0.032, 0.086] before the first thought, only by reading the same dream differently.
+- *Longer still helps, but little:* 0.29 after 16 thoughts, 0.32 after 48 (on half of the positions; the recording has holes there).
+
+**The rule that is tested, once:** own 0.124 by doubt, soft 0.0175 with move chances to the power 0.114, trust 0.0042; four thoughts at a time, four times, where a surprise of 1.53 times the network's doubt (0.0264 at least) would do most to change the
+choice (`configs/think.json`).
