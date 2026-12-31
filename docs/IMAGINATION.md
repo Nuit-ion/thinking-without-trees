@@ -1565,8 +1565,8 @@ not worth its extra work, and that will be said here. The marks of step 9 stay w
 **What is missing when the player that thinks on still goes wrong** (`scripts/check_mistakes.py`; nothing is trained). 750 of the positions in which it seems to lose more than 0.02 were looked at again: Stockfish with 1,000,000 nodes on the
 best move and on the chosen one, and then along its best play, asking the network about every board on the way.
 
-- *More than half of these mistakes are none.* By the labels (20,000 nodes) 0.054 is given away in each of them, by the longer look 0.028; only 43% are real, and in 27% the player's move is even the better one. So there is less left to gain than our
-  labels say, and there is a finer ruler now: `scripts/finer_labels.py` lets Stockfish look for 1,000,000 nodes at all four candidates of 3,000 positions.
+- *More than half of these mistakes are none.* By the labels (20,000 nodes) 0.054 is given away in each of them, by the longer look 0.028; only 43% are real, and in 27% the player's move is even the better one. That does not mean that less is left to gain, because the labels also
+  overlook mistakes elsewhere: see the finer ruler below.
 - *Thinking longer in the same way does not help any more.* With 24, 32 or 48 thoughts the rule gives away as much as with 16 (0.62 with step 8's network, 0.59 with the wide one; the differences are below 0.01, although three thoughts in four that it wanted
   beyond 16 were recorded).
 - *Choosing more cleverly where to think does not help either.* Today's rule asks of every board "would this one thought change my mind?". The other question, "by how much would it shrink what I must expect to lose by choosing now, unsure as I am about both moves
@@ -1586,6 +1586,20 @@ best move and on the chosen one, and then along its best play, asking the networ
   boards, but nearly all of that lies in a few boards.
 - *The network knows where to look for them.* 6,000 boards whose best reply the wide network does not have among its three, seen by step 8's network: 84% of the damage is done where its doubt about the board is above 0.06, on 29% of these boards.
 - *It cannot be calculated away.* If a reply may be missing, a move is worth a little less than the dream says. True, but this explains 1.5% of the dream's squared error (0.7% with the wide network). The missing moves have to be pictured.
+
+**A finer ruler** (2026-12-31, `scripts/finer_labels.py`). Our labels come from Stockfish with 20,000 nodes for each move. How much of what we measure is their own error? Stockfish looked again, with 1,000,000 nodes, at all four candidates of 3,000 positions from the openings that were
+kept back. Given away per 100 moves, among these four:
+
+| who chooses | step 8's network, by our labels | by the finer ruler | wide network (2,112 of the positions), by our labels | by the finer ruler |
+|---|---|---|---|---|
+| one look | 2.06 | 2.25 | 1.79 | 1.94 |
+| today's dream | 1.02 | 1.14 | 0.93 | 1.11 |
+| **thinking on** | **0.72** | **0.77** | **0.65** | **0.78** |
+| our labels themselves: Stockfish, 20,000 nodes for each of the four moves | | 0.54 | | 0.61 |
+
+- Thinking on is worth as much by the finer ruler: 0.37 less given away [0.25, 0.49] with step 8's network, 0.33 less [0.24, 0.43] with the wide one, a third and 30%.
+- The player that thinks on is now 0.23 [0.13, 0.33] behind its own teacher in this (the wide one 0.17 [0.03, 0.33]). Today's dream is 0.60 behind, one look 1.71.
+- The four moves are given here, so this says nothing about moves that are not among them, and nothing about playing strength as such: that is for matches to say.
 
 **The change.** So far every thought goes deeper: it starts at one of the last boards and follows the three likeliest replies and our three likeliest answers. Now a thought may also come back to a board where one has already started, and ask one of two questions
 (`chessr/wider.py`):

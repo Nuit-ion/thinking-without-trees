@@ -74,6 +74,8 @@ def read(a):
     from try_thinking import interval
     parts = [dict(np.load(f)) for f in sorted(Path(a.labels).glob("finer_*.npz"))]
     index, fine, coarse = (np.concatenate([p[k] for p in parts]) for k in ("index", "fine", "coarse"))
+    front = np.argsort(np.isnan(coarse), 1, kind="stable")                                 # where a candidate is missing, the record has closed the gap
+    fine, coarse = (np.take_along_axis(x, front, 1) for x in (fine, coarse))
     off = (fine - np.nanmean(fine, 1, keepdims=True)) - (coarse - np.nanmean(coarse, 1, keepdims=True))
     print(f"{len(index):,} positions; between the moves of a position the coarse labels are {np.sqrt(np.nanmean(off ** 2)):.4f} away from the fine ones")
     rule, rounds = read_rule(a.think)
@@ -89,6 +91,7 @@ def read(a):
                 y = unpacked({k: v[s] for k, v in x.items()})
                 at = {int(v): k for k, v in enumerate(index)}
                 k = np.array([at[int(v)] for v in y["index"]])
+                assert np.allclose(coarse[k], y["sf"], atol=1e-3, equal_nan=True), "not the same candidates"
                 rec, there = Record(y), np.isfinite(fine[k])
                 logp = np.where(there, y["logp"], -np.inf)
                 chosen = {"one look": logp.argmax(1)}
@@ -103,7 +106,11 @@ def read(a):
         for who in ("one look", "today's dream", "thinking on"):
             c, f = (interval(r[who, name], r["group"]) for name in ("coarse", "fine"))
             print(f"  {who:20s} coarse {c[0]:.3f} [{c[1]:.3f}, {c[2]:.3f}]   fine {f[0]:.3f} [{f[1]:.3f}, {f[2]:.3f}]")
-        print(f"  whoever always takes the move the coarse labels call best: fine {r['Stockfish, coarse', 'fine'].mean():.3f}")
+        f = interval(r["Stockfish, coarse", "fine"], r["group"])
+        print(f"  whoever always takes the move the coarse labels call best: fine {f[0]:.3f} [{f[1]:.3f}, {f[2]:.3f}]")
+        for who in ("one look", "today's dream", "thinking on"):
+            f = interval(r[who, "fine"] - r["Stockfish, coarse", "fine"], r["group"])
+            print(f"  {who:20s} gives away {f[0]:.3f} [{f[1]:.3f}, {f[2]:.3f}] more than that by the fine labels")
         for name in ("coarse", "fine"):
             before, after = r["today's dream", name], r["thinking on", name]
             d = interval(before - after, r["group"])
