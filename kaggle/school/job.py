@@ -154,7 +154,12 @@ def think(precision, mark, match, minutes):
                   "--think", f"{root}/configs/think.json", *DREAM, "--precision", precision, *match, minutes=minutes[1])])
 
 
-PLANS["think-mark"], PLANS["think-match"] = ({"needs": "Cuda", "steps": s} for s in think("mixed_float16", [], CARDS, (150, 230)))
+PLANS["think-mark"], PLANS["think-match"] = ({"needs": "Cuda", "steps": s} for s in think("mixed_float16", ["--n-held-out", 10000], CARDS, (150, 230)))
+# and against Stockfish, a measuring stick: 200 openings with both colours, 3,000 nodes a move
+PLANS["think-stockfish"] = {"needs": "Cuda", "steps": [step("duel_planners.py", "--name", "think_vs_stockfish", "--new", f"none={MINE}", "--old", f"none={MINE}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads",
+                                                            "--new-judge", NEW, "--think", f"{root}/configs/think.json", *DREAM, "--precision", "mixed_float16", "--n-openings", 200, "--sf-nodes", 3000, *CARDS, minutes=110)]}
+# where it still goes wrong, and what was missing there
+PLANS["mistakes"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/thoughts_narrow", "--judge", NEW, "--think", f"{root}/configs/think.json", minutes=100)]}
 PLANS["think-small"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": sum(think("mixed_bfloat16", ["--n", 16, "--n-held-out", 32, "--batch", 16], [*TINY, "--n-openings", 4], (60, 110)), [])}
 
 

@@ -5,8 +5,8 @@ Only arithmetic on win chances; the boards are pictured and judged elsewhere. Wi
 jax.numpy it can run inside the player: nothing is changed in place, and the number of thoughts is known beforehand.
 
 A dream has 4 candidates, 3 replies to each and 3 answers of ours to each reply: 36 last boards, numbered 0 to 35. A thought starts at one of the last boards: 3 replies,
-3 answers to each. These nine are last boards too and get the next nine numbers: 36 to 44 for the first thought, 45 to 53 for the second. All win chances are ours.
-NaN: there is no such board.
+3 answers to each. These nine are last boards too and get the next nine numbers: 36 to 44 for the first thought, 45 to 53 for the second. A rule may want fewer moves: with
+2 replies and 2 answers to each, the first thought's last boards are 36 to 39. All win chances are ours. NaN: there is no such board.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ class Dream(NamedTuple):
 
 
 class Thought(NamedTuple):
-    """at: the last board it starts from (n,), -1: none. The same as in a dream of its replies (n, 3) and answers (n, 3, 3)."""
+    """at: the last board it starts from (n,), -1: none. The same as in a dream of its replies (n, 3) and answers (n, 3, 3), or fewer; all thoughts of a dream have the same shape."""
     at: Any
     v1: Any
     v2: Any
@@ -50,7 +50,8 @@ class Rule:
     the dream goes on behind it (own 0.5: every depth counts the same). soft: 0, the best move of
     a side counts alone; more than 0, moves that are worse by so much still count, by their chance to the power `prior`.
     Where to think on. look: "line", at the board that weighs most for a candidate, for the best candidates; "doubt", where a surprise would do most to change our choice. each: so many thoughts at once.
-    doubt: the network's own doubt times this, but at least `least`. enough: so little gained on average is not worth a thought. trust: how much the log chance of a candidate counts beside its worth."""
+    doubt: the network's own doubt times this, but at least `least`. enough: so little gained on average is not worth a thought. trust: how much the log chance of a candidate counts beside its worth.
+    replies, answers: the likeliest ones that a thought looks at."""
     own: float = 0.0
     by_doubt: bool = False
     by_depth: bool = False
@@ -62,6 +63,8 @@ class Rule:
     least: float = 0.0
     enough: float = 1e-7
     trust: float = 0.02
+    replies: int = R
+    answers: int = A
 
 
 def read_rule(path) -> tuple:
@@ -123,11 +126,13 @@ def settle(d: Dream, thoughts: list, rule: Rule, xp=np) -> Settled:
         return e, de, ne, (k1 * more)[..., None] * k2
     for j in reversed(range(len(thoughts))):                    # a thought starts at a board that was there before it, so the later ones are settled first
         t = thoughts[j]
-        e, de, ne, k = behind(FIRST + MORE * j, (MORE, R, A), t.v1, t.d1, t.p1, t.p2)
+        shape = t.v2.shape[1:]
+        m = shape[0] * shape[1]
+        e, de, ne, k = behind(FIRST + m * j, (m, *shape), t.v1, t.d1, t.p1, t.p2)
         w, dw, nw, more = with_own(e, de, ne, at_place(said, t.at, xp), at_place(unsure, t.at, xp), rule, xp)
         here = (places == t.at[:, None]) & (t.at >= 0)[:, None]
         last, off, far = (xp.where(here, y[:, None], x) for x, y in ((last, w), (off, dw), (far, nw)))
-        counts[j] = more[:, None] * k.reshape(n, MORE)
+        counts[j] = more[:, None] * k.reshape(n, m)
     e, de, ne, k = behind(0, (FIRST, C, R, A), d.v1, d.d1, d.p1, d.p2)
     worth, _, _, more = with_own(e, de, ne, d.v0, d.d0, rule, xp)
     weight = (more[..., None, None] * k).reshape(n, FIRST)
@@ -140,7 +145,7 @@ def candidate_of(thoughts: list, n: int, xp=np):
     """Which candidate each last board belongs to (n, m)."""
     who = xp.broadcast_to((xp.arange(FIRST) // MORE)[None], (n, FIRST))
     for t in thoughts:
-        who = xp.concatenate([who, xp.repeat(at_place(who, t.at, xp)[:, None], MORE, 1)], 1)
+        who = xp.concatenate([who, xp.repeat(at_place(who, t.at, xp)[:, None], t.v2.shape[1] * t.v2.shape[2], 1)], 1)
     return who
 
 
@@ -185,12 +190,13 @@ def go_on(d: Dream, logp, last: dict, see, rule: Rule, rounds: int):
     if not rounds:
         return settle(d, [], rule, jnp), {}
     n, K = logp.shape[0], rule.each
-    T, row = rounds * K, jnp.arange(n)[:, None]
+    T, row, wide = rounds * K, jnp.arange(n)[:, None], (rule.replies, rule.answers)
+    more = rule.replies * rule.answers
 
     def longer(x):
-        return jnp.concatenate([x, jnp.zeros((n, MORE * T, *x.shape[2:]), x.dtype)], 1)
-    empty = {k: jnp.full((n, T, *s), jnp.nan, jnp.float32) for k, s in (("v1", (R,)), ("v2", (R, A)), ("d1", (R,)), ("d2", (R, A)), ("p1", (R,)), ("p2", (R, A)))}
-    start = {k: jax.tree.map(longer, last[k]) for k in ("z", "moves")} | {"p": longer(last["p"]).at[:, FIRST:].set(jnp.nan)}, empty | {"at": jnp.full((n, T), -1, jnp.int32)}, jnp.zeros((n, FIRST + MORE * T), bool)
+        return jnp.concatenate([x, jnp.zeros((n, more * T, *x.shape[2:]), x.dtype)], 1)
+    empty = {k: jnp.full((n, T, *wide[:int(k[1])]), jnp.nan, jnp.float32) for k in ("v1", "v2", "d1", "d2", "p1", "p2")}
+    start = {k: jax.tree.map(longer, last[k]) for k in ("z", "moves")} | {"p": longer(last["p"]).at[:, FIRST:].set(jnp.nan)}, empty | {"at": jnp.full((n, T), -1, jnp.int32)}, jnp.zeros((n, FIRST + more * T), bool)
 
     def as_list(t):
         return [Thought(*(t[k][:, j] for k in Thought._fields)) for j in range(T)]
@@ -200,22 +206,23 @@ def go_on(d: Dream, logp, last: dict, see, rule: Rule, rounds: int):
         can = ~done & jnp.isfinite(boards["p"][..., 0])
         at = pick(d, as_list(t), settle(d, as_list(t), rule, jnp), logp, can, rule, jnp).astype(jnp.int32)            # (n, K)
         z, moves, p = (jax.tree.map(lambda x: x[row, jnp.maximum(at, 0)], boards[k]) for k in ("z", "moves", "p"))
-        p1 = jnp.where((at >= 0)[..., None], p, jnp.nan)                                                                 # (n, K, R)
+        p1 = jnp.where((at >= 0)[..., None], p, jnp.nan)[..., :wide[0]]                                                  # (n, K, replies)
 
         def after(z, moves, p, ours):
-            """z (n, B, ...), moves and p (n, B, 3) -> the boards after them, (n, 3 B, ...)"""
-            z = jax.tree.map(lambda x: jnp.repeat(x.reshape(-1, *x.shape[2:]), 3, 0), z)
-            k = 3 * moves.shape[1]
-            z, moves, q, v, e = see(z, moves.reshape(-1), k)
+            """z (n, B, ...), of the three likeliest moves there the first ones, p (n, B, so many) -> the boards after them, (n, so many x B, ...)"""
+            z = jax.tree.map(lambda x: jnp.repeat(x.reshape(-1, *x.shape[2:]), p.shape[2], 0), z)
+            k = p.shape[2] * p.shape[1]
+            z, moves, q, v, e = see(z, moves[..., :p.shape[2]].reshape(-1), k)
             there = jnp.isfinite(p.reshape(n, k))
             v, e = jnp.where(there, (v if ours else 1 - v).reshape(n, k), jnp.nan), jnp.where(there, e.reshape(n, k), jnp.nan)
             q = jnp.where((there & (e > 0))[..., None], q.reshape(n, k, 3), jnp.nan)
             return jax.tree.map(lambda x: x.reshape(n, k, *x.shape[1:]), z), moves.reshape(n, k, 3), q, v, e
         z, moves, p2, v1, e1 = after(z, moves, p1, True)
+        p2 = p2[..., :wide[1]]
         z, moves, p3, v2, e2 = after(z, moves, p2, False)
         got = {"at": at, "v1": v1, "d1": e1, "p1": p1, "v2": v2, "d2": e2, "p2": p2}
         t = {k: jax.lax.dynamic_update_slice_in_dim(x, got[k].reshape(n, K, *x.shape[2:]).astype(x.dtype), r * K, 1) for k, x in t.items()}
-        boards = {k: jax.tree.map(lambda x, y: jax.lax.dynamic_update_slice_in_dim(x, y.astype(x.dtype), FIRST + MORE * K * r, 1), boards[k], y) for k, y in (("z", z), ("moves", moves), ("p", p3))}
+        boards = {k: jax.tree.map(lambda x, y: jax.lax.dynamic_update_slice_in_dim(x, y.astype(x.dtype), FIRST + more * K * r, 1), boards[k], y) for k, y in (("z", z), ("moves", moves), ("p", p3))}
         return (boards, t, done | (jnp.arange(done.shape[1]) == at[..., None]).any(1)), None
     (_, t, _), _ = jax.lax.scan(once, start, jnp.arange(rounds))
     return settle(d, as_list(t), rule, jnp), t
@@ -266,6 +273,7 @@ class Record:
 def loops(rec: Record, rule: Rule, rounds: int):
     """Think on `rounds` times the way the rule says; each time, the dream itself first: how things stand (Settled) and how many boards each position has cost."""
     n, thoughts, boards = rec.n, [], rec.boards.copy()
+    some = (A * np.arange(rule.replies)[:, None] + np.arange(rule.answers)).ravel()          # our last boards among the nine that the record has of a thought
     names, fresh = np.tile(np.arange(FIRST), (n, 1)), np.ones((n, FIRST), bool)          # what the record calls our boards; nobody thought on from there yet
     for r in range(rounds + 1):
         s = settle(rec.dream, thoughts, rule)
@@ -278,11 +286,12 @@ def loops(rec: Record, rule: Rule, rounds: int):
             rec.missed += int(((at >= 0) & (rec.starts[np.arange(n)[:, None], np.take_along_axis(names, np.maximum(at, 0), 1)] < 0)).sum())
         rec.ready(np.where(ats >= 0, np.take_along_axis(names, np.maximum(ats, 0), 1), -1))
         for at in ats.T:
-            k, (w1, w2, *more) = rec.think(np.where(at >= 0, at_place(names, at, np), -1))
+            k, got = rec.think(np.where(at >= 0, at_place(names, at, np), -1))
+            w1, w2, *more = (x[:, :rule.replies] if x.ndim == 2 else x[:, :rule.replies, :rule.answers] for x in got)
             thoughts.append(Thought(at, w1, w2, *more))
             fresh[np.flatnonzero(at >= 0), at[at >= 0]] = False
-            names = np.concatenate([names, np.where(k[:, None] >= 0, FIRST + MORE * k[:, None] + np.arange(MORE), -1)], 1)
-            fresh = np.concatenate([fresh, np.ones((n, MORE), bool)], 1)
+            names = np.concatenate([names, np.where(k[:, None] >= 0, FIRST + MORE * k[:, None] + some, -1)], 1)
+            fresh = np.concatenate([fresh, np.ones((n, len(some)), bool)], 1)
             boards += np.isfinite(w1).sum(1) + np.isfinite(w2).reshape(n, -1).sum(1)
 
 

@@ -21,8 +21,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from chessr.thinking import Record, Rule, loops, score, unpacked  # noqa: E402
 
-THOUGHTS = 16                                                       # at most: 51 + 16 x 12 = 243 boards
-CHUNK = 512
+BOARDS = 192                                                        # so many more than the dream's 51, at most: 16 thoughts of 3 replies and 3 answers to each, 32 of 2 and 2
+CHUNK, AFTER = 512, (1, 2, 4, 8, 16, 32)
 KNOWN = {
     "loops, the favourite's line": Rule(each=1),
     "loops, two lines": Rule(each=2),
@@ -35,7 +35,15 @@ KNOWN = {
     "doubt, every depth the same, soft": Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, look="doubt", each=2),
     "two lines, every depth the same, soft": Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, each=2),
     "doubt, own a third, soft, 4 at once": Rule(own=1 / 3, soft=0.03, prior=0.5, look="doubt", each=4),
+    "every depth the same, never satisfied": Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, look="doubt", each=2, least=0.02, enough=0.0),
+    "the same, 2 replies and 2 answers": Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, look="doubt", each=2, least=0.02, enough=0.0, replies=2, answers=2),
+    "the same, 4 at once": Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, look="doubt", each=4, least=0.02, enough=0.0, replies=2, answers=2),
 }
+
+
+def rounds(rule):
+    """How often a rule may think on."""
+    return BOARDS // (rule.replies * (1 + rule.answers) * rule.each)
 
 
 # ------------------------------------------------------------------ the record, shared out among processes
@@ -66,7 +74,7 @@ def judge(rule, every=0):
         rec.missed = 0
         sf, rows = x["sf"], np.arange(rec.n)
         best, lost, boards = np.nanmax(sf, 1), [], []
-        for s, b in loops(rec, rule, THOUGHTS // rule.each):
+        for s, b in loops(rec, rule, rounds(rule)):
             y = np.where(np.isnan(sf), -np.inf, score(s, x["logp"], rule))
             lost.append(100 * (best - sf[rows, y.argmax(1)]))
             boards.append(b)
@@ -113,19 +121,19 @@ def interval(x, group, seed=0):
     return [float(x.mean()), *map(float, np.quantile(total[draws].sum(1) / size[draws].sum(1), [.025, .975]))]
 
 
-def line(name, lost, boards, group, today, missed, rounds):
-    for r in rounds:
+def line(name, lost, boards, group, today, missed, after):
+    for r in after:
         d, low, high = interval(today - lost[r], group[0])
         each = ", ".join(f"{(today - lost[r])[group[1] == k].mean():+.3f}" for k in np.unique(group[1]))
-        print(f"  {name if r == rounds[0] else '':46s} {r:3d} rounds {boards[r].mean():4.0f} boards  {lost[r].mean():.3f}  ({d:+.3f} [{low:+.3f}, {high:+.3f}]; {each})"
-              + (f"  {missed / group.shape[1]:.2f} thoughts a position not recorded" if r == rounds[-1] else ""), flush=True)
+        print(f"  {name if r == after[0] else '':46s} {r:3d} rounds {boards[r].mean():4.0f} boards  {lost[r].mean():.3f}  ({d:+.3f} [{low:+.3f}, {high:+.3f}]; {each})"
+              + (f"  {missed / group.shape[1]:.2f} thoughts a position not recorded" if r == after[-1] else ""), flush=True)
 
 
 def drawn(rng):
     """A rule by lot."""
     look = ["line", "doubt", "doubt", "doubt"][rng.integers(4)]
     return Rule(own=float(rng.uniform(0, 0.7)), by_doubt=bool(rng.random() < 0.4), by_depth=bool(rng.random() < 0.5), soft=float(rng.choice([0, 1, 1, 1]) * np.exp(rng.uniform(np.log(0.004), np.log(0.15)))), prior=float(rng.uniform(0, 1.2)),
-                look=look, each=int(rng.choice([1, 2, 4])), doubt=float(np.exp(rng.uniform(np.log(0.3), np.log(4)))) if look == "doubt" else 1.0,
+                look=look, each=int(rng.choice([1, 2, 4])), replies=int(rng.choice([2, 3])), answers=int(rng.choice([1, 2, 3])), doubt=float(np.exp(rng.uniform(np.log(0.3), np.log(4)))) if look == "doubt" else 1.0,
                 least=float(rng.choice([0, 0.01, 0.03, 0.06])) if look == "doubt" else 0.0, trust=float(rng.choice([0.005, 0.01, 0.02, 0.03])))
 
 
@@ -133,8 +141,8 @@ def changed(r, rng):
     """A little different."""
     new = {"own": float(np.clip(r.own + rng.normal(0, 0.1), 0, 0.9)), "soft": float(np.clip(r.soft * np.exp(rng.normal(0, 0.4)) if r.soft else rng.choice([0, 0.01]), 0, 0.5)), "prior": float(np.clip(r.prior + rng.normal(0, 0.25), 0, 2)),
            "doubt": float(r.doubt * np.exp(rng.normal(0, 0.4))), "least": float(np.clip(r.least + rng.normal(0, 0.015), 0, 0.2)), "trust": float(np.clip(r.trust * np.exp(rng.normal(0, 0.4)), 0, 0.1)),
-           "by_doubt": not r.by_doubt, "by_depth": not r.by_depth, "each": int(rng.choice([1, 2, 4])), "look": "line" if r.look == "doubt" else "doubt"}
-    some = [k for k in new if rng.random() < {"by_doubt": 0.1, "by_depth": 0.1, "each": 0.15, "look": 0.05}.get(k, 0.35)] or ["own"]
+           "by_doubt": not r.by_doubt, "by_depth": not r.by_depth, "each": int(rng.choice([1, 2, 4])), "look": "line" if r.look == "doubt" else "doubt", "replies": int(rng.choice([2, 3])), "answers": int(rng.choice([1, 2, 3]))}
+    some = [k for k in new if rng.random() < {"by_doubt": 0.1, "by_depth": 0.1, "each": 0.15, "look": 0.05, "replies": 0.1, "answers": 0.1}.get(k, 0.35)] or ["own"]
     return replace(r, **{k: new[k] for k in some})
 
 
@@ -167,14 +175,15 @@ def main():
     ap.add_argument("--workers", type=int, default=2)
     a = ap.parse_args()
     t, crew = time.time(), Crew(a.folder, bool(a.confirm), a.workers)
-    base = crew.judge(Rule(each=THOUGHTS))                          # its first round is today's dream
+    base = crew.judge(Rule(each=16))                                # its first round is today's dream
     today, group = base[0][0], base[2]
     print(f"{group.shape[1]:,} positions of {len(np.unique(group[0]))} openings{', kept back until now' if a.confirm else ''}; today's dream gives away {today.mean():.3f} per 100 moves with {base[1][0].mean():.0f} boards",
           "; ".join(f"{f}: {today[group[1] == k].mean():.3f}" for k, f in enumerate(a.folder.split(","))), flush=True)
     if a.confirm:
         best = Rule(**json.loads(Path(a.confirm).read_text())[0]["rule"])
         print(best)
-        line("the best one found", *crew.judge(best)[:3], today, 0, [n for n in (1, 2, 4, 8, 16) if n <= THOUGHTS // best.each])
+        L, B, G, missed = crew.judge(best)
+        line("the best one found", L, B, G, today, missed, [n for n in AFTER if n <= rounds(best)])
     elif a.search:
         found = search(crew, a.search, a.seed)
         if a.out:
@@ -183,11 +192,11 @@ def main():
         for f in found[:5]:
             print(f[1])
             L, B, G, missed = crew.judge(f[1])
-            line("", L, B, G, today, missed, [n for n in (1, 2, 4, 8, 16) if n <= THOUGHTS // f[1].each])
+            line("", L, B, G, today, missed, [n for n in AFTER if n <= rounds(f[1])])
     else:
         for name, rule in KNOWN.items():
             L, B, G, missed = crew.judge(rule)
-            line(name, L, B, G, today, missed, [n for n in (1, 2, 4, 8, 16) if n <= THOUGHTS // rule.each])
+            line(name, L, B, G, today, missed, [n for n in AFTER if n <= rounds(rule)])
     crew.go_home()
     print(f"{(time.time() - t) / 60:.1f} minutes")
 

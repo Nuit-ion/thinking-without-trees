@@ -1,5 +1,6 @@
 """Thinking on from a dream's last boards: the arithmetic does what the plain, slow way does, board by board."""
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from chessr.thinking import FIRST, MORE, Dream, Record, Rule, Thought, candidate
 N = 40
 HARD, SOFT = Rule(own=0.3), Rule(own=0.3, soft=0.1, prior=0.7, by_doubt=True)
 RULES = [Rule(), HARD, Rule(soft=0.05), Rule(own=0.5, by_doubt=True), SOFT, Rule(own=0.5, by_depth=True), Rule(own=0.4, by_depth=True, by_doubt=True, soft=0.05)]
+SMALL = Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, look="doubt", each=3, least=0.02, enough=0.0, replies=2, answers=2)
 
 
 class Board:
@@ -48,8 +50,8 @@ def test_every_depth_counts_the_same():
     assert plain(end, Rule(own=0.5, by_depth=True))[0] == pytest.approx(np.mean([0.2, 0.7, 0.4, 0.9, 0.6]))
 
 
-def made_up(rng, n_thoughts, doubt=0.1):
-    """Dreams with holes, some thoughts of which some are missing, and the same as plain trees: for each position 4 candidates, and the last boards by number."""
+def made_up(rng, n_thoughts, doubt=0.1, shape=(3, 3)):
+    """Dreams with holes, some thoughts (so many replies, so many answers) of which some are missing, and the same as plain trees: for each position 4 candidates, and the last boards by number."""
     def level(shape, parent):
         v = rng.random(shape)
         v[rng.random(shape) < 0.1] = np.nan
@@ -72,8 +74,8 @@ def made_up(rng, n_thoughts, doubt=0.1):
             free = [k for k, b in enumerate(last[i]) if not b.kids and not np.isnan(b.v)]
             if free and rng.random() < 0.9:
                 at[i] = rng.choice(free)
-        w1, e1, q1 = level((N, 3), np.repeat(np.where(at >= 0, 0, np.nan)[:, None], 3, 1))
-        w2, e2, q2 = level((N, 3, 3), np.repeat(w1[..., None], 3, 2))
+        w1, e1, q1 = level((N, shape[0]), np.repeat(np.where(at >= 0, 0, np.nan)[:, None], shape[0], 1))
+        w2, e2, q2 = level((N, *shape), np.repeat(w1[..., None], shape[1], 2))
         for i in range(N):
             rs = replies(w1[i], w2[i], e1[i], e2[i], q1[i], q2[i], last[i])
             if at[i] >= 0:
@@ -83,27 +85,28 @@ def made_up(rng, n_thoughts, doubt=0.1):
 
 
 def replies(v1, v2, d1, d2, p1, p2, last):
-    """Three replies with three answers each as plain boards; the answers are the next last boards."""
+    """The replies with their answers as plain boards; the answers are the next last boards."""
     out = []
-    for r in range(3):
-        ks = [Board(v2[r, k], d2[r, k], p2[r, k], False) for k in range(3)]
+    for r in range(v2.shape[0]):
+        ks = [Board(v2[r, k], d2[r, k], p2[r, k], False) for k in range(v2.shape[1])]
         last += ks
         out.append(Board(v1[r], d1[r], p1[r], True, [k for k in ks if not np.isnan(k.v)]))
     return [r for r in out if not np.isnan(r.v)]
 
 
 @pytest.mark.parametrize("rule", RULES)
-@pytest.mark.parametrize("n_thoughts", [0, 1, 5])
-def test_worth_is_what_the_plain_way_says(rule, n_thoughts):
-    d, thoughts, trees, last = made_up(np.random.default_rng(1), n_thoughts)
+@pytest.mark.parametrize("n_thoughts, shape", [(0, (3, 3)), (1, (3, 3)), (5, (3, 3)), (5, (2, 2)), (4, (3, 1)), (4, (2, 3))])
+def test_worth_is_what_the_plain_way_says(rule, n_thoughts, shape):
+    d, thoughts, trees, last = made_up(np.random.default_rng(1), n_thoughts, shape=shape)
     s = settle(d, thoughts, rule)
     np.testing.assert_allclose(s.worth, [[plain(c, rule)[0] for c in cs] for cs in trees], atol=1e-9)
     np.testing.assert_allclose(s.last, [[plain(b, rule)[0] for b in ls] for ls in last], atol=1e-9)
 
 
 @pytest.mark.parametrize("rule", [Rule(), HARD, Rule(own=0.3, soft=0.1, prior=0.7)])
-def test_weight_foretells_what_a_change_does(rule):
-    d, thoughts, trees, last = made_up(np.random.default_rng(2), 4)
+@pytest.mark.parametrize("shape", [(3, 3), (2, 2)])
+def test_weight_foretells_what_a_change_does(rule, shape):
+    d, thoughts, trees, last = made_up(np.random.default_rng(2), 4, shape=shape)
     s, who, told = settle(d, thoughts, rule), candidate_of(thoughts, N), 0
     for i in range(N):
         for k, x in enumerate(last[i]):
@@ -156,7 +159,7 @@ def test_with_jax_it_is_the_same():
         assert (x == y).mean() > 0.97
 
 
-@pytest.mark.parametrize("rule", [Rule(own=0.3, soft=0.05, look="doubt", each=3), Rule(look="line", each=2), Rule(own=0.2, look="doubt", each=2, doubt=2.0, least=0.05)])
+@pytest.mark.parametrize("rule", [Rule(own=0.3, soft=0.05, look="doubt", each=3), Rule(look="line", each=2), Rule(own=0.2, look="doubt", each=2, doubt=2.0, least=0.05), SMALL])
 def test_loops_on_a_record_are_what_the_plain_way_says(rule):
     """The record's thoughts are numbered otherwise than ours. After every round the worth is that of the plain tree in which only our thoughts were thought; what is not recorded is asked for once."""
     rng = np.random.default_rng(6)
@@ -181,6 +184,7 @@ def test_loops_on_a_record_are_what_the_plain_way_says(rule):
     rec = Record(x, more)
     live = [(s.worth, boards) for s, boards in loops(rec, rule, 6)]
     assert len(asked) == len(set(asked)) > 3 * N and max(b for _, b in asked) >= FIRST + 9     # it also thought on from its own thoughts
+    size = rule.replies * rule.answers
     for i in range(3):                                          # other rules afterwards: the record grows, and holds thoughts in an order of its own
         list(loops(rec, Rule(own=0.1 * i, look="line", each=1), 5))
     so_far = len(asked)
@@ -188,7 +192,7 @@ def test_loops_on_a_record_are_what_the_plain_way_says(rule):
     for (w, b), (s, boards) in zip(live, loops(again, rule, 6)):
         np.testing.assert_array_equal(w, s.worth)
         np.testing.assert_array_equal(b, boards)
-    assert len(asked) == so_far and (boards - rec.boards).max() == 12 * 6 * rule.each
+    assert len(asked) == so_far and (boards - rec.boards).max() == (rule.replies + size) * 6 * rule.each
     small = unpacked(packed(x))
     for k in x:
         np.testing.assert_allclose(small[k], x[k], atol=1e-5, rtol=2e-3 if k[0] in "pq" else 0)
@@ -197,14 +201,15 @@ def test_loops_on_a_record_are_what_the_plain_way_says(rule):
     for _ in range(6):
         s = settle(again.dream, thoughts, rule)
         for at in pick(again.dream, thoughts, s, x["logp"], fresh & again.goes_on(names), rule).T:
-            thoughts.append(Thought(at, *again.think(np.where(at >= 0, names[np.arange(N), np.maximum(at, 0)], -1))[1]))
+            cut = [slice(rule.replies), slice(rule.answers)]
+            thoughts.append(Thought(at, *(y[(slice(None), *cut[:y.ndim - 1])] for y in again.think(np.where(at >= 0, names[np.arange(N), np.maximum(at, 0)], -1))[1])))
             for i in range(N):
                 k = again.starts[i, names[i, at[i]]] if at[i] >= 0 else None
-                rs = replies(*(np.full([3] * int(c[1]), np.nan) if k is None else x[c][i, k] for c in ("w1", "w2", "e1", "e2", "q1", "q2")), last[i])
+                rs = replies(*((np.full([3] * int(c[1]), np.nan) if k is None else x[c][i, k])[tuple(cut[:int(c[1])])] for c in ("w1", "w2", "e1", "e2", "q1", "q2")), last[i])
                 if k is not None:
                     fresh[i, at[i]], last[i][at[i]].kids = False, rs
-            names = np.concatenate([names, np.array([[FIRST + MORE * again.starts[i, names[i, a]] + m if a >= 0 else -1 for m in range(9)] for i, a in enumerate(at)])], 1)
-            fresh = np.concatenate([fresh, np.ones((N, 9), bool)], 1)
+            names = np.concatenate([names, np.array([[FIRST + MORE * again.starts[i, names[i, a]] + 3 * r + m if a >= 0 else -1 for r in range(rule.replies) for m in range(rule.answers)] for i, a in enumerate(at)])], 1)
+            fresh = np.concatenate([fresh, np.ones((N, size), bool)], 1)
     np.testing.assert_allclose(live[-1][0], [[plain(c, rule)[0] for c in cs] for cs in trees], atol=1e-9)
 
 
@@ -221,7 +226,7 @@ def scrambled(jnp, z, moves):
     return z, (jnp.stack([part(8), part(9), part(10)], -1) * 1000).astype(jnp.int32), jnp.where((e > 0)[..., None], p, jnp.nan), v, e
 
 
-@pytest.mark.parametrize("rule", [Rule(own=0.3, soft=0.05, prior=0.5, look="doubt", each=3), Rule(look="line", each=2), Rule(own=0.4, by_doubt=True, by_depth=True, soft=0.02, look="doubt", each=1)])
+@pytest.mark.parametrize("rule", [Rule(own=0.3, soft=0.05, prior=0.5, look="doubt", each=3), Rule(look="line", each=2), Rule(own=0.4, by_doubt=True, by_depth=True, soft=0.02, look="doubt", each=1), replace(SMALL, enough=1e-7), replace(SMALL, enough=1e-7, replies=3, answers=1)])     # enough 0: a gain of 1e-50 is still one in numpy, but not in jax
 def test_the_player_thinks_on_as_the_record_says(rule):
     """The compiled loop inside the player against the recorded way, in a made-up game."""
     jnp = pytest.importorskip("jax.numpy")

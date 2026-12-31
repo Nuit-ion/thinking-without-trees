@@ -1455,3 +1455,28 @@ blocks, about a tenth more work) and could take the error away that grows from p
   the recordings) is, if anything, a little worse than what the player has. Looking again would throw this away, and was taken out of the player again (commit 99991b4 has it).
 - *Its doubt is honest,* and the loops are built on that. Boards sorted by what the network says about how far off it may be, against how far off it is: 0.03 and 0.03, 0.05 and 0.04, 0.07 and 0.07, 0.10 and 0.09, 0.17 and 0.20
   (the wide one 0.03 and 0.03, 0.04 and 0.04, 0.06 and 0.06, 0.09 and 0.09, 0.16 and 0.18). It leans to neither side.
+
+**Changed before the best rule is tested (2026-12-31).** The recording has 19,728 positions with step 8's network and 13,824 with the wide one. On the openings to try on (21,878 positions of 451 openings; today's dream gives
+away 0.967 with step 8's network and 0.862 with the wide one), with at most 192 boards more than today's 51:
+
+| Rule | boards | step 8's network | wide network | together |
+|---|---|---|---|---|
+| the loops so far: two lines, only the last board of a line counts | 217 | 0.172 less | 0.121 less | 0.151 less [0.115, 0.186] |
+| a board's own word counts a third | 228 | 0.135 | 0.105 | 0.122 [0.090, 0.156] |
+| **every depth counts the same**, and a move that is nearly as good counts as well | 236 | 0.262 | 0.203 | 0.238 [0.197, 0.277] |
+| the same, but it goes on where a surprise would do most to change the choice | 235 | 0.267 | 0.211 | 0.244 [0.203, 0.286] |
+| the same, with smaller thoughts: 2 replies, 2 answers to each, four at once | 223 | 0.284 | 0.253 | **0.271** [0.231, 0.312] |
+
+- *What the loops lacked is the average.* All boards along the line of best play answer the same question: who is winning? The last one knows more, but it is one judgement, and going for the best of many judgements picks the lucky
+  mistakes. If every depth counts the same, the mistakes cancel each other, and what is new still counts.
+- *Now it pays to think longer.* With the old rule 48 thoughts gain less than 16 did (0.10 against 0.14). With the new one it is 0.12 after 2 thoughts, 0.24 after 16 and 0.27 after 48, although the recording has holes by then.
+- *Two replies and two answers are enough.* Such a thought costs 6 boards instead of 12 and gains nearly as much, so there can be twice as many. The first dream needs its 3 and 3 (with 2 and 2 there it gives away 0.05 to 0.07 more in the end).
+- *The rule was drawn up by hand, and there is little left to tune:* 22 changes of one part each, tried one after the other, gained 0.01 at most. Nor do
+  learned weights help: nine ways of settling the same finished dream, combined by least squares and tested on openings they had not seen, give away 0.690 instead of 0.681 (step 8's network) and 0.578 instead of 0.602 (the wide one).
+- *The judge's error between the moves* falls from 0.044 to 0.036 with step 8's network and from 0.040 to 0.034 with the wide one, and the size of the differences stays right (Stockfish's are 1.02 times ours). The first impression of
+  a move, which the rule still adds, says nothing more once the dream has thought on.
+- *The wide network still helps when both think on.* On the 9,008 positions that were recorded with both networks: 0.970 (step 8's) and 0.862 (wide) without, 0.673 and 0.602 with thinking on; the difference is 0.071 [0.032, 0.114].
+- *Not our invention:* the plain average of all depths along the best line is how [Value Prediction Networks](https://arxiv.org/abs/1707.03497) planned in 2017, and a tree search that knows how unsure its judge is exists as
+  [Epistemic MCTS](https://arxiv.org/abs/2210.13455).
+
+So the limit is now 243 boards, however many thoughts that makes (32 of the small ones); before it said 16 thoughts. Everything else stays as written above: the openings kept back are opened once, for one rule.

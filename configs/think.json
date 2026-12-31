@@ -1,1 +1,1 @@
-{"rule": {"own": 0.3, "soft": 0.03, "prior": 0.5, "look": "doubt", "each": 2}, "rounds": 8}
+{"rule": {"own": 0.5, "by_depth": true, "soft": 0.03, "prior": 0.5, "look": "doubt", "each": 4, "doubt": 1.0, "least": 0.04, "enough": 0.0, "trust": 0.01, "replies": 2, "answers": 2}, "rounds": 8}

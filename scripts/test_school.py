@@ -72,18 +72,19 @@ def main():
 
     def dreamer(think=None):
         return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, **room_for(a.today, *files.values()))
-    m, goes_on = dreamer(), dreamer(read_rule(a.think)) if a.think else None
+    think = read_rule(a.think) if a.think else None
+    m, goes_on = dreamer(), dreamer(think) if think else None
     if a.precision != "float32":                                             # only the dream
         keras.config.set_dtype_policy("float32")
     planner, z = Plan(0, replies=3, answers=3), np.load(a.planner)
     planner.build()
     p = jax.device_put([np.asarray(z[f"a{i}"], np.float32) for i in range(len(planner.trainable_variables))], m.same)
 
-    def chooser(m):
+    def chooser(m, trust=0.02):
         def choose(p, tv, fz, tokens, legal, twice):
             """The rule's move, the planner's move, the four candidates."""
             x, row = m.tree(tv, fz, tokens, legal, twice), jnp.arange(len(tokens))
-            rule = jnp.where(x["ok"], x["q"] + 0.02 * x["logp"], -jnp.inf)
+            rule = jnp.where(x["ok"], x["q"] + trust * x["logp"], -jnp.inf)
             return x["move"][row, rule.argmax(-1)], x["move"][row, planner.stateless_call(p, [], x)[0][0].argmax(-1)], x["move"]
         return m.split(choose, 3)                                            # one program for every network: only the weights change
 
@@ -96,7 +97,7 @@ def main():
     sets, got, seen = positions(a.check, a.practice, a.n, a.n_held_out), {}, {}
     players = {"today": (m.fz, plain), **{k: (m.other(f, True), plain) for k, f in files.items()}}
     if goes_on:
-        thinking = chooser(goes_on)
+        thinking = chooser(goes_on, think[0].trust)
         players |= {"today, thinking": (goes_on.fz, thinking), **{f"{k}, thinking": (goes_on.other(f, True), thinking) for k, f in files.items()}}
     t, mv = sets["fresh"][1][0], candidates(a.check, a.n)
     for who, (fz, choose) in players.items():
@@ -110,7 +111,9 @@ def main():
         seen[who] = np.concatenate([np.asarray(glance(fz, t[i], mv[i])) for i in full.reshape(-1, a.batch)])[:len(t)]
     np.savez(out / "glances.npz", moves=mv, **seen)
     new = [v for v in players if v != "today"]
-    pairs = [x for v in new for x in (("today", v), ("today + planner", f"{v} + planner"))] + [(v, f"{v}, thinking") for v in files if goes_on]
+    pairs = [x for v in new for x in (("today", v), ("today + planner", f"{v} + planner"))] 
+    if goes_on:                                                              # and does a new network still help if both think on?
+        pairs += [x for v in files for x in ((v, f"{v}, thinking"), ("today, thinking", f"{v}, thinking"), ("today, thinking + planner", f"{v}, thinking + planner"))]
     pool, rng, result = stockfish(a.workers), np.random.default_rng(0), {"files": files}
     for where in sets:
         result[where] = compared(where, sets[where], {k: v for g in got.values() for k, v in g[where][0].items()}, {who: g[where][1] for who, g in got.items()}, pairs, pool, rng, out)

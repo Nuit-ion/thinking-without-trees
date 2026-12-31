@@ -1,0 +1,182 @@
+"""Where the player that thinks on still goes wrong: what was missing? (docs/IMAGINATION.md, "Loops that doubt".) A measurement; nothing is trained.
+
+    python scripts/check_mistakes.py --record data/runs/thoughts_narrow --judge data/runs/school/school.npz --think configs/think.json
+
+Takes recorded positions (scripts/record_thoughts.py) in which the rule's choice gives away more than --least, and thinks again there on real boards, so that every board has its moves. Stockfish then looks much
+longer (--nodes) at the best move and at the chosen one. Where the mistake is real, take the move the player judges worse of the two, and follow Stockfish's best play from there, asking the network about every board
+on the way: from which half-move on does it see at least half of what it had missed?
+
+    blind         not within --deep half-moves: only a better judge helps
+    not proposed  it would see it, but a move on the way there is not among the few that a dream looks at
+    not reached   all moves on the way were proposed, but no thought went there: more thoughts, or a better sense for where to look
+    outvoted      the board was in the dream, and did not count enough
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import multiprocessing as mp
+import os
+import sys
+import time
+from collections import defaultdict
+from pathlib import Path
+
+os.environ["KERAS_BACKEND"] = "jax"
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import chess  # noqa: E402
+import numpy as np  # noqa: E402
+
+import make_practice  # noqa: E402
+from chessr import encoding as enc, paths  # noqa: E402
+from chessr.thinking import FIRST, MORE, A, R, Record, loops, read_rule, score, unpacked  # noqa: E402
+
+CAUSES = ("blind", "not proposed", "not reached", "outvoted")
+
+
+def choices(folder, rule, rounds) -> tuple:
+    """What the rule chooses in every recorded position of the openings to try on, and what that gives away: index, choice, loss."""
+    out = []
+    for f in sorted(Path(folder).glob("thoughts_*.npz")):
+        with np.load(f) as z:
+            x = {k: z[k] for k in z.files}
+        i = np.flatnonzero(x["group"] % 5 < 3)
+        for s in np.split(i, range(512, len(i), 512)):
+            y = unpacked({k: v[s] for k, v in x.items()})
+            *_, (st, _) = loops(Record(y), rule, rounds)
+            c = np.where(np.isnan(y["sf"]), -np.inf, score(st, y["logp"], rule)).argmax(1)
+            out.append((y["index"], c, np.nanmax(y["sf"], 1) - y["sf"][np.arange(len(s)), c]))
+    return tuple(np.concatenate(o) for o in zip(*out))
+
+
+def _look(job):
+    """(board, its name) -> name, win chance for whoever moved last, Stockfish's best play from there. As the labels were made (scripts/make_practice.py), only longer."""
+    b, k = job
+    if not any(b.legal_moves) or b.is_insufficient_material():
+        return k, (1.0 if b.is_checkmate() else 0.5), []
+    make_practice.ENGINE.say("ucinewgame")
+    v, pv = make_practice.ask(b.fen(), make_practice.SETTINGS[0])
+    return k, 1 - v, [chess.Move.from_uci(u) for u in pv]
+
+
+def main():
+    import record_thoughts as rt
+    from test_deeper import numbers
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--record", required=True)
+    ap.add_argument("--judge", required=True)
+    ap.add_argument("--think", required=True)
+    ap.add_argument("--run", default="mistakes")
+    ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
+    ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
+    ap.add_argument("--precision", default="float32")
+    ap.add_argument("--n", type=int, default=400)
+    ap.add_argument("--least", type=float, default=0.02)
+    ap.add_argument("--nodes", type=int, default=1_000_000)
+    ap.add_argument("--deep", type=int, default=12)
+    ap.add_argument("--batch", type=int, default=256)
+    ap.add_argument("--workers", type=int, default=4)
+    a = ap.parse_args()
+    t0, (rule, rounds) = time.time(), read_rule(a.think)
+
+    def say(*x):
+        print(f"[{(time.time() - t0) / 60:.1f} min]", *x, flush=True)
+    index, _, lost = choices(a.record, rule, rounds)
+    wrong = np.flatnonzero(lost > a.least)
+    say(f"{len(lost):,} recorded positions; the thinking player gives away {100 * lost.mean():.3f} per 100 moves, {100 * lost[wrong].sum() / lost.sum():.0f}% of it in the {len(wrong):,} positions where it loses more than {a.least}")
+    mine = np.sort(np.random.default_rng(3).permutation(index[wrong])[:a.n])
+    with np.load(Path(a.record) / "positions.npz") as z:
+        d = {k: z[k] for k in z.files}
+
+    # think again, on real boards
+    look = rt.looker(a)
+    bs = [enc.decode_board(t) for t in d["tokens"][mine]]
+    legal = [list(b.legal_moves) for b in bs]
+    ids = [numbers(b, ms) for b, ms in zip(bs, legal)]
+    lp, tops = look(d["tokens"][mine], ids, whole=True)[4], []
+    logp, sf = np.full((len(bs), 4), -np.inf), np.full((len(bs), 4), np.nan)
+    for j, (i, ms, k, p) in enumerate(zip(mine, legal, ids, lp)):
+        by = {int(x): (m, y) for x, m, y in zip(k, ms, p)}
+        four = [(by[int(x)], v) for x, v in zip(d["moves"][i], d["sf"][i]) if x >= 0]
+        tops.append([m for (m, _), _ in four])
+        logp[j, :len(four)], sf[j, :len(four)] = [y for (_, y), _ in four], [v for _, v in four]
+    r = rt.Recorder(bs, tops, logp, look)
+    *_, (s, boards) = loops(r.rec, rule, rounds)
+    rows = np.arange(len(bs))
+    chosen, best = np.where(np.isnan(sf), -np.inf, score(s, logp, rule)).argmax(1), np.nanargmax(sf, 1)
+    say(f"thought again in {len(bs)} of them, {boards.mean():.0f} boards each; the choice still differs from the best move in {100 * (chosen != best).mean():.0f}%")
+    dreamt = [set() for _ in bs]                                      # every board of the dream, as the moves that lead there
+    used = [FIRST + MORE * k + A * x + y for k in range(r.x["at"].shape[1]) for x in range(rule.replies) for y in range(rule.answers)]
+    for i in rows:
+        for b in (*range(FIRST), *used):
+            path = r.last.get((i, b), ((), ()))[0]
+            dreamt[i] |= {path[:n] for n in range(1, len(path) + 1)}
+
+    # Stockfish, for much longer
+    some = np.flatnonzero(chosen != best)
+    after = {(i, c): bs[i].copy(stack=False) for i in some for c in (chosen[i], best[i])}
+    for (i, c), b in after.items():
+        b.push(tops[i][c])
+    with mp.get_context("spawn").Pool(a.workers, make_practice._start, (a.nodes, 128)) as pool:
+        said = {k: (v, pv) for k, v, pv in pool.imap_unordered(_look, [(b, k) for k, b in after.items()])}
+    real = np.array([said[i, best[i]][0] - said[i, chosen[i]][0] for i in some])
+    label = np.array([sf[i, best[i]] - sf[i, chosen[i]] for i in some])
+    say(f"Stockfish looked for {a.nodes:,} nodes: by the labels these choices give away {label.mean():.4f}, in truth {real.mean():.4f}; {100 * (real > a.least).mean():.0f}% are real mistakes, in {100 * (real < 0).mean():.0f}% the choice is even the better move")
+
+    # follow best play from the move that is judged worse of the two
+    lines, told = [], []
+    for i in some[real > a.least]:
+        off = {c: s.worth[i, c] - said[i, c][0] for c in (chosen[i], best[i])}
+        c = max(off, key=lambda c: abs(off[c]))
+        b, path = after[i, c].copy(), [tops[i][c]]
+        lines.append((i, c, []))
+        for m in [None, *said[i, c][1][:a.deep]]:
+            if m is not None:
+                b.push(m)
+                path.append(m)
+            ms = list(b.legal_moves)
+            if rt.over(b, ms) is not None:
+                break
+            lines[-1][2].append((len(told), tuple(path)))
+            told.append((b.copy(stack=False), ms))
+    out = look(rt.encoded([rt.facts(b) for b, _ in told]), [numbers(b, ms) for b, ms in told], whole=True)
+    got, seen_at, whose = defaultdict(list), [], defaultdict(float)
+    for i, c, boards in lines:
+        truth, thought = said[i, c][0], s.worth[i, c]
+        loss, need = said[i, best[i]][0] - said[i, chosen[i]][0], abs(thought - truth) / 2
+        v = np.array([out[0][n] if k % 2 else 1 - out[0][n] for k, (n, _) in enumerate(boards)])     # the first board is the opponent's to move
+        good = np.abs(v - truth) <= need
+        k = next((k for k in range(len(good)) if good[k:k + 3].all()), None)
+        side = "too good" if thought > truth else "too bad"
+        whose["the chosen move seems " + side if c == chosen[i] else "the best move seems " + side] += loss
+        if k is None:
+            got["blind"].append(loss)
+            continue
+        seen_at.append(k)
+        cause = "outvoted"
+        for (n, _), (_, path) in zip(boards[:k], boards[1:k + 1]):                                   # from one board to the next
+            if path not in dreamt[i]:
+                b, ms = told[n]
+                p = out[4][n][:len(ms)]
+                rank = int((p > p[ms.index(path[-1])]).sum())
+                wide = (R if len(path) == 2 else A) if len(path) <= 3 else rule.replies if len(path) % 2 == 0 else rule.answers
+                cause = "not proposed" if rank >= wide else "not reached"
+                break
+        got[cause].append(loss)
+    total, n = sum(map(sum, got.values())), sum(map(len, got.values()))
+    print(f"{n} real mistakes, by what was missing (share of the win chance they cost, share of the mistakes):")
+    for k in CAUSES:
+        print(f"  {k:13s} {100 * sum(got[k]) / total:3.0f}%  {100 * len(got[k]) / n:3.0f}%")
+    print("  which of the two moves is judged worse:", ", ".join(f"{k} {100 * v / total:.0f}%" for k, v in sorted(whose.items(), key=lambda x: -x[1])))
+    print("  where the network does see it, it does so after this many half-moves of best play:", ", ".join(f"{k}: {(np.array(seen_at) == k).sum()}" for k in range(a.deep + 1)))
+    f = paths.RUNS / a.run
+    f.mkdir(parents=True, exist_ok=True)
+    (f / "mistakes.json").write_text(json.dumps({"positions": int(len(bs)), "labels": float(label.mean()), "truth": float(real.mean()), "causes": got, "seen at": seen_at, "whose": whose}, indent=1))
+    say("done")
+
+
+if __name__ == "__main__":
+    main()

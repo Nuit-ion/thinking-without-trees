@@ -341,16 +341,18 @@ def test_thinking_on_in_pictures_is_a_plain_walk_through_them():
     from test_fair import load
     _, _, _, t, l, _ = load(paths.EVAL / "longer", 24)
     bs = [enc.decode_board(x) for x in t]                             # without the history of the game
-    rule, twice, got = Rule(own=0.3, soft=0.03, prior=0.5, look="doubt", each=2), np.zeros((len(bs), 8, 2), np.uint32), {}
-    for name, think in (("plain", None), ("none", (Rule(), 0)), ("some", (rule, 3))):
-        m = DreamLearner(BASE, RUN, valuer=school, lead=True, rules=rules, replies=3, answers=3, think=think)
+    thinks = {"none": (Rule(), 0), "some": (Rule(own=0.3, soft=0.03, prior=0.5, look="doubt", each=2), 3), "small": (Rule(own=0.5, by_depth=True, soft=0.03, prior=0.5, look="doubt", each=2, replies=2, answers=2), 3)}
+    twice, got = np.zeros((len(bs), 8, 2), np.uint32), {}
+    for name in ("plain", *thinks):
+        m = DreamLearner(BASE, RUN, valuer=school, lead=True, rules=rules, replies=3, answers=3, think=thinks.get(name))
         x = jax.device_get(jax.jit(m.tree)(m.tv, m.fz, t, l, twice))
         got[name] = {k: v for k, v in x.items() if k != "feat"}
     ok, logp = got["plain"]["ok"], np.where(got["plain"]["ok"], got["plain"]["logp"], -np.inf)
     for k in ("q", "value", "line"):
         np.testing.assert_allclose(got["none"][k], got["plain"][k], atol=1e-4, err_msg=k)
     for k in ("move", "there", "over", "logp"):
-        np.testing.assert_allclose(got["some"][k], got["plain"][k], atol=1e-4, err_msg=k)
+        for name in ("some", "small"):
+            np.testing.assert_allclose(got[name][k], got["plain"][k], atol=1e-4, err_msg=k)
 
     @jax.jit
     def follow(fz, tokens, path):
@@ -385,13 +387,14 @@ def test_thinking_on_in_pictures_is_a_plain_walk_through_them():
         rt.see = walk if where == "pictures" else see
         try:
             r = rt.Recorder(bs, tops, logp, look)
-            for rounds, name in ((0, "none"), (3, "some")):
-                *_, (s, cost) = loops(r.rec, Rule() if name == "none" else rule, rounds)
+            for name, think in thinks.items():
+                *_, (s, cost) = loops(r.rec, *think)
                 x = off[where, name] = np.abs(s.worth - got[name]["q"])[ok]
                 print(f"{where}, {name}: off by {x.mean():.5f} on average, {np.median(x):.5f} in the middle, at most", np.round(np.sort(x)[::-1][:6], 4), "boards", cost.mean().round(1), flush=True)
         finally:
             rt.see = see
-    for name in ("none", "some"):
+    for name in thinks:
         assert np.quantile(off["pictures", name], 0.9) < 2e-3 and off["pictures", name].mean() < 2e-3, name
         assert off["real boards", name].mean() < 0.03, name
-    assert np.abs(got["some"]["q"] - got["none"]["q"])[ok].mean() > 0.01 and cost.mean() > 80
+        assert name == "none" or np.abs(got[name]["q"] - got["none"]["q"])[ok].mean() > 0.01
+    assert cost.mean() > 55
