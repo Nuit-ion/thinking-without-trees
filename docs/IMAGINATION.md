@@ -1511,3 +1511,47 @@ choice (`configs/think.json`).
 
 That is what it was on the openings to try on (0.305), so the search among 3,942 rules has not fooled itself, and it is about twice the 0.15 that was asked for. 0.192 of it comes with the first four thoughts, 0.259 with eight. The tree search
 above, on other positions, gained 0.18 (wide) and 0.29 (step 8's network) with as many boards. So the player gets this rule, and a match decides.
+
+**In the player itself (2026-12-31, Kaggle 2 x T4, 23 minutes): the same gain.** Now everything is pictured and the dream decides itself where it goes on, with step 8's network, on 10,000 held-out positions that no rule was tried on and on 2,000 fresh ones from
+games of its own. Given away per 100 moves:
+
+| | today's dream | thinking on | less |
+|---|---|---|---|
+| held out, simple rule | 0.974 | 0.702 | **0.27** [0.22, 0.32] |
+| held out, today's planner | 0.963 | 0.749 | 0.21 [0.16, 0.26] |
+| fresh, simple rule | 0.982 | 0.704 | 0.28 [0.16, 0.41] |
+| fresh, today's planner | 0.928 | 0.747 | 0.18 [0.08, 0.29] |
+
+- *It blunders less.* Moves that give away 10 or more fall from 2.0% to 1.1%; the best move, or one as good, is found in 78.4% instead of 74.8%.
+- *Today's planner does not quite fit any more.* It learned from wins while it read the short dream, and with the longer one it gives away 0.05 more [0.02, 0.08] than the simple rule. The match is played as it was written down, with the same planner
+  on both sides, so that thinking on is the only difference. A planner that learns while it reads the longer dream comes after that.
+- *Speed:* 58 positions a second with today's dream, 13 thinking on; asking only the judge that leads should make that about 18.
+
+### Lessons where there is doubt (2026-12-31, a change of step 9's second night, written while that job still waits for its TPU)
+
+**What the recording also shows** (`scripts/where_to_learn.py`, only the openings to try on). Both networks have judged the same 9,008 positions, step 8's and the wide one, which began as its copy and learned for one night. The boards after
+their four candidates, compared with Stockfish:
+
+| Doubt before that night | boards | of the squared error | of what the night taught |
+|---|---|---|---|
+| below 0.05 | 57% | 8% | 6% |
+| 0.05 to 0.10 | 29% | 30% | 15% |
+| 0.10 to 0.14 | 8% | 21% | 12% |
+| above 0.14 | 6% | 42% | 67% |
+
+- *The network knows what it does not know.* Error divided by doubt is 0.97 to 1.03 for nearly every kind of board: opening or endgame, in check or not, with a piece hanging, with a pawn about to promote. Adding such facts about a board to the doubt
+  foretells its error no better (0.485 instead of 0.474 of the variance of its logarithm).
+- *Where it is sure, a lesson is wasted.* More than half of the boards of a night teach next to nothing.
+- *One glance tells.* The doubt about a position itself, before any of its moves is played, says how much there is to learn from its eleven boards: in the most doubtful third of the positions lie 67% of the error between the candidates and 67% of what the
+  night taught about them. That glance costs about a thirtieth of the lesson on those boards.
+
+**So the second night chooses.** In every step the network glances at four times as many positions (of the practice and of our own ones) as there is room for and learns from a quarter of them, drawn by lot with weights doubt squared (`--pool 4`). By the
+numbers above there is twice as much to learn in a row then (1.95 times the error, 1.94 times what the first night taught), for about an eighth more work. The surest fifth still comes, 14 times less often than before, and DeepMind's single moves
+stay as they are, a fifth of all boards: so what the network knows is still asked for. The new positions for Stockfish are chosen in the same way, one in three (`--glance 3`). Only the position decides, never Stockfish's answer: otherwise the network
+would learn that things are always as unclear as in the rows it is shown, and its doubt would no longer be honest. Nothing is downloaded beyond what this night was allowed anyway.
+
+Known relatives: [prioritized experience replay](https://arxiv.org/abs/1511.05952), [importance sampling by the size of the gradient](https://arxiv.org/abs/1803.00942), and the "surprise weighting" of [KataGo](https://github.com/lightvector/KataGo/blob/master/docs/KataGoMethods.md). Those go by the
+error or by what a search found out; here a network whose doubt is honest needs no answer to know where to look.
+
+**How it will be read.** The first night brought the error between the candidates from 0.0550 to 0.0513 on the held-out positions, with 580 million boards. My guess for a second night of the old kind is 0.049. If the new one does not get below that, choosing is
+not worth its extra work, and that will be said here. The marks of step 9 stay what they are. If the TPU is free before the change is tested, the night goes ahead as it was planned.
