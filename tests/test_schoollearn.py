@@ -195,6 +195,49 @@ def test_it_learns_where_it_is_in_doubt(nf):
     assert max(float(np.abs(x - y).max()) for x, y in zip(after, jax.device_get(L.p))) < 5e-5
 
 
+def test_every_direction_counts_the_same():
+    """The step of Muon: the directions stay, their sizes become about 1, however large the matrix is and whichever way it lies."""
+    from chessr.schoollearn import in_blocks, straight
+    rng = np.random.default_rng(0)
+    for a, b in ((64, 64), (64, 256), (256, 64)):
+        x = (rng.normal(size=(a, 8)) @ rng.normal(size=(8, b))) + 0.3 * rng.normal(size=(a, b))
+        u, size, v = np.linalg.svd(x, full_matrices=False)
+        y = straight(x, np)
+        inside = u.T @ y @ v.T
+        assert size[0] / size[-1] > 20 and np.abs(inside - np.diag(np.diag(inside))).max() < 1e-6
+        assert 0.6 < np.diag(inside)[:-6].min() and np.diag(inside).max() < 1.3 and np.sqrt((y * y).mean()) == pytest.approx(0.9 / max(a, b) ** 0.5, rel=0.15)
+        np.testing.assert_allclose(straight(1e-4 * x, np), y, rtol=1e-2, atol=1e-4)
+    narrow = [(256, 256), (3, 249, 8, 32), (256, 8, 32), (8, 32), (8, 32, 256), (256,), (256, 1024), (1024,), (1024, 256), (256, 128), (256, 4), ()]
+    assert in_blocks(narrow) == [None, None, (256, 256), None, (256, 256), None, (256, 1024), None, (1024, 256), None, None, None]
+    assert in_blocks([(512, 2048), (512, 512), (512, 16, 32), (16, 32, 512), (512, 256)]) == [(512, 2048), None, (512, 512), (512, 512), None]
+
+
+@needs_model
+def test_muon_changes_the_matrices_inside_the_blocks_only():
+    """One step with and without it: all other weights are the same to the last digit, and the steps of these are as large as they should be."""
+    import jax
+    from chessr.schoollearn import SchoolLearner, in_blocks, straight
+    b, _ = batch(np.random.default_rng(3), 3, 1, 3)
+    got, rate = {}, 3e-4
+    for muon in (False, True):
+        L = SchoolLearner(BASE, IMAGINE, START, RULES, muon=muon)
+        was = jax.device_get(L.p)
+        L.update(L.spread(b), rate)
+        got[muon] = jax.device_get(L.p)
+        kept = jax.device_get(L.opt[0])
+        del L
+    inside, count = in_blocks([x.shape for x in was]), 0
+    for x, y, z, s, m in zip(was, got[False], got[True], inside, kept):
+        if s is None:
+            np.testing.assert_array_equal(y, z)
+            continue
+        step = ((z - x) / rate + 0.01 * x).reshape(s)
+        np.testing.assert_allclose(step, -0.2 * max(s) ** 0.5 * straight(1.95 * m.reshape(s).astype(np.float64), np), atol=0.02)                    # after one step the memory is the gradient itself
+        assert 0.1 < np.sqrt((step ** 2).mean()) < 0.25
+        count += x.size
+    assert count > 0.7 * sum(x.size for x in was)
+
+
 def test_the_ways_through_a_step_can_be_changed():
     """The lesson tries several ways to go through its steps and stays with the fastest (scripts/school.py): the weights must not notice."""
     import jax

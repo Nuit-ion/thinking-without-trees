@@ -71,6 +71,7 @@ SATURDAY, HOURS_LEFT = 1798848000, 2.7
 LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/school_wins/best.npz"}
 AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
 SECOND = ["--new", f"wide_more={MORE}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark", "--practice", given, "--think", f"{root}/configs/think.json"]          # with today's dream, and with one that thinks on
+SECOND_THOUGHTS = ["--think", f"{root}/configs/second.json", "--today-thinks", f"{root}/configs/think.json", "--least", 0.05, "--today", NEW, "--planner", LATER["planner"], "--run", "second_mark", "--practice", given]
 PLANS = {
     "wide": {"needs": "TpuDevice", "steps": [learn(*GROW, "--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 49, "--workers", max(CORES - 64, 1), "--shape", "26,0,226",
                                                    "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},
@@ -107,6 +108,10 @@ PLANS = {
                                                                           "--workers", 1, "--batch", 64, "--block", 16, "--until", 420, minutes=450)]} for k in range(5)},
     **{f"wider-{name}": {"needs": "Cuda", "steps": [step("record_wider.py", "--judge", judge, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--run", f"wider_{name}", "--precision", "mixed_float16",
                                                          "--until", u, minutes=u + 20)]} for name, judge, u in (("narrow", NEW, 45), ("wide", WIDE, 60))},
+    # second thoughts: the rule that the lab has found (configs/second.json) in the player itself, against today's way of thinking on
+    "second-mark": {"needs": "Cuda", "steps": [step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_float16", minutes=110)]},
+    "second-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
+        step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
     "wide-wins": {"needs": "Cuda", "steps": play("mixed_float16", 360, CARDS, CARDS, games=170, **LATER)},
     "wide-later-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *AFTER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100),
@@ -125,9 +130,9 @@ PLANS = {
     "small": {**EIGHT, "steps": [learn("--steps", 60, "--name-every", 5, *LITTLE, minutes=60, again=True)]},
     "small-again": {**EIGHT, "steps": [learn("--steps", 24, "--name-every", 3, "--crash-at", 10, *LITTLE, minutes=60, again=True)]},                       # with a crash on purpose
     "small-stuck": {**EIGHT, "steps": [learn("--steps", 24, "--name-every", 3, "--crash-at", -10, "--patience", 4, *LITTLE, minutes=60, again=True)]},     # or it stops answering
-    # two short lessons on the graphics cards, to compare: with and without relations between squares
+    # short lessons on the graphics cards, to compare: with and without relations between squares, and with Muon instead of AdamW
     **{f"trial-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--until", 230, "--steps", 20000, "--lr", 1.4e-4, "--shape", "6,18,338", "--run", f"trial_{name}", *FEW, *more, minutes=240, again=True)]}
-       for name, more in (("related", []), ("plain", ["--plain"]))},
+       for name, more in (("related", []), ("plain", ["--plain"]), ("muon", ["--muon"]))},
     # what they choose on the held-out positions
     "trial-mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", ",".join(f"{x}={data}/runs/trial_{x}/school.npz" for x in ("related", "plain")), "--run", "trial_mark",
                                                    "--practice", given, "--precision", "mixed_float16", minutes=150)]},

@@ -1,0 +1,15 @@
+{
+ "rule": {
+  "own": 0.124,
+  "soft": 0.0175,
+  "prior": 0.114,
+  "trust": 0.0042,
+  "doubt": 1.53,
+  "least": 0.0264,
+  "theirs": 1.0,
+  "ours": 1.0,
+  "share": 0.0
+ },
+ "rounds": 4,
+ "note": "not yet chosen: only for the rehearsal"
+}

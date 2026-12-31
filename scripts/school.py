@@ -282,7 +282,7 @@ def learn(a):
 
     from chessr.schoollearn import SchoolLearner
     devices = len(jax.devices())
-    L = SchoolLearner(a.base, a.imagination, a.start, a.rules, a.precision, related=not a.plain, between=a.between, policy=a.policy, wide=a.wide, pool=a.pool)
+    L = SchoolLearner(a.base, a.imagination, a.start, a.rules, a.precision, related=not a.plain, between=a.between, policy=a.policy, wide=a.wide, pool=a.pool, muon=a.muon)
     per_step = devices * (shape[0] * BOARDS + shape[1] * (1 + data.KIDS) + shape[2])
     say(f"{jax.devices()}: {per_step:,} boards a step, {sum(x.size for x in L.p) / 1e6:.1f} million weights learn")
 
@@ -576,6 +576,7 @@ def main():
     ap.add_argument("--start", default=str(paths.RUNS / "practised/winner.npz"), help="the judge it begins as")
     ap.add_argument("--plain", action="store_true", help="without relations between squares, for comparison")
     ap.add_argument("--wide", action="store_true", help="twice as wide (step 9)")
+    ap.add_argument("--muon", action="store_true", help="the matrices inside the network's blocks learn by Muon instead of AdamW, with the same learning rate")
     ap.add_argument("--pool", type=int, default=1, help="look at so many times as many positions of practice and families as a step has room for, and learn from those the network is in doubt about")
     ap.add_argument("--glance", type=int, default=1, help="the same for the new positions that Stockfish gets")
     ap.add_argument("--portions", default="1", help="a device goes through its rows of a step in so many portions (chessr/schoollearn.py); --shape has to be divisible by it. "

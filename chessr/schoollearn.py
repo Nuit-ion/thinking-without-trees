@@ -36,15 +36,37 @@ def first_copy(mapped):
     return jax.jit(mapped(agree, 1, 0, whole=True))
 
 
+def straight(x, xp, times: int = 5):
+    """The matrix with the same directions as x in which all of them count about the same (its singular values between 0.7 and 1.2), by Newton and Schulz's iteration: the heart of the optimizer Muon
+    (https://kellerjordan.github.io/posts/muon/)."""
+    flat = x.shape[0] > x.shape[1]
+    x = x.T if flat else x
+    x = x / (xp.sqrt((x * x).sum()) + 1e-7)
+    for _ in range(times):
+        y = x @ x.T
+        z = y @ x
+        x = 3.4445 * x - 4.7750 * z + 2.0315 * (y @ z)
+    return x.T if flat else x
+
+
+def in_blocks(shapes) -> list:
+    """Which of the judge's weights are the matrices inside its blocks: what goes into attention (d, heads, size) and out of it (heads, size, d), and the two of each block's middle part. The way in, the relations
+    and the answers' layers are not. -> for each weight the shape as a matrix, or None."""
+    d = max(s[0] for s in shapes if len(s) == 3)
+    return [(d, s[1] * s[2]) if len(s) == 3 and s[0] == d else (s[0] * s[1], d) if len(s) == 3 else tuple(s) if len(s) == 2 and sorted(s) == [d, 4 * d] else None for s in shapes]
+
+
 class SchoolLearner:
     def __init__(self, base, imagination, start, rules, precision: str = "float32", related: bool = True, between: float = 60.0, policy: float = 1.0,
-                 decay: float = 0.01, wide: bool = False, portions: int = 1, pool: int = 1):
+                 decay: float = 0.01, wide: bool = False, portions: int = 1, pool: int = 1, muon: bool = False):
         """start: the judge it begins as (step 7's). between, policy: how much these lessons count beside the value, as in chessr/baselearn.py.
         wide: it is twice as wide (step 9). It begins by saying what `start` says, with a new half drawn by lot, unless `start` is as wide already.
         portions: a device goes through its rows of a step in so many portions, one after the other, and takes the step with the sum of what they teach. That is the
         same step, but what is calculated in between fits into the fast memory of a TPU. Every kind of rows has to be divisible by it.
         pool: practice and families come with so many times the rows a step has room for, and a number p_lot, f_lot between 0 and 1 for each. A device glances at its positions
-        and learns from those the network is in doubt about (`chosen`)."""
+        and learns from those the network is in doubt about (`chosen`).
+        muon: the matrices inside the blocks take their steps by Muon instead of AdamW: every direction in which the lessons pull counts about the same. As in https://arxiv.org/abs/2502.16982, the steps are as
+        large as AdamW's usually are, so that the learning rate stays what it is."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -57,6 +79,7 @@ class SchoolLearner:
         zeros = jax.device_put([np.zeros(x.shape, np.float32) for x in self.p], m.same)
         self.opt = jax.device_put((zeros, zeros, np.zeros((), np.int32), np.float32(2.0 ** 13 if half else 1.0), np.zeros((), np.int32)), m.same)
         edges, sigma, mirror = jnp.linspace(0, 1, bins + 1), 0.75 / bins, jnp.asarray(FLIP_MOVE)
+        matrices = in_blocks([x.shape for x in self.p]) if muon else [None] * len(self.p)
         centers = (jnp.arange(bins) + 0.5) / bins
 
         def board(t, flip):
@@ -234,6 +257,10 @@ class SchoolLearner:
             mu1, nu1 = [0.9 * u + 0.1 * x for u, x in zip(mu, g)], [0.99 * u + 0.01 * x * x for u, x in zip(nu, g)]
             c1, c2 = 1 - 0.9 ** t1, 1 - 0.99 ** t1
             new = [w - rate * (u / c1 / (jnp.sqrt(v / c2) + 1e-8) + (decay * w if w.ndim > 1 else 0)) for w, u, v in zip(p, mu1, nu1)]
+            for i, s in enumerate(matrices):
+                if s:
+                    mu1[i] = 0.95 * mu[i] + g[i]
+                    new[i] = p[i] - rate * (0.2 * max(s) ** 0.5 * straight((g[i] + 0.95 * mu1[i]).reshape(s), jnp).reshape(p[i].shape) + decay * p[i])
 
             def keep(a, b):
                 return [jnp.where(ok, x, y) for x, y in zip(a, b)]
