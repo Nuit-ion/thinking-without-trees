@@ -1599,7 +1599,7 @@ that board, times a number to be found), times how much this board counts for th
 
 **How it will be read.** The best rule goes into the player and is measured there once (plan `second-mark`), against the player that thinks on by today's rule, with as many thoughts, on the 10,000 held-out positions, no planner on either side:
 
-- At least 0.05 less given away, the whole interval above 0: passed. Then 1,000 games between the two (plan `second-match`), and it is the new way of thinking if the whole interval is above 0.
+- At least 0.05 less given away, the whole interval above 0, and not more on the 2,000 fresh positions: passed. Then 1,000 games between the two (plan `second-match`), and it is the new way of thinking if the whole interval is above 0.
 - If the best rule in the replay is not even 0.03 better than today's on the openings to try on, it is not built in.
 
 **And could it think of the right move in the first place? (an experiment, written before its numbers are there)** The lesson so far says "Stockfish plays this move" and counts every board the same, although on most boards it hardly matters which move is missed. On the 6,000
