@@ -48,7 +48,7 @@ def positions(a) -> dict:
     from train_base import load
     d = load(a.practice)
     i = np.flatnonzero(held_out(d["opening"]))
-    i = np.random.default_rng(4).permutation(i)[:a.n]
+    i = np.random.default_rng(4).permutation(i)[a.skip:a.skip + a.n]
     sf = np.where(d["moves"][i, :4] >= 0, 1 - d["value"][i, 1:5].astype(np.float64), np.nan)
     some = np.isfinite(sf).sum(1) > 1
     return {"tokens": d["tokens"][i][some], "moves": np.where(np.isfinite(sf), d["moves"][i, :4], -1)[some], "sf": sf[some], "group": np.unique(d["opening"][i][some], return_inverse=True)[1]}
@@ -173,8 +173,29 @@ def search(a, bs, tops, logp, first, look, say) -> dict:
     return out
 
 
+def share_out(script, a, out):
+    """A process for each part, those among the graphics cards. The positions are loaded once, here: every process loading all that was ever valued was more than the memory holds."""
+    np.savez(out / "positions.npz", **positions(a))
+    try:
+        cards = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("GPU ")
+    except OSError:
+        cards = 0
+    each = -(-a.workers // max(cards, 1))
+    run = [subprocess.Popen([sys.executable, "-u", script, *sys.argv[1:], "--part", str(i), "--of", str(a.workers)], stdin=subprocess.DEVNULL, env={
+        **os.environ, "XLA_PYTHON_CLIENT_MEM_FRACTION": f"{0.9 / each:.2f}", **({"CUDA_VISIBLE_DEVICES": str(i % cards)} if cards else {})}) for i in range(a.workers)]
+    codes = [p.wait() for p in run]
+    if any(codes):
+        print(f"a part failed: {codes}", flush=True)                # what the others found out stays
+    return codes
+
+
+def handed_out(out) -> dict:
+    with np.load(out / "positions.npz") as z:
+        return {k: z[k] for k in z.files}
+
+
 def part(a, out):
-    d, look = positions(a), looker(a)
+    d, look = handed_out(out), looker(a)
     mine = np.arange(len(d["sf"]))[a.part::a.of]
 
     def say(*x):
@@ -241,6 +262,7 @@ def main():
     ap.add_argument("--practice", default=str(paths.DATA / "practice"), help="where step 7's valued_*.npz are, any depth below")
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--n", type=int, default=20000)
+    ap.add_argument("--skip", type=int, default=0, help="leave out so many of the positions drawn by lot")
     ap.add_argument("--boards", type=int, default=400, help="how many the search looks at")
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--block", type=int, default=512, help="positions a process thinks about at a time")
@@ -253,16 +275,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if a.part >= 0:
         return part(a, out)
-    try:
-        cards = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("GPU ")
-    except OSError:
-        cards = 0
-    each = -(-a.workers // max(cards, 1))
-    run = [subprocess.Popen([sys.executable, "-u", __file__, *sys.argv[1:], "--part", str(i), "--of", str(a.workers)], stdin=subprocess.DEVNULL, env={
-        **os.environ, "XLA_PYTHON_CLIENT_MEM_FRACTION": f"{0.9 / each:.2f}", **({"CUDA_VISIBLE_DEVICES": str(i % cards)} if cards else {})}) for i in range(a.workers)]
-    if any([p.wait() for p in run]):
-        sys.exit("a part failed")
+    codes = share_out(__file__, a, out)
     report(a, out)
+    sys.exit(any(codes))
 
 
 if __name__ == "__main__":

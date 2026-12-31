@@ -1388,7 +1388,7 @@ How it will be read:
 
 What is chosen here is only the plan; a match decides, as always.
 
-**Result (31 December, 2 x T4, 2.2 hours): it does pay, and the second case holds: the search gets there, the loops do not.** Three of the eight processes were stopped for lack of memory before their first position, so there are 9,838
+**Result (31 December, 2 x T4, 2.2 hours): it does pay, and the second case holds: the search gets there, the loops do not.** Three of the eight processes were killed without a word before their first position, probably for lack of memory, so there are 9,838
 positions for the wide network and 14,757 for step 8's; they had been dealt out by lot. Given away per 100 moves, in brackets how much less than with today's dream:
 
 | | Boards | The wide network | Step 8's network |
@@ -1405,7 +1405,26 @@ positions for the wide network and 14,757 for step 8's; they had been dealt out 
 | Search, worst reply | 400 | 0.62 (0.23 [0.17, 0.28]) | 0.63 (0.35 [0.29, 0.40]) |
 
 - *Thinking further is worth about as much as a whole step of teaching:* 0.20 less were worth 80 Elo in step 7. The gain is smaller for the better network, and with 400 boards both choose equally well.
-- *The loops stop getting better after about 100 boards, the search does not.* The deepest loops even get worse again. They gain where the first two moves are close (0.17 less) and lose that again where today's favourite is clearly
-  ahead: there a deep board that is judged wrongly talks us out of a good move.
+- *The loops stop getting better after about 100 boards, the search does not.* What the loops gain, they gain where the first two moves are close (wide network, 16 times: 0.17 less there, 0.01 where today's favourite is clearly ahead). The
+  version with 2 replies and 2 answers, which goes deepest, even gets worse again: where the favourite is clearly ahead it gives away 0.15 more. There a deep board that is judged wrongly talks us out of a good move.
 - *Looked at afterwards, a lead only:* the loops believe the one board at the end of a line, the search averages over many. If the loops' judgements after 0, 1, 2, 4, 8 and 16 rounds are simply averaged, without one more board, they give away
   0.15 [0.11, 0.19] less with the wide network instead of 0.09, and 0.18 [0.14, 0.22] instead of 0.12 with step 8's; all three kinds of loops together 0.17 and 0.22. So they do look in useful places. What they lack is doubt.
+
+### Loops that doubt (2026-12-31, a measurement, nothing is trained; written before the numbers are there)
+
+The loops see useful things, but they believe whatever they saw last. So two questions: how much should a dream that goes on believe a single deep board, and where should it go on? To try many answers without paying for each of
+them on the graphics cards, very generous dreams are recorded once (`scripts/record_thoughts.py`, plan `thoughts`): the wide network, real boards, up to 40,000 held-out positions that the measurement above has not used. Every
+position gets today's dream, then a thought (3 replies, 3 answers to each, 12 boards) from each of its 36 last boards, then further down whatever four different rules ask for, some 1,000 boards in all. Kept is, for every board, who
+is winning, the network's own doubt (how wide its distribution of win chances is) and how likely the move was that led there.
+
+Then rules are replayed on the recording, on an ordinary processor (`scripts/try_thinking.py`, `chessr/thinking.py`), with at most 16 thoughts, that is 243 boards:
+
+- *How much to believe:* a board's own win chance keeps some weight beside what the dream behind it says, perhaps more where the boards behind it are the more doubtful ones. A reply that is nearly as bad for us as the worst one
+  counts as well. The loops so far are the special case in which only the last board of a line counts.
+- *Where to go on:* at the ends of the lines of the best candidates, as the loops did, or where a surprise as large as the network's doubt would do most to change our choice, and nowhere if none would.
+
+How it will be read:
+
+- The rules are tried on the positions of three openings out of five. The best one is then tested once on the other openings, which nobody has looked at until then.
+- If it gives away at least 0.15 less there than today's dream, the whole interval above 0, it is built into the player, with pictured boards and today's planner, and a match against today's best player decides.
+- Between 0.10 and 0.15 it gets its match as well, but the search with its 0.18 says then that there is more to be found. Below 0.10 it does not.
