@@ -44,6 +44,7 @@ def test_no_result_from_a_part(monkeypatch, tmp_path):
     assert not (tmp_path / "whole").exists()
 
 
-def test_other_players_are_not_mixed_in(monkeypatch, tmp_path):
+@pytest.mark.parametrize("other", [{"new": "c"}, {"think": "second.json"}, {"old_thinks": True}, {"old_think": "think.json"}])
+def test_other_players_are_not_mixed_in(monkeypatch, tmp_path, other):
     with pytest.raises(AssertionError, match="different players"):
-        join(monkeypatch, tmp_path, part(tmp_path / "x", 0, 2), part(tmp_path / "y", 1, 2, new="c"))
+        join(monkeypatch, tmp_path, part(tmp_path / "x", 0, 2), part(tmp_path / "y", 1, 2, **other))

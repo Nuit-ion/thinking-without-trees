@@ -182,6 +182,8 @@ PLANS["think-plain"], PLANS["think-plain-small"] = ({**where, "steps": [step(
     "duel_planners.py", "--name", "plain_vs_planner", "--new", "none=rule:0.0042", "--old", f"none={MINE}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
     "--think", f"{root}/configs/think.json", "--old-thinks", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
         ({"needs": "Cuda"}, "mixed_float16", CARDS, 165), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 100)))
+for part in (0, 1):                                                        # the same in two halves, for what is left of a week's hours: it counts when both are there (scripts/join_match.py)
+    PLANS[f"think-plain-{part}"] = {"needs": "Cuda", "steps": [{**x, "args": [*x["args"], "--part", f"{part}/2"], "minutes": 90} for x in PLANS["think-plain"]["steps"]]}
 # second thoughts against thinking on as it is, both without a planner: this one learned with the short dream
 PLANS["second-match"], PLANS["second-match-small"] = ({**where, "steps": [step(
     "duel_planners.py", "--name", "second_vs_think", "--new", "none=rule:0.0042", "--old", "none=rule:0.0042", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
