@@ -151,9 +151,11 @@ def main():
         if a.out:
             Path(a.out).parent.mkdir(parents=True, exist_ok=True)
             Path(a.out).write_text(json.dumps([{"gives away": f[0], "boards": f[3], "rule": asdict(f[1])} for f in found], indent=1))
+        line("today, twice as long", crew.judge(TODAY, 0, 2 * a.rounds), today, 2 * a.rounds)          # does it pay to think longer, if thoughts may also come back?
         for f in found[:5]:
             print(f[1])
-            line("", crew.judge(f[1]), today, a.rounds)
+            line("", crew.judge(f[1], 0, a.rounds), today, a.rounds)
+            line("twice as long", crew.judge(f[1], 0, 2 * a.rounds), today, 2 * a.rounds)
     else:
         for name, rule in KNOWN.items():
             line(name, crew.judge(rule, 0, a.rounds), today, a.rounds)

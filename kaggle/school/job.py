@@ -108,6 +108,8 @@ PLANS = {
                                                                           "--workers", 1, "--batch", 64, "--block", 16, "--until", 420, minutes=450)]} for k in range(5)},
     **{f"wider-{name}": {"needs": "Cuda", "steps": [step("record_wider.py", "--judge", judge, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--run", f"wider_{name}", "--precision", "mixed_float16",
                                                          "--until", u, minutes=u + 20)]} for name, judge, u in (("narrow", NEW, 45), ("wide", WIDE, 60))},
+    # rules for second thoughts, tried on that record: several searches at once, each with its own luck
+    **{f"second-lab-{k}": {"steps": [step("try_wider.py", f"{data}/runs/wider_narrow", "--workers", 4, "--search", 60, "--seed", k, "--out", f"{data}/runs/second_lab_{k}/found.json", minutes=100)]} for k in range(4)},
     # second thoughts: the rule that the lab has found (configs/second.json) in the player itself, against today's way of thinking on
     "second-mark": {"needs": "Cuda", "steps": [step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_float16", minutes=110)]},
     "second-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
