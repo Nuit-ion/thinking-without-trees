@@ -70,7 +70,7 @@ AGAIN = ["--run", "wide_more", "--wide", "--start", WIDE, "--earlier", f"{made_b
 SATURDAY, HOURS_LEFT = 1798848000, 2.7
 LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/school_wins/best.npz"}
 AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
-SECOND = ["--new", f"wide_more={MORE}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark", "--practice", given]
+SECOND = ["--new", f"wide_more={MORE}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark", "--practice", given, "--think", f"{root}/configs/think.json"]          # with today's dream, and with one that thinks on
 PLANS = {
     "wide": {"needs": "TpuDevice", "steps": [learn(*GROW, "--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 49, "--workers", max(CORES - 64, 1), "--shape", "26,0,226",
                                                    "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},

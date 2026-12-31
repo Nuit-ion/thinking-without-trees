@@ -132,6 +132,8 @@ class DreamLearner:
                         v.assign(x)
             nets["valuer"] = self.valuer_net = judges[0] if len(judges) == 1 else chorus(judges)
             self.fz["valuer"] = put(self.valuer_net.variables)
+        assert think is None or lead                                                          # only the judge that leads is asked about thoughts
+        self.think = think
         if lead is not None:
             assert valuer is not None
             self.fz["lead"] = jax.device_put(np.bool_(lead), same)
@@ -160,9 +162,12 @@ class DreamLearner:
             m = jnp.zeros((n, enc.N_MOVES + 1), jnp.float32)
             return m.at[jnp.arange(n)[:, None], jnp.where(ids >= 0, ids, enc.N_MOVES)].set(1.0)[:, :-1]
 
-        def judged(tv, z, mask, fz=None):
+        def judged(tv, z, mask, fz=None, alone=False):
             """Which moves deserve a dream, who is winning; for the planner the first judge's last state, and by how much it likes
-            the board better than the second one."""
+            the board better than the second one. alone: only the second judge is asked, and the planner gets nothing."""
+            if alone:
+                s = net(fz, "valuer", [z, mask])
+                return s["policy"], s["value"], None, None
             r = s = judge.stateless_call(tv, [], [z, mask])[0]
             if fz is not None and "valuer" in fz:
                 s = net(fz, "valuer", [z, mask])
@@ -180,11 +185,11 @@ class DreamLearner:
             r = net(fz, "rules", z)
             return s, s["legal"] + r["legal"] > 0, c + r["check"]
 
-        def picture(tv, fz, z, mv, twice):
-            """As Dreamer.picture, plus: is the game over in the picture, and the picture's hash."""
+        def picture(tv, fz, z, mv, twice, alone=False):
+            """As Dreamer.picture, plus: is the game over in the picture, and the picture's hash. alone: see `judged`."""
             z = net(fz, "step", [z, mv])
             s, legal, in_check = rulebook(fz, z)
-            logits, v, _, _ = judged(tv, z, legal.astype(jnp.float32), fz)
+            logits, v, _, _ = judged(tv, z, legal.astype(jnp.float32), fz, alone)
             stuck = ~legal.any(-1)
             v = jnp.where(stuck, jnp.where(in_check > 0, 0.0, 0.5), wp(v))
             seen = jnp.concatenate([s["board"].argmax(-1)] + [s[k].argmax(-1)[:, None] for k in ("castling", "ep", "side")], 1)
@@ -255,14 +260,14 @@ class DreamLearner:
             def rep(x, k):
                 return jnp.repeat(x, k, 0)
 
-            def see(z, mv, tw):
-                z, lg, v, over, k, h = picture(tv, fz, z, mv, tw)
-                _, s, f, doubt = look_again(z)
+            def see(z, mv, tw, alone=False):
+                z, lg, v, over, k, h = picture(tv, fz, z, mv, tw, alone)
+                _, s, f, doubt = look_again(z, alone)
                 off = jnp.sqrt((jax.nn.softmax(s, -1) * (centers - wp(s)[:, None]) ** 2).sum(-1))        # how unsure the judge is; 0: the game is over
-                return z, lg, v, over, k, h, (f, jnp.where(over, 0.0, doubt), jnp.where(over, 0.0, jnp.maximum(off, 1e-3)))
+                return z, lg, v, over, k, h, (f, None if alone else jnp.where(over, 0.0, doubt), jnp.where(over, 0.0, jnp.maximum(off, 1e-3)))
 
-            def look_again(z):                       # the judge's last state; the compiler merges it with picture's call
-                return judged(tv, z, rulebook(fz, z)[1].astype(jnp.float32), fz)
+            def look_again(z, alone):                # the judge's last state; the compiler merges it with picture's call
+                return judged(tv, z, rulebook(fz, z)[1].astype(jnp.float32), fz, alone)
             z = net(fz, "encode", tokens.astype(jnp.int32))
             logits, v0, f0, d0 = judged(tv, z, mask_of(legal), fz)
             lp = jnp.where(legal >= 0, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
@@ -289,7 +294,7 @@ class DreamLearner:
                     return first, jnp.where((jnp.arange(R) < count[:, None]) & ~over[:, None], p, jnp.nan)
 
                 def look(z, mv, k):
-                    z, lg, v, over, count, _, (_, _, e) = see(z, mv, rep(twice, k))
+                    z, lg, v, over, count, _, (_, _, e) = see(z, mv, rep(twice, k), alone=True)       # the second judge leads; what the first one thinks of a thought nobody asks
                     return z, *likeliest(lg, count, over), v, e
 
                 def level(there, shape, *x):
@@ -401,7 +406,7 @@ class DreamLearner:
         """The frozen parts with another second judge (its weights' path): the same compiled dream serves both. Needs `lead`."""
         from .imagine import judge_arrays
         w = judge_arrays(self.valuer_net, valuer)
-        assert "lead" in self.fz and [x.shape for x in w] == [x.shape for x in self.fz["valuer"]]
+        assert "lead" in self.fz and [x.shape for x in w] == [x.shape for x in self.fz["valuer"]] and (lead or self.think is None)
         return {**self.fz, "valuer": self._jax.device_put(w, self.same), "lead": self._jax.device_put(np.bool_(lead), self.same)}
 
     def split(self, f, same: int):
