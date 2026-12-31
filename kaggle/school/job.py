@@ -174,6 +174,11 @@ PLANS["think-plain"], PLANS["think-plain-small"] = ({**where, "steps": [step(
     "duel_planners.py", "--name", "plain_vs_planner", "--new", "none=rule:0.0042", "--old", f"none={MINE}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
     "--think", f"{root}/configs/think.json", "--old-thinks", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
         ({"needs": "Cuda"}, "mixed_float16", CARDS, 165), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 100)))
+# second thoughts against thinking on as it is, both without a planner: this one learned with the short dream
+PLANS["second-match"], PLANS["second-match-small"] = ({**where, "steps": [step(
+    "duel_planners.py", "--name", "second_vs_think", "--new", "none=rule:0.0042", "--old", "none=rule:0.0042", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
+    "--think", f"{root}/configs/second.json", "--old-think", f"{root}/configs/think.json", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
+        ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 110)))
 # where it still goes wrong, and what was missing there
 for skip in (0, 400, 800):
     PLANS[f"mistakes{f'-{skip}' * bool(skip)}"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/thoughts_narrow", "--judge", NEW, "--think", f"{root}/configs/think.json",
