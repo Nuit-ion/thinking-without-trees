@@ -165,7 +165,12 @@ PLANS["think-plain"], PLANS["think-plain-small"] = ({**where, "steps": [step(
     "--think", f"{root}/configs/think.json", "--old-thinks", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
         ({"needs": "Cuda"}, "mixed_float16", CARDS, 165), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 100)))
 # where it still goes wrong, and what was missing there
-PLANS["mistakes"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/thoughts_narrow", "--judge", NEW, "--think", f"{root}/configs/think.json", minutes=100)]}
+for skip in (0, 400, 800):
+    PLANS[f"mistakes{f'-{skip}' * bool(skip)}"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/thoughts_narrow", "--judge", NEW, "--think", f"{root}/configs/think.json",
+                                                                                                   "--skip", skip, "--run", f"mistakes_{skip}", minutes=100)]}
+# a finer ruler for what a player gives away
+for part in (0, 1):
+    PLANS[f"finer-{part}"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("finer_labels.py", "label", "--record", f"{data}/runs/thoughts_narrow", "--part", f"{part}/2", "--n", 3000, "--until", 160, minutes=175)]}
 PLANS["think-small"] = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": sum(think("mixed_bfloat16", ["--n", 16, "--n-held-out", 32, "--batch", 16], [*TINY, "--n-openings", 4], (60, 110)), [])}
 
 

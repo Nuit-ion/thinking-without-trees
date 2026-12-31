@@ -10,6 +10,8 @@ on the way: from which half-move on does it see at least half of what it had mis
     not proposed  it would see it, but a move on the way there is not among the few that a dream looks at
     not reached   all moves on the way were proposed, but no thought went there: more thoughts, or a better sense for where to look
     outvoted      the board was in the dream, and did not count enough
+
+Of every real mistake it is written down (mistakes.json) which move was the first one missing: whose it is, how far down the line, and how many other moves the network finds likelier.
 """
 from __future__ import annotations
 
@@ -62,6 +64,11 @@ def _look(job):
     return k, 1 - v, [chess.Move.from_uci(u) for u in pv]
 
 
+def lines_of(boards):
+    """The moves from the first board on, of (number, path) of the boards on the way."""
+    return boards[-1][1][1:] if boards else ()
+
+
 def main():
     import record_thoughts as rt
     from test_deeper import numbers
@@ -74,6 +81,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--n", type=int, default=400)
+    ap.add_argument("--skip", type=int, default=0, help="leave out the first ones of the order drawn by lot: another job had them")
     ap.add_argument("--least", type=float, default=0.02)
     ap.add_argument("--nodes", type=int, default=1_000_000)
     ap.add_argument("--deep", type=int, default=12)
@@ -87,7 +95,7 @@ def main():
     index, _, lost = choices(a.record, rule, rounds)
     wrong = np.flatnonzero(lost > a.least)
     say(f"{len(lost):,} recorded positions; the thinking player gives away {100 * lost.mean():.3f} per 100 moves, {100 * lost[wrong].sum() / lost.sum():.0f}% of it in the {len(wrong):,} positions where it loses more than {a.least}")
-    mine = np.sort(np.random.default_rng(3).permutation(index[wrong])[:a.n])
+    mine = np.sort(np.random.default_rng(3).permutation(index[wrong])[a.skip:a.skip + a.n])
     with np.load(Path(a.record) / "positions.npz") as z:
         d = {k: z[k] for k in z.files}
 
@@ -143,7 +151,7 @@ def main():
             lines[-1][2].append((len(told), tuple(path)))
             told.append((b.copy(stack=False), ms))
     out = look(rt.encoded([rt.facts(b) for b, _ in told]), [numbers(b, ms) for b, ms in told], whole=True)
-    got, seen_at, whose = defaultdict(list), [], defaultdict(float)
+    got, seen_at, whose, kept = defaultdict(list), [], defaultdict(float), []
     for i, c, boards in lines:
         truth, thought = said[i, c][0], s.worth[i, c]
         loss, need = said[i, best[i]][0] - said[i, chosen[i]][0], abs(thought - truth) / 2
@@ -152,6 +160,9 @@ def main():
         k = next((k for k in range(len(good)) if good[k:k + 3].all()), None)
         side = "too good" if thought > truth else "too bad"
         whose["the chosen move seems " + side if c == chosen[i] else "the best move seems " + side] += loss
+        kept.append({"index": int(mine[i]), "board": bs[i].fen(), "chosen": tops[i][chosen[i]].uci(), "best": tops[i][best[i]].uci(), "loss": loss, "label": float(sf[i, best[i]] - sf[i, chosen[i]]),
+                     "judged worse": tops[i][c].uci(), "truth": truth, "thought": float(thought), "on the way": v.round(4).tolist(), "doubt": [float(out[1][n]) for n, _ in boards], "line": [m.uci() for m in lines_of(boards)],
+                     "seen": k, "cause": "blind"})
         if k is None:
             got["blind"].append(loss)
             continue
@@ -164,8 +175,12 @@ def main():
                 rank = int((p > p[ms.index(path[-1])]).sum())
                 wide = (R if len(path) == 2 else A) if len(path) <= 3 else rule.replies if len(path) % 2 == 0 else rule.answers
                 cause = "not proposed" if rank >= wide else "not reached"
+                m = path[-1]
+                kept[-1] |= {"missing": m.uci(), "half-move": len(path), "whose": "theirs" if len(path) % 2 == 0 else "ours", "rank": rank + 1, "chance": float(np.exp(p[ms.index(m)])), "moves": len(ms),
+                             "chances": np.sort(np.exp(p))[::-1][:12].round(4).tolist(), "takes": b.is_capture(m), "check": b.gives_check(m), "promotes": m.promotion is not None, "in check": b.is_check()}
                 break
         got[cause].append(loss)
+        kept[-1]["cause"] = cause
     total, n = sum(map(sum, got.values())), sum(map(len, got.values()))
     print(f"{n} real mistakes, by what was missing (share of the win chance they cost, share of the mistakes):")
     for k in CAUSES:
@@ -174,7 +189,15 @@ def main():
     print("  where the network does see it, it does so after this many half-moves of best play:", ", ".join(f"{k}: {(np.array(seen_at) == k).sum()}" for k in range(a.deep + 1)))
     f = paths.RUNS / a.run
     f.mkdir(parents=True, exist_ok=True)
-    (f / "mistakes.json").write_text(json.dumps({"positions": int(len(bs)), "labels": float(label.mean()), "truth": float(real.mean()), "causes": got, "seen at": seen_at, "whose": whose}, indent=1))
+    (f / "mistakes.json").write_text(json.dumps({"positions": int(len(bs)), "labels": float(label.mean()), "truth": float(real.mean()), "causes": got, "seen at": seen_at, "whose": whose, "mistakes": kept}, indent=1))
+    missing = [x for x in kept if x["cause"] == "not proposed"]
+    print("the move that was not proposed:")
+    for name, by in (("whose", lambda x: x["whose"]), ("half-move", lambda x: x["half-move"]), ("place in the network's order", lambda x: next(f"up to {r}" for r in (4, 5, 6, 8, 12, 20, 300) if x["rank"] <= r)),
+                     ("kind", lambda x: "takes" if x["takes"] else "check" if x["check"] else "promotes" if x["promotes"] else "quiet")):
+        share = defaultdict(float)
+        for x in missing:
+            share[by(x)] += x["loss"] / max(sum(y["loss"] for y in missing), 1e-9)
+        print(f"  {name}:", ", ".join(f"{k} {100 * v:.0f}%" for k, v in sorted(share.items(), key=lambda s: str(s[0]))))
     say("done")
 
 
