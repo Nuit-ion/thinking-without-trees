@@ -2,6 +2,7 @@
 
     python scripts/test_school.py --new school=data/runs/school/school.npz --precision mixed_float16
     python scripts/test_school.py --new wide=data/runs/wide/school.npz --today data/runs/school/school.npz --planner data/runs/school_wins/best.npz --run wide ...
+    python scripts/test_school.py --think configs/think.json --least 0.15 ...          step 10: no new network, today's dream goes on where it matters
 
 As scripts/test_base.py: the simple rule chooses on today's dream (4 candidates, 3 replies, 3 answers), once with the network of today's best player, once
 with each new one; both are judge and name the moves. Positions: the 20,000 of the openings that were kept out of the lessons, they decide the mark; and the 2,000 of
@@ -40,7 +41,8 @@ def candidates(check, n: int):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--new", required=True, help="name=weights, several: a=...,b=...")
+    ap.add_argument("--new", default="", help="name=weights, several: a=...,b=...")
+    ap.add_argument("--think", help="a rule for thinking on (chessr/thinking.py): every network also with a dream that goes on, `today` too")
     ap.add_argument("--today", default=str(paths.RUNS / "practised/winner.npz"))
     ap.add_argument("--run", default="school", help="where the result goes")
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
@@ -63,52 +65,64 @@ def main():
     from chessr.dreamlearn import DreamLearner
     from chessr.imagine import room_for
     from chessr.planner import Plan
+    from chessr.thinking import read_rule
     from test_base import chosen_by, compared, positions, stockfish
-    out, files = paths.RUNS / a.run, dict(x.split("=", 1) for x in a.new.split(","))
+    out, files = paths.RUNS / a.run, dict(x.split("=", 1) for x in a.new.split(",") if x)
     out.mkdir(parents=True, exist_ok=True)
-    m = DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, **room_for(a.today, *files.values()))
+
+    def dreamer(think=None):
+        return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, **room_for(a.today, *files.values()))
+    m, goes_on = dreamer(), dreamer(read_rule(a.think)) if a.think else None
     if a.precision != "float32":                                             # only the dream
         keras.config.set_dtype_policy("float32")
     planner, z = Plan(0, replies=3, answers=3), np.load(a.planner)
     planner.build()
     p = jax.device_put([np.asarray(z[f"a{i}"], np.float32) for i in range(len(planner.trainable_variables))], m.same)
 
-    def choose(p, tv, fz, tokens, legal, twice):
-        """The rule's move, the planner's move, the four candidates."""
-        x, row = m.tree(tv, fz, tokens, legal, twice), jnp.arange(len(tokens))
-        rule = jnp.where(x["ok"], x["q"] + 0.02 * x["logp"], -jnp.inf)
-        return x["move"][row, rule.argmax(-1)], x["move"][row, planner.stateless_call(p, [], x)[0][0].argmax(-1)], x["move"]
+    def chooser(m):
+        def choose(p, tv, fz, tokens, legal, twice):
+            """The rule's move, the planner's move, the four candidates."""
+            x, row = m.tree(tv, fz, tokens, legal, twice), jnp.arange(len(tokens))
+            rule = jnp.where(x["ok"], x["q"] + 0.02 * x["logp"], -jnp.inf)
+            return x["move"][row, rule.argmax(-1)], x["move"][row, planner.stateless_call(p, [], x)[0][0].argmax(-1)], x["move"]
+        return m.split(choose, 3)                                            # one program for every network: only the weights change
 
     def glance(fz, tokens, moves):
         """What the player gets out of each of four moves, by one look at the board after it."""
         z = m.net(fz, "step", [jnp.repeat(m.net(fz, "encode", tokens.astype(jnp.int32)), 4, 0), jnp.maximum(moves, 0).reshape(-1)])
         v = m.net(fz, "valuer", [z, jnp.zeros((z.shape[0], enc.N_MOVES), jnp.float32)])["value"]
         return 1 - m.wp(v.astype(jnp.float32)).reshape(-1, 4)
-    choose, glance = m.split(choose, 3), m.split(glance, 1)                  # one program for every player: only the weights change
+    glance, plain = m.split(glance, 1), chooser(m)
     sets, got, seen = positions(a.check, a.practice, a.n, a.n_held_out), {}, {}
-    players = {"today": m.fz, **{k: m.other(f, True) for k, f in files.items()}}
+    players = {"today": (m.fz, plain), **{k: (m.other(f, True), plain) for k, f in files.items()}}
+    if goes_on:
+        thinking = chooser(goes_on)
+        players |= {"today, thinking": (goes_on.fz, thinking), **{f"{k}, thinking": (goes_on.other(f, True), thinking) for k, f in files.items()}}
     t, mv = sets["fresh"][1][0], candidates(a.check, a.n)
-    for who, fz in players.items():
+    for who, (fz, choose) in players.items():
         def look(*rows):
             rule, plan, tried = jax.device_get(choose(p, m.tv, fz, *rows))
             return {who: rule, f"{who} + planner": plan}, tried
         got[who] = chosen_by(who, look, sets, a.batch)
+        if who.endswith("thinking"):
+            continue
         full = np.concatenate([np.arange(len(t)), np.zeros(-len(t) % a.batch, int)])
         seen[who] = np.concatenate([np.asarray(glance(fz, t[i], mv[i])) for i in full.reshape(-1, a.batch)])[:len(t)]
     np.savez(out / "glances.npz", moves=mv, **seen)
-    pairs = [x for v in files for x in (("today", v), ("today + planner", f"{v} + planner"))]
+    new = [v for v in players if v != "today"]
+    pairs = [x for v in new for x in (("today", v), ("today + planner", f"{v} + planner"))] + [(v, f"{v}, thinking") for v in files if goes_on]
     pool, rng, result = stockfish(a.workers), np.random.default_rng(0), {"files": files}
     for where in sets:
         result[where] = compared(where, sets[where], {k: v for g in got.values() for k, v in g[where][0].items()}, {who: g[where][1] for who, g in got.items()}, pairs, pool, rng, out)
     pool.terminate()
     if a.n < 2000:
         print(f"TRIAL RUN: the program works; {a.n} positions are too few to say anything about the mark", flush=True)
-    for v in files:
+    for v in new:
         (less, low, high), fresh = result["held out"]["less"][f"{v} than today"], result["fresh"]["less"][f"{v} than today"][0]
         r = result[f"mark, {v}"] = {"passed": bool(less >= a.least and low > 0 and fresh >= 0), "play": bool(less >= a.least / 2 and low > 0)}
         print(f"MARK 1, {v} (at least {a.least} less than today on the held-out positions, whole interval above 0, and not more on the fresh ones): {less:+.2f} [{low:+.2f}, {high:+.2f}], "
               f"fresh {fresh:+.2f}: {'PASSED' if r['passed'] else 'MISSED, but worth a match' if r['play'] else 'FAILED'}", flush=True)
-    result["passed"] = any(result[f"mark, {v}"]["play"] for v in files)
+    result["passed"] = any(result[f"mark, {v}"]["play"] for v in new)
     (out / "mark.json").write_text(json.dumps(result, indent=1))
 
 
