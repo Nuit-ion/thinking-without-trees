@@ -44,7 +44,8 @@ that is the best player now. Its extra lesson, the jump, did not help. Details: 
 (0.058). A dream three times as big would give away 0.09 less per 100 moves, a network that is 5% less wrong 0.10 less. Details: "Before step 8" in docs/IMAGINATION.md.
 
 *Added on 2027-01-01, the steps since then, each 1,000 games against the player before:* step 8, ten times more practice on the TPU, and a planner that learned from wins with it: **+175 [+156, +192]**. Against Stockfish 19 that player stood at +343 on our ladder: 80.5% against 1,000 nodes a
-move, 42.5% against 3,000, 12.5% against 10,000. Then *thinking on*: the dream goes on, up to 16 times, at the boards where a surprise would do most to change the choice. Nothing was trained for it: **+191 [+174, +209]**. Loops like those of step 5, made fair, save less than half as much on our positions. Details:
+move, 42.5% against 3,000, 12.5% against 10,000. Then *thinking on*: the dream goes on, up to 16 times, at the boards where a surprise would do most to change the choice. Nothing was trained for it: **+191 [+174, +209]**, and 61.1% instead of 42.5% against Stockfish with
+3,000 nodes a move (+79 [+51, +106]). Loops like those of step 5, made fair, save less than half as much on our positions. Details:
 "Loops that doubt" in docs/IMAGINATION.md.
 
 ## Checks made for this review

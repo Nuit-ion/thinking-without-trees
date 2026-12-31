@@ -1530,6 +1530,15 @@ games of its own. Given away per 100 moves:
 **The match (2027-01-01): +191 Elo [+174, +209]. This is the new best player.** 1,000 games between the best player so far and the same player thinking on: the same networks, the same planner, nothing was trained. It won 571, drew 359 and lost 70, 75.0% (76.7% with White, 73.4% with Black).
 Of the 500 openings it won 370 over both games, 111 were level, 19 were lost. Counted again from the moves alone, with the same result. No step since the first dreams has brought more.
 
+**Against Stockfish 19 with 3,000 nodes a move (2027-01-01, a measuring stick): 61.1%, +79 Elo [+51, +106].** 400 games from the same 200 openings as on 28 December, both colours: 163 won, 163 drawn, 74 lost (White 60.8%, Black 61.5%). The player before it had scored 42.5%, -52. So the goal set for
+step 9, at least 50%, is reached before the wide network has played a single game.
+
+- *Two thirds of the gain show against a stranger:* +131 Elo against Stockfish, +191 against its own predecessor.
+- On our ladder, where Stockfish with 3,000 nodes stands at +430, these games put the player at +509 [+481, +536]. By the same games alone the one before it stood at +378.
+- *Some half points are gifts again.* In 11 of the 19 draws by the fifty-move rule the player stood lost, in 9 of them with a bare king: with so few nodes Stockfish cannot always mate with a rook. Counted as lost, the score would be 59.8%, +68. Of the 130 draws by repetition none was lost, and
+  10 were better or won for the player.
+- *Checked* by the second program: 400 different games, every move allowed, every result right.
+
 **Is today's planner still worth its place? (written before the games are played)** After the match, if there are graphics card hours left this week: 1,000 games between two players that both think on, in one and the same dream. One goes by the rule alone
 (`rule:0.0042`, no planner), the other by today's planner. If one of them is better, the whole interval beside 0, it is the one to go on with; if neither is, the planner stays. Only games can say it: learning from wins
 has made players stronger before without changing what they give away.
@@ -1611,6 +1620,13 @@ kept back. Given away per 100 moves, among these four:
   So one look (2.25) chooses a little worse than Stockfish with 100 nodes, today's dream (1.14) between 1,000 and 3,000 nodes, which is just where it stood in real games (80.5% and 42.5%), and the player that thinks on (0.77) between 3,000 and 10,000, near the 10,000.
 - The four moves are given here, so this says nothing about moves that are not among them, and nothing about playing strength as such: that is for matches to say.
 
+**How games are lost** (2027-01-01, `scripts/autopsy.py`: Stockfish, 20,000 nodes, looks at every board of the 800 games that the best player of December, which did not think on yet, played against Stockfish with 3,000 and with 10,000 nodes; what a move gave away is how much the win
+chance fell):
+
+- *By many middling slips, not by a few blunders.* In the 151 games lost against 3,000 nodes it gave away 1.21 in all: 10% of that in moves that cost 0.3 or more, 19% in moves of 0.15 to 0.3, 36% in moves of 0.05 to 0.15 (five a game), the rest in small change.
+- *In the middle game.* The lost games were last level with 21 pieces on the board (half of them with 16 to 25). With 17 to 24 pieces it gives away 2.45 per 100 moves, Stockfish with 3,000 nodes 2.14; with 8 or fewer 0.67 against 0.75, so endgames are no special weakness.
+- *Overall it moved about as well as Stockfish with 3,000 nodes* (1.49 against 1.41 per 100 moves, and 42.5% of the points); Stockfish with 10,000 nodes gives away 0.88 against it.
+
 **The change.** So far every thought goes deeper: it starts at one of the last boards and follows the three likeliest replies and our three likeliest answers. Now a thought may also come back to a board where one has already started, and ask one of two questions
 (`chessr/wider.py`):
 
@@ -1640,3 +1656,65 @@ missing move had cost. Then Stockfish (20,000 nodes) says what the moves are wor
 - Such a copy does not even have to wait for the TPU: it can be put into today's network (`scripts/with_proposals.py`), which then values boards exactly as before and only names other moves. It is measured in the player once (plan `proposals-mark`), both networks thinking on by
   today's rule: at least 0.05 less given away on the 10,000 held-out positions, the whole interval above 0, and not more on the 2,000 fresh ones. Then 1,000 games.
 - If not, the last layer alone cannot do it, and nothing is changed without another trial.
+
+**Result (2027-01-01): no. The last layer alone cannot do it.** 25 minutes of learning on 6.2 million boards, then Stockfish looked at every move that the network or a copy proposes, on 43,968 boards of 4,000 positions. Given away per 100 boards if only three moves are looked at:
+
+| whose three moves | given away | less than the network's own |
+|---|---|---|
+| the network's own | 0.248 | |
+| a copy that counts all boards the same | 0.250 | -0.002 [-0.007, 0.003] |
+| by doubt | 0.249 | -0.001 [-0.006, 0.005] |
+| by what the missing move had cost | 0.255 | -0.007 [-0.020, 0.005] |
+| by surprise | 0.262 | -0.015 [-0.029, 0.000] |
+| by surprise in doubts | 0.260 | -0.012 [-0.026, 0.000] |
+| as KataGo does | 0.273 | -0.025 [-0.040, -0.012] |
+
+The network's first two moves together with one of a copy's come out the same (0.246 to 0.257, no difference with an interval beside 0). A quarter less was asked for; nobody is better at all, and the more a copy looks at surprises, the worse it names. Which move it was that the network missed is
+evidently not to be read from its last state by one layer. The thought that comes back for a second look stays the way to these moves, and the rest is for the next lesson of the whole network.
+
+### Thinking longer where it matters (2027-01-01, the plan, written before the player's own numbers are there)
+
+**The waste.** So far every position gets its 16 thoughts, whether there is anything to decide or not. A person looks for long where it is hard and moves at once where it is clear. The dream already knows the difference: it weighs every thought by how much our choice can be expected
+to improve by it. Until now that only said *where* to think. Now it also says *when to stop*: a position in which no thought is worth a certain least gain any more (`enough`) has finished, and one that stays open may have up to 48 thoughts.
+
+**What the replay says** (the recording for second thoughts, 12,870 positions of the openings to try on, step 8's network; second thoughts with the first numbers I tried, 0.5, 0.5 and all six moves alike):
+
+| way of thinking | a thought has to be worth | thoughts on average | boards | given away per 100 moves |
+|---|---|---|---|---|
+| today's | nothing: 16 everywhere | 16 | 206 | 0.641 |
+| today's | 0.0005 | 7.5 | 140 | 0.644 |
+| today's | 0.001 | 5.4 | 115 | 0.639 |
+| today's | 0.002 | 3.7 | 96 | 0.659 |
+| with second thoughts | nothing: 16 everywhere | 16 | 210 | 0.633 |
+| with second thoughts | nothing: 32 everywhere | 32 | 304 | 0.591 |
+| **with second thoughts** | 0.0005 | 7.8 | 143 | **0.600** |
+| with second thoughts | 0.001 | 5.9 | 121 | 0.606 |
+
+- *Most thoughts change nothing.* Today's way of thinking is as good with a third of them, if they go to the positions that need them. In the bold line, a quarter of the
+  positions get at most one thought, half of them five or fewer, one in twenty 26 or more.
+- *With second thoughts it is better and cheaper at once:* 0.04 less given away [0.02, 0.06] than today's 16 thoughts everywhere, with 30% fewer boards, and nearly as little as with 32 thoughts everywhere.
+
+**In the player** (`chessr/wider.py`, `share_out`). A graphics card works on many positions at once, and now they want to think for different times. So the thoughts are shared out: half as many at a time as there are positions, first those of the positions with most to gain, until nobody
+wants to think any more. How a position thinks does not depend on the others, only when it gets its turn; the tests compare it with the replay, thought by thought.
+
+**How it will be read.** The rule is searched for on the openings to try on (all its numbers, 150 boards a move on average) and confirmed once on the openings kept back. Then it goes into the player and is measured there once (plan `second-mark`, 10,000 held-out positions and 2,000 fresh
+ones, no planner on either side) against the player that thinks on by today's rule, 16 thoughts everywhere. This takes the place of the marks for second thoughts above.
+
+- Passed if it gives away less, the whole interval above 0, and pictures no more boards.
+- Then 1,000 games between the two (plan `second-match`). If the whole interval is above 0, it is the new way of thinking. If 0 lies inside and the lower end is not below -15 Elo, it is taken as well, because it costs less; otherwise not.
+
+### The fifth to eighth move (2027-01-01, the plan, written before any number is there)
+
+**The blind spot that is left.** The player has only ever chosen among the four moves that the network finds likeliest. The best of these four gives away 0.22 per 100 moves, the best of the likeliest eight next to nothing (measured in December), and thinking on gives away about 0.7 *within*
+the four: so of all that is lost now, about a quarter is moves that never had a chance. In December a dream of eight moves was no use all the same: it cost twice the boards and found a fifth of what was to be found, because it judged too coarsely to recognise the rare good move among the others.
+Two things have changed since. Thinking on judges more finely. And the player now knows what a thought is worth, so it does not have to look at all eight for long.
+
+**The change.** Four more boards: the network glances at the positions after its fifth to eighth move. From then on such a move is just a board that nobody has thought about yet, like all others: whether a thought goes there is decided by the same question as ever, what could change our choice most? A
+move that looks bad at a glance is never looked at again; one that might be the best gets its thoughts first. Only a move that has been thought about may be played. No new number in the rule, nothing is trained (`chessr/wider.py` was written for more than four candidates from the start).
+
+**How it is tried out.** The same positions are recorded once more with step 8's network and its eight likeliest moves (`scripts/record_wider.py --candidates 8`, 20 minutes on the graphics cards). Then Stockfish says what *all eight* are worth, with 100,000 nodes each instead of 20,000
+(`scripts/label_candidates.py`, on free processors), because the old ruler has reached its end: Stockfish's own choice with 1,000,000 nodes gives away 0.54 by it, and the best rules are at 0.59. The lab compares two players on this record, both measured by the best of the eight moves: one that knows
+four of them and one that knows all.
+
+**How it will be read.** The rules for both are searched for on the openings to try on, with the same 150 boards on average. Eight candidates go into the player if they give away less on the openings kept back, looked at once, with the whole interval above 0. Then the mark in the player and the match of
+the section before this one are played with everything together: thinking longer where it matters, second thoughts and eight candidates against today's best player.
