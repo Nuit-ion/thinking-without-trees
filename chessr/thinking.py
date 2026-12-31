@@ -182,6 +182,8 @@ def go_on(d: Dream, logp, last: dict, see, rule: Rule, rounds: int):
     the same three things, win chance of the side to move there, doubt (0: the game is over). -> how things stand in the end (Settled), the thoughts."""
     import jax
     import jax.numpy as jnp
+    if not rounds:
+        return settle(d, [], rule, jnp), {}
     n, K = logp.shape[0], rule.each
     T, row = rounds * K, jnp.arange(n)[:, None]
 
