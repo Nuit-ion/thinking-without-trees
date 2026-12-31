@@ -1,5 +1,8 @@
 """Thinking on from a dream's last boards: the arithmetic does what the plain, slow way does, board by board."""
 import math
+import os
+import subprocess
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -260,3 +263,44 @@ def test_the_player_thinks_on_as_the_record_says(rule):
     close = np.isclose(got.worth, want.worth, atol=1e-4, equal_nan=True).all(1)
     assert same.mean() > 0.9 and close.mean() > 0.9 and (x["at"] >= FIRST).sum() > 5             # a tie may be broken the other way in half the digits
     assert np.isfinite(np.asarray(t["v2"])).sum() + np.isfinite(np.asarray(t["v1"])).sum() == pytest.approx((boards - Record(x).boards).sum(), rel=0.05)
+
+
+TWO_CARDS = """
+import sys
+sys.path.insert(0, r"{tests}")
+from types import SimpleNamespace
+import numpy as np, jax, jax.numpy as jnp
+from jax.sharding import Mesh
+from chessr.dreamlearn import DreamLearner
+from chessr.thinking import FIRST, Dream, Rule, go_on
+import test_thinking as T
+assert len(jax.devices()) == 2
+n, rng = 16, np.random.default_rng(5)
+see = lambda z, moves, k: T.scrambled(jnp, z, moves)
+
+
+def level(z, moves, p):
+    z, m, q, v, e = T.scrambled(np, np.repeat(z[..., None], 3, -1), moves)
+    there = np.isfinite(p)
+    return z, m, np.where((there & (e > 0))[..., None], q, np.nan), np.where(there, v, np.nan), np.where(there, e, np.nan)
+z0, m0, p1, v0, e0 = T.scrambled(np, rng.integers(0, 2**32, (n, 4), np.uint32), np.zeros((n, 4), int))
+z1, m1, p2, v1, e1 = level(z0, m0, p1)
+z2, m2, p3, v2, e2 = level(z1, m1, p2)
+rows = [x.astype(np.float32) for x in (v0, v1, v2, e0, e1, e2, p1, p2, np.log(rng.random((n, 4))), p3.reshape(n, -1, 3))] + [z2.reshape(n, -1), m2.reshape(n, -1, 3)]
+for rule in (T.SMALL, Rule(look="line", each=2), Rule(own=0.3, by_doubt=True, soft=0.05, look="doubt", each=4)):
+    def f(*x):
+        s, t = go_on(Dream(*x[:8]), x[8], {{"z": x[10], "moves": x[11], "p": x[9]}}, see, rule, 3)
+        return s.worth, t
+    one, two = jax.jit(f)(*rows), jax.jit(DreamLearner.mapped(SimpleNamespace(mesh=Mesh(np.array(jax.devices()), ("b",))), f, 0, len(rows)))(*rows)
+    assert (np.asarray(one[1]["at"]) >= 0).sum() > n
+    for a, b in zip(jax.tree.leaves(one), jax.tree.leaves(two)):
+        np.testing.assert_allclose(a, b, atol=1e-5)
+"""
+
+
+def test_two_cards_think_as_one():
+    """On Kaggle's machine each of two graphics cards thinks about half of the positions."""
+    pytest.importorskip("jax")
+    here = os.path.dirname(os.path.abspath(__file__))
+    env = {**os.environ, "XLA_FLAGS": "--xla_force_host_platform_device_count=2", "JAX_PLATFORMS": "cpu", "PYTHONPATH": os.path.dirname(here), "KERAS_BACKEND": "jax"}
+    subprocess.run([sys.executable, "-c", TWO_CARDS.format(tests=here)], env=env, check=True, stdin=subprocess.DEVNULL, timeout=300)

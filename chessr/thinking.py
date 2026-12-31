@@ -195,8 +195,10 @@ def go_on(d: Dream, logp, last: dict, see, rule: Rule, rounds: int):
 
     def longer(x):
         return jnp.concatenate([x, jnp.zeros((n, more * T, *x.shape[2:]), x.dtype)], 1)
-    empty = {k: jnp.full((n, T, *wide[:int(k[1])]), jnp.nan, jnp.float32) for k in ("v1", "v2", "d1", "d2", "p1", "p2")}
-    start = {k: jax.tree.map(longer, last[k]) for k in ("z", "moves")} | {"p": longer(last["p"]).at[:, FIRST:].set(jnp.nan)}, empty | {"at": jnp.full((n, T), -1, jnp.int32)}, jnp.zeros((n, FIRST + more * T), bool)
+    empty = {k: jnp.full((n, T, *wide[:int(k[1])]), jnp.nan, jnp.float32) for k in ("v1", "v2", "d1", "d2", "p1", "p2")} | {"at": jnp.full((n, T), -1, jnp.int32)}
+    empty, done = jax.tree.map(lambda x: jnp.where(jnp.isnan(logp[0, 0]), x, x), (empty, jnp.zeros((n, FIRST + more * T), bool)))        # x either way, but no longer the same on every graphics card by nature:
+    # each card thinks about its own positions, and jax wants to know from the start that what they write here differs
+    start = {k: jax.tree.map(longer, last[k]) for k in ("z", "moves")} | {"p": longer(last["p"]).at[:, FIRST:].set(jnp.nan)}, empty, done
 
     def as_list(t):
         return [Thought(*(t[k][:, j] for k in Thought._fields)) for j in range(T)]

@@ -160,7 +160,7 @@ PLANS["think-stockfish"] = {"needs": "Cuda", "steps": [step("duel_planners.py", 
                                                             "--new-judge", NEW, "--think", f"{root}/configs/think.json", *DREAM, "--precision", "mixed_float16", "--n-openings", 200, "--sf-nodes", 3000, *CARDS, minutes=110)]}
 # where it still goes wrong, and what was missing there
 PLANS["mistakes"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/thoughts_narrow", "--judge", NEW, "--think", f"{root}/configs/think.json", minutes=100)]}
-PLANS["think-small"] = {"env": {"JAX_PLATFORMS": "cpu"}, "steps": sum(think("mixed_bfloat16", ["--n", 16, "--n-held-out", 32, "--batch", 16], [*TINY, "--n-openings", 4], (60, 110)), [])}
+PLANS["think-small"] = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": sum(think("mixed_bfloat16", ["--n", 16, "--n-held-out", 32, "--batch", 16], [*TINY, "--n-openings", 4], (60, 110)), [])}
 
 
 PLANS["wins"] = PLANS["wide"]                                              # under this name the job is waiting for the TPU
