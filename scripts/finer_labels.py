@@ -1,6 +1,7 @@
 """A finer ruler: Stockfish looks much longer at the four candidates of recorded positions (docs/IMAGINATION.md, "Loops that doubt").
 
     python scripts/finer_labels.py label --record data/runs/thoughts_narrow --part 0/2 --n 3000 --run finer        on a free processor
+    python scripts/finer_labels.py stockfish --record data/runs/thoughts_narrow --labels data/runs/finer --workers 2     how many nodes does Stockfish need to choose as well?
     python scripts/finer_labels.py read --labels data/runs/finer data/runs/thoughts_narrow data/runs/thoughts_wide   what the players really give away, without a network
 
 Our labels come from 20,000 nodes a board. Of the mistakes the thinking player seems to make, more than half are none when Stockfish looks for 1,000,000 (scripts/check_mistakes.py). Here the same positions
@@ -19,7 +20,13 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-T0 = time.time()
+T0, LEVELS = time.time(), (100, 300, 1000, 3000, 10000, 30000, 100000)
+
+
+def labels_in(folder):
+    """number of the position in the record, both labels of its four candidates (as in positions.npz: with gaps), its opening"""
+    parts = [dict(np.load(f)) for f in sorted(Path(folder).glob("finer_*.npz"))]
+    return [np.concatenate([p[k] for p in parts]) for k in ("index", "fine", "coarse", "group")]
 
 
 def _look(job):
@@ -69,11 +76,42 @@ def label(a):
     keep()
 
 
+def _plays(job):
+    """Which of the candidates Stockfish plays with so many nodes in all, for every level."""
+    import chess.engine
+    from chessr import encoding as enc, paths
+    tokens, moves, there = job
+    with chess.engine.SimpleEngine.popen_uci(str(paths.stockfish_path())) as e:
+        e.configure({"Hash": 16, "Threads": 1})
+        out = []
+        for t, m, ok in zip(tokens, moves, there):
+            b, at = enc.decode_board(t), np.flatnonzero(ok)
+            ms = [enc.index_to_move(int(m[k]), b.turn) for k in at]
+            out.append([at[ms.index(e.play(b, chess.engine.Limit(nodes=n), root_moves=ms, game=object()).move)] for n in LEVELS])
+    return out
+
+
+def stockfish(a):
+    index, fine, *_ = labels_in(a.labels)
+    with np.load(Path(a.record) / "positions.npz") as z:
+        tokens, moves = z["tokens"][index], z["moves"][index]
+    lots = np.array_split(np.arange(len(index)), a.workers)
+    with mp.get_context("spawn").Pool(a.workers) as pool:
+        got = np.array([x for y in pool.map(_plays, [(tokens[s], moves[s], np.isfinite(fine[s])) for s in lots]) for x in y])
+    np.savez(Path(a.labels) / "stockfish_choices.npz", index=index, chosen=got, levels=LEVELS)
+    print(f"{len(index):,} positions, {(time.time() - T0) / 60:.1f} minutes")
+
+
 def read(a):
     from chessr.thinking import Record, Rule, loops, read_rule, score, unpacked
     from try_thinking import interval
-    parts = [dict(np.load(f)) for f in sorted(Path(a.labels).glob("finer_*.npz"))]
-    index, fine, coarse = (np.concatenate([p[k] for p in parts]) for k in ("index", "fine", "coarse"))
+    index, fine, coarse, group = labels_in(a.labels)
+    if (f := Path(a.labels) / "stockfish_choices.npz").exists():
+        with np.load(f) as z:
+            assert (z["index"] == index).all()
+            for n, c in zip(z["levels"], z["chosen"].T):
+                x, y = (interval(100 * (np.nanmax(v, 1) - v[np.arange(len(v)), c]), group) for v in (coarse, fine))
+                print(f"  Stockfish, {n:7,d} nodes a move: coarse {x[0]:.3f} [{x[1]:.3f}, {x[2]:.3f}]   fine {y[0]:.3f} [{y[1]:.3f}, {y[2]:.3f}]")
     front = np.argsort(np.isnan(coarse), 1, kind="stable")                                 # where a candidate is missing, the record has closed the gap
     fine, coarse = (np.take_along_axis(x, front, 1) for x in (fine, coarse))
     off = (fine - np.nanmean(fine, 1, keepdims=True)) - (coarse - np.nanmean(coarse, 1, keepdims=True))
@@ -119,7 +157,7 @@ def read(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["label", "read"])
+    ap.add_argument("what", choices=["label", "stockfish", "read"])
     ap.add_argument("records", nargs="*")
     ap.add_argument("--record")
     ap.add_argument("--labels")
@@ -131,7 +169,7 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--run", default="finer")
     a = ap.parse_args()
-    {"label": label, "read": read}[a.what](a)
+    {"label": label, "stockfish": stockfish, "read": read}[a.what](a)
 
 
 if __name__ == "__main__":

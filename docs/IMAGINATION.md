@@ -1599,6 +1599,13 @@ kept back. Given away per 100 moves, among these four:
 
 - Thinking on is worth as much by the finer ruler: 0.37 less given away [0.25, 0.49] with step 8's network, 0.33 less [0.24, 0.43] with the wide one, a third and 30%.
 - The player that thinks on is now 0.23 [0.13, 0.33] behind its own teacher in this (the wide one 0.17 [0.03, 0.33]). Today's dream is 0.60 behind, one look 1.71.
+- *How many nodes does Stockfish itself need to choose as well?* It was given the same positions and had to play one of the same four moves (`scripts/finer_labels.py stockfish`):
+
+| Stockfish 19, nodes a move | 100 | 300 | 1,000 | 3,000 | 10,000 | 30,000 | 100,000 |
+|---|---|---|---|---|---|---|---|
+| gives away, by the finer ruler | 2.10 | 1.73 | 1.30 | 1.02 | 0.70 | 0.55 | 0.42 |
+
+  So one look (2.25) chooses a little worse than Stockfish with 100 nodes, today's dream (1.14) between 1,000 and 3,000 nodes, which is just where it stood in real games (80.5% and 42.5%), and the player that thinks on (0.77) between 3,000 and 10,000, near the 10,000.
 - The four moves are given here, so this says nothing about moves that are not among them, and nothing about playing strength as such: that is for matches to say.
 
 **The change.** So far every thought goes deeper: it starts at one of the last boards and follows the three likeliest replies and our three likeliest answers. Now a thought may also come back to a board where one has already started, and ask one of two questions
