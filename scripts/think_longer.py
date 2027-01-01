@@ -3,13 +3,15 @@
     python scripts/think_longer.py think --record data/runs/eight_narrow --judge data/runs/school/school.npz --think configs/second.json --share 0/4
     python scripts/think_longer.py read --labels data/runs/eight_labels --weigh configs/second.json,configs/second_many.json
     python scripts/think_longer.py read --labels data/runs/eight_labels --weigh configs/second_many.json --replay configs/second.json
+    python scripts/think_longer.py read --labels data/runs/eight_labels --run glance --replay configs/second_glance.json --against longer,configs/second.json --try theirs=0,0.5,1,1.5
 
 think   The player thinks in recorded positions of the openings to try on, on real boards, by the rule of --think, only that a thought has to be worth no more than --price times what it asks for. After every round
         is written down what the candidates are worth, how many boards it has looked at, and what the best thought that is left would be worth. All that it pictured is kept too, as scripts/record_wider.py keeps it.
 read    What it gives away if it stops as soon as no thought is worth so much any more, for many such prices: one run shows all budgets. --weigh: what was pictured until then is weighed by the numbers of these rules;
         the more thoughts there are, the more sharply they want to be weighed.
         That counts too many boards: the run always took all the thoughts of a round, the player leaves out those that are not worth their price. --replay: what the player would have thought by this rule, at each price,
-        from the same recordings (ten times as long; this is the table that counts).
+        from the same recordings (ten times as long; this is the table that counts). --against: another recording of the same positions and the rule that belongs to it; position by position, which of the two
+        ways of thinking gives away less if both look at as many boards? --try: and with another number in the rule, looked for on the openings with even numbers, judged on the others?
 
 With --same-moves another network thinks about the very candidates of the record, in the order in which it finds them likely itself: then both can be compared move by move, and confer.
 """
@@ -191,7 +193,7 @@ def read(a):
 
 def replayed(job):
     """One file of `think`, as the player would have thought, by several (rule, rounds), each weighed at the end by its own numbers and by those of `words`. -> openings, given away (rules, 1 + words, n), boards (rules, n),
-    thoughts that it wanted and nobody has recorded (rules,)."""
+    thoughts that it wanted and nobody has recorded (rules,), which positions."""
     from try_wider import labelled
     file, labels, ways, words = job
     with np.load(file) as z:
@@ -209,7 +211,56 @@ def replayed(job):
                 y = np.where(np.isnan(sf[rows]), -np.inf, y)
                 lost[j, k, rows] = 100 * (np.nanmax(sf[rows], 1) - sf[rows, y.argmax(1)])
         missed.append(rec.missed)
-    return x["group"], lost, boards, np.array(missed)
+    return x["group"], lost, boards, np.array(missed), x["index"]
+
+
+def at_as_many(lost, boards, many):
+    """lost, boards (prices, n): the same way of thinking at several prices. If it may look at `many` boards on average: of the two prices that cost just less and just more, each position draws one by lot, so that it comes to
+    that many. -> what each position gives away on average (n,), which two, the share of the second. If all of them cost more, or all less: the nearest."""
+    cost = boards.mean(1)
+    order = np.argsort(cost)
+    k = int(np.searchsorted(cost[order], many))
+    i, j = order[max(k - 1, 0)], order[min(k, len(order) - 1)]
+    share = 0.0 if i == j else (many - cost[i]) / (cost[j] - cost[i])
+    return (1 - share) * lost[i] + share * lost[j], (int(i), int(j)), float(share)
+
+
+def against(a):
+    """Two recordings of the same positions, each thought through again by its own rule: at as many boards, position by position."""
+    from multiprocessing import get_context
+
+    from try_thinking import interval
+    (run, name), (rule, rounds), (key, _, values) = a.against.split(","), wider.read_rule(a.replay), a.try_.partition("=")
+    prices, (old, old_rounds) = [float(p) for p in a.prices.split(",")], wider.read_rule(name)
+    rules = [rule, *(replace(rule, **{key: float(v)}) for v in values.split(",") if v)]
+    ways = [(replace(r, enough=rule.enough * p), rounds) for r in rules for p in prices]                  # in as many rounds as the player has
+    with get_context("spawn").Pool(a.workers) as pool:
+        sides = []
+        for folder, those in ((run, [(old, old_rounds)]), (a.run, ways)):
+            group, lost, boards, missed, index = zip(*pool.imap(replayed, [(f, a.labels, those, []) for f in sorted((paths.RUNS / folder).glob("long_*.npz"))]))
+            sides.append((np.concatenate(index), np.concatenate(group), np.concatenate(lost, 2)[:, 0], np.concatenate(boards, 1), sum(missed) / sum(map(len, index))))
+    both, i, j = np.intersect1d(sides[0][0], sides[1][0], return_indices=True)
+    group, lost0, boards0, lost, boards, missed = sides[0][1][i], sides[0][2][0, i], sides[0][3][0, i], sides[1][2][:, j].reshape(len(rules), len(prices), -1), sides[1][3][:, j].reshape(len(rules), len(prices), -1), sides[1][4]
+    assert np.array_equal(group, sides[1][1][j])
+    print(f"{len(both):,} positions of {len(np.unique(group)):,} openings; {Path(name).stem} on {run}: {boards0.mean():.0f} boards, gives away {lost0.mean():.3f}")
+
+    def less(r, rows):
+        """Rule r at as many boards as the old way of thinking has in these positions."""
+        many, which, share = at_as_many(lost[r][:, rows], boards[r][:, rows], boards0[rows].mean())
+        reached = (1 - share) * boards[r][which[0], rows].mean() + share * boards[r][which[1], rows].mean()
+        x = interval(lost0[rows] - many, group[rows])
+        return x, f"{reached:.0f} boards (prices {prices[which[0]]:g} and {prices[which[1]]:g}), gives away {many.mean():.3f}; less than the old way: {x[0]:+.3f} [{x[1]:+.3f}, {x[2]:+.3f}]"
+    everywhere, even = np.arange(len(both)), group % 2 == 0
+    for p, l, b, gone in zip(prices, lost[0], boards[0], missed):
+        x = interval(lost0 - l, group)
+        print(f"  {Path(a.replay).stem} at price {p:5g}: {b.mean():4.0f} boards, {gone:.2f} thoughts not recorded, gives away {l.mean():.3f}; less than the old way: {x[0]:+.3f} [{x[1]:+.3f}, {x[2]:+.3f}]")
+    print(f"AS MANY BOARDS: {less(0, everywhere)[1]}", flush=True)
+    if len(rules) > 1:
+        got = [less(r, np.flatnonzero(even)) for r in range(len(rules))]
+        best = int(np.argmax([x[0] for x, _ in got]))
+        for r, (_, said) in enumerate(got):
+            print(f"  {key} {getattr(rules[r], key):g}{' (as it is)' if not r else ''}, openings with even numbers: {said}")
+        print(f"{key} {getattr(rules[best], key):g} ON THE OTHER OPENINGS: {less(best, np.flatnonzero(~even))[1]}; as it is: {less(0, np.flatnonzero(~even))[1]}", flush=True)
 
 
 def replay(a):
@@ -221,7 +272,7 @@ def replay(a):
     ways = [(rule, rounds)] + [(replace(rule, enough=rule.enough * p), a.rounds) for p in PRICES[1:-1]]
     jobs = [(f, a.labels, ways, [wider.read_rule(f)[0] for f in names]) for f in sorted((paths.RUNS / a.run).glob("long_*.npz"))]
     with get_context("spawn").Pool(a.workers) as pool:
-        group, lost, boards, missed = zip(*pool.imap(replayed, jobs))
+        group, lost, boards, missed, _ = zip(*pool.imap(replayed, jobs))
     group, lost, boards, missed = np.concatenate(group), np.concatenate(lost, 2), np.concatenate(boards, 1), sum(missed)
     print(f"{len(group):,} positions of {len(np.unique(group)):,} openings, as the player would have thought")
     for k, name in enumerate(["its own numbers", *names]):
@@ -240,6 +291,9 @@ def main():
     ap.add_argument("--labels", default="", help="what scripts/label_candidates.py wrote")
     ap.add_argument("--weigh", default="", help="with read: rules by whose numbers it is weighed again, a.json,b.json")
     ap.add_argument("--replay", default="", help="with read: the player's rule, a.json; what it would have thought at each price, instead of how the run stood then")
+    ap.add_argument("--against", default="", help="with read and --replay: another run of the same positions and its rule, run,b.json")
+    ap.add_argument("--prices", default="3,2,1.5,1.25,1,0.8,0.6,0.4", help="with --against: at which prices the new way is thought through")
+    ap.add_argument("--try", dest="try_", default="", help="with --against: also with other numbers in the rule, number=a,b,c")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--judge", default="")
     ap.add_argument("--think", default="")
@@ -256,7 +310,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--precision", default="float32")
     a = ap.parse_args()
-    {"think": think if a.processes == 1 else lambda a: rw.by_several(a.processes), "read": replay if a.replay else read}[a.what](a)
+    {"think": think if a.processes == 1 else lambda a: rw.by_several(a.processes), "read": against if a.against else replay if a.replay else read}[a.what](a)
 
 
 if __name__ == "__main__":

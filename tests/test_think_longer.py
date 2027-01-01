@@ -137,6 +137,40 @@ def test_from_end_to_end(record, monkeypatch, capsys):                          
     assert said.count("price") == 2 * (len(tl.PRICES) - 1) and f"{len(tried)} positions" in said and "today's" in said
 
 
+def test_two_ways_of_thinking_at_as_many_boards(record, monkeypatch, capsys):                    # noqa: F811
+    folder, d = record
+    glance = replace(RULE, glance=0.05)
+    (folder / "glance.json").write_text(json.dumps({"rule": asdict(glance), "rounds": 14}))
+    for name, rule in (("plain", "rule.json"), ("glanced", "glance.json")):
+        run(monkeypatch, folder, "think", "--record", folder / "eight", "--judge", "made up", "--think", folder / rule, "--block", 7, "--rounds", 14, "--price", 0.1, "--run", name)
+    rounds = wider.read_rule(folder / "rule.json")[1]
+    (folder / "glance.json").write_text(json.dumps({"rule": asdict(glance), "rounds": rounds}))
+    ask = ["read", "--labels", folder / "labels", "--against", f"plain,{folder / 'rule.json'}", "--workers", 1, "--prices", "4,1,0.25"]
+    capsys.readouterr()
+    run(monkeypatch, folder, *ask, "--run", "plain", "--replay", folder / "rule.json")
+    said = capsys.readouterr().out.splitlines()
+    assert "price     1" in said[2] and said[2].endswith("+0.000 [+0.000, +0.000]") and said[-1].startswith("AS MANY BOARDS") and said[-1].endswith("+0.000 [+0.000, +0.000]")        # itself: no difference
+    run(monkeypatch, folder, *ask, "--run", "glanced", "--replay", folder / "glance.json", "--try", "theirs=0,9")
+    said = capsys.readouterr().out.splitlines()
+    first, same = said[0], next(s for s in said if s.startswith("AS MANY BOARDS"))
+    many = int(first.split(": ")[1].split(" boards")[0])
+    assert abs(int(same.split(": ")[1].split(" boards")[0]) - many) <= 1 and "ON THE OTHER OPENINGS" in said[-1] and sum("even numbers" in s for s in said) == 3
+    # the sums by hand: every position thought through once more, both ways
+    (i, sf), x = (lambda x: (labelled(x, np.arange(len(x["index"])), folder / "labels"), x))(tl.taken(folder / "plain"))
+    got = {k: [tl.replayed((f, folder / "labels", [(r, rounds)], [])) for f in sorted((folder / k).glob("long_*.npz"))] for k, r in (("plain", RULE), ("glanced", glance))}
+    plain, new = (np.concatenate([g[1][0, 0] for g in got[k]])[np.argsort(np.concatenate([g[4] for g in got[k]]))] for k in ("plain", "glanced"))
+    assert len(plain) == len(i) and f"gives away {plain.mean():.3f}" in first and f"gives away {new.mean():.3f}; less than the old way: {(plain - new).mean():+.3f}" in said[2]
+
+
+def test_half_of_the_positions_at_one_price_half_at_the_other():
+    lost, boards = np.array([[1.0, 3], [5, 7], [2, 2]]), np.array([[30, 50], [10, 10], [70, 90]])                    # 40, 10 and 80 boards on average
+    many, which, share = tl.at_as_many(lost, boards, 60)
+    assert which == (0, 2) and share == 0.5 and list(many) == [1.5, 2.5]
+    for target, one in ((5, 1), (10, 1), (40, 0), (80, 2), (200, 2)):
+        many, which, share = tl.at_as_many(lost, boards, target)
+        assert np.allclose(many, lost[one])
+
+
 def test_another_network_thinks_about_the_same_moves(record, monkeypatch):                         # noqa: F811
     (folder, d), before = record, made_up
 
