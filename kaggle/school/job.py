@@ -106,7 +106,7 @@ PLANS = {
     "wide-third": {"needs": "TpuDevice", "steps": [learn(*THIRD, "--start", MORE, "--precision", "mixed_bfloat16", "--until", 516, "--room-old", 64_000_000, "--workers", max(CORES - 64, 1), "--shape", "32,24,16",
                                                          "--portions", "8,4,1", "--lr", 1.2e-4, "--warmup", 2000, "--averages", "0.1,0.05", minutes=528, again=True)]},
     "wide-third-small": {**FOUR, "steps": [learn(*THIRD, *LITTLE, "--start", WIDE, "--steps", 16, "--at-once", 2, "--until", 80, "--n-earlier", 3, "--name", 128, "--name-every", 5, "--shape", "2,2,2", "--portions", "2,1",
-                                                  "--calls", 3, "--own-roots", 0.02, "--averages", "0.1,0.05", minutes=95, again=True)]},
+                                                  "--calls", 3, "--own-roots", 0.02, "--averages", "0.1,0.05", "--hold", 0.5, minutes=95, again=True)]},                       # level steps at first, in case the second night asks for them
     "tests-doubt": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_schoollearn.py", "tests/test_schooldata.py", "-k", "doubt or put_together or portions or grades", minutes=60)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
