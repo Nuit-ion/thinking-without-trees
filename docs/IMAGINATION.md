@@ -2038,6 +2038,8 @@ A third of what is lost by looking at too few moves could be saved, for three bo
 **What did not help, tried on the recordings the same day:**
 
 - *Leaner thoughts.* If moves with a chance below 1% are not pictured and the boards saved go into other thoughts, the player gives away the same with 8% fewer boards (0.874 with 165, 0.875 with 180). From 3% on it gets worse: 0.02 to 0.13 more. Unlikely moves matter; what is missing is a better eye for them.
+- *No answers to harmless replies.* A thought looks at their three replies, then at our three answers to each. If the answers are left out wherever a reply looks worse for them than their best one, by 0.3 or more of the win chance, 6% of the boards are saved and nothing is lost (0.871 with 170). From 0.15 on it loses:
+  0.02 with 157 boards, 0.08 with 141, 0.10 with 122. One look at the board after a reply does not say well enough whether the reply is dangerous. That is a warning for the glance at six, too: it also puts replies aside after one look.
 - *Another beginning.* Today every position starts with four thoughts, at the four likeliest candidates. If they go to those that look best after the glance, or if there are only three, two or one of them, 1 to 4% of the boards are saved and as much or a little more is given away (0.005 to 0.024).
 
 **The measurement** (`scripts/think_longer.py` with `configs/second_glance.json`; plan `glance` on the graphics cards, a quarter of an hour, or `glance-0` and `-1` on free processors). The player thinks in the same positions as in "Much longer", at a quarter of the price, so that stopping earlier can be read from the same record. A thought
@@ -2049,3 +2051,24 @@ looks at the boards after their six likeliest replies and goes on with the three
 - Second looks will be worth less then. How much they still count (`theirs`) may be looked for on the openings with even numbers; what counts is the gain on the others.
 - On the same record, without a claim: whether replies that look much worse than the best one after the glance need our answers at all.
 - If it is less, the plain three stay.
+
+*In the player.* The glance is built into the player's own thinking, too, behind a number in the rule that is 0 today (`glance`), so that a pass does not have to wait for it. The dream itself begins with it: 12 more boards for its first four thoughts. With made-up networks the player thinks exactly as the recorder does.
+
+### More practice of the same kind? (2027-01-01, a look at the first wide night, nothing is trained)
+
+Would Stockfish have to value more positions for the next nights? A network that has too little to practise on gets better at what it has practised than at what it has not. The wide network has not: at the end of its first night the error between the moves was 0.0513 on practice it had seen about once, and 0.0513
+on positions kept back. So more positions of the same kind would not help, only more learning or a better network. The night itself: the error rose from 0.0550 to 0.0559 at first, was back at 0.0550 after three hours, and fell to 0.0513; the last 90 minutes, with small steps, brought only 0.0002 of that.
+
+### Today's planner on top of the new way of thinking (2027-01-01, the plan, written before any game)
+
+**Why.** The new way of thinking plays by its rule alone. Today's best player has a planner, which learned from wins what the numbers of a dream do not say: from which boards it really wins. When planners were first built, that was worth 29 and then 49 Elo over the rule. Since then the network has become much better and the
+planner has learned on, but the two were never compared again. And it costs nothing to ask: the planner reads the 53 boards of the first dream, which the new way of thinking begins with as well, with what has come of thinking on from them.
+
+**How.** The planner corrects the scores of the first four moves as ever. It has read nothing about the fifth to eighth; they get what it gives the first four on average (`chessr/planner.py`).
+
+**The match** (plans `second-planner`, `-four`, `-glance`, `-long`: with the rule that wins Saturday's marks and its match). 1,000 games, 500 openings with both colours, the same network and the same way of thinking on both sides, one of them with the planner on top.
+
+**How it will be read.**
+
+- Whole interval above 0: the planner stays on top. It has learned with the short dream; a lesson from wins with the new way of thinking is then worth a night on the graphics cards.
+- 0 inside the interval, or worse: the rule plays alone, because it is simpler, and the hours go to the network.
