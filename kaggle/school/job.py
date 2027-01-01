@@ -183,7 +183,7 @@ PLANS = {
     # has the network outgrown its teacher? Stockfish looks again, for longer, at boards of step 9's first night, which step 8's network has not seen; then that network learns from them with the old answers and
     # with the new ones, and is asked about boards whose worth is known better than either
     **{f"teacher-{k}": {"steps": [step("relabel.py", made_by("chessr-school-wins"), "--nodes", 20000, "--share", f"{k}/5", "--until", 690, minutes=705)]} for k in range(5)},
-    **{f"pupil-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--start", NEW, "--run", f"pupil_{name}", *PUPIL, "--earlier", taught_by(name), "--until", 150, minutes=165, again=True)]}
+    **{f"pupil-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--start", NEW, "--run", f"pupil_{name}", *PUPIL, "--earlier", taught_by(name), "--steps", 20000, "--until", 170, minutes=180, again=True)]}
        for name in ("short", "long")},
     "pupils-mark": {"needs": "Cuda", "steps": [step("check_pupils.py", *PUPILS, "--precision", "mixed_float16", minutes=30)]},
     "teacher-small": {**FOUR, "steps": [
@@ -191,6 +191,8 @@ PLANS = {
         *(learn("--start", NEW, "--run", f"pupil_{name}", *LITTLE, "--gigabytes", 0, "--only-earlier", "--earlier", f"{data}/teachers/{name}", "--workers", 0, "--steps", 12, "--shape", "2,1,1", "--until", end, minutes=end + 8)
           for name, end in (("short", 45), ("long", 70))),
         step("check_pupils.py", *PUPILS, "--precision", "mixed_bfloat16", "--n", 24, "--batch", 32, minutes=100)]},
+    # a forecast for that, from what the network's last state shows of the boards after its eight likeliest moves; the comparison itself needs no network
+    "probe": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("probe_teacher.py", "look", f"{data}/runs/eight_narrow", "--judge", NEW, minutes=80)]},
     # what they choose on the held-out positions
     "trial-mark": {"needs": "Cuda", "steps": [step("test_school.py", "--new", ",".join(f"{x}={data}/runs/trial_{x}/school.npz" for x in ("related", "plain")), "--run", "trial_mark",
                                                    "--practice", given, "--precision", "mixed_float16", minutes=150)]},

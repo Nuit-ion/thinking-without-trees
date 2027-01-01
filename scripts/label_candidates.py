@@ -47,6 +47,7 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--nodes", type=int, default=100_000)
     ap.add_argument("--share", default="0/1", help="k/n: of the positions every n-th, from the k-th on")
+    ap.add_argument("--try-on", action="store_true", help="only positions of the openings to try on, none of those kept back")
     ap.add_argument("--until", type=float, default=1e9, help="minutes")
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--portion", type=int, default=256)
@@ -54,13 +55,15 @@ def main():
     t, folder, out, (share, shares) = time.time(), Path(a.record), paths.RUNS / a.run, map(int, a.share.split("/"))
     out.mkdir(parents=True, exist_ok=True)
     with np.load(folder / "positions.npz") as z:
-        tokens = z["tokens"]
+        tokens, group = z["tokens"], z["group"]
     index, moves, old = [], [], []
     for f in sorted(folder.glob("wider_*.npz")):
         with np.load(f) as z:
             for x, k in ((index, "index"), (moves, "moves"), (old, "sf")):
                 x.append(z[k])
-    index, moves, old = (np.concatenate(x)[share::shares] for x in (index, moves, old))
+    index, moves, old = map(np.concatenate, (index, moves, old))
+    some = np.flatnonzero(group[index] % 5 < 3) if a.try_on else np.arange(len(index))
+    index, moves, old = (x[some][share::shares] for x in (index, moves, old))
     pool, sf, said = stockfish(a.workers), np.zeros((0, moves.shape[1])), 0
     for s in range(0, len(index), a.portion):
         if time.time() - t > 60 * a.until:

@@ -5,7 +5,7 @@
 
 One look of every network at the boards after the moves of a position, pictured as in a dream. Two rulers: the network's eight likeliest moves, for which Stockfish had 100,000 nodes each (scripts/label_candidates.py),
 and four candidates with 1,000,000 nodes each (scripts/finer_labels.py). What counts is how wrong a network is about the differences between the moves of a position. The mark compares the second network with the
-first one: at least --least percent less wrong by the first ruler, the whole interval above 0, and not more wrong by the second.
+first one: less wrong by the first ruler, the whole interval above 0 (and by at least --least percent), and not more wrong by the second.
 """
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def main():
     ap.add_argument("--precision", default="float32")
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--n", type=int, default=0, help="only so many positions")
-    ap.add_argument("--least", type=float, default=1.0, help="percent")
+    ap.add_argument("--least", type=float, default=0.0, help="percent")
     ap.add_argument("--run", default="pupils")
     a = ap.parse_args()
     import jax

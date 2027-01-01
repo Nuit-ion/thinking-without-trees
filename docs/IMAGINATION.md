@@ -1755,5 +1755,25 @@ many of them as with 20,000. Now the finer ruler (1,000,000 nodes) can measure t
 (`scripts/relabel.py`, plans `teacher-0..4`). Then step 8's network goes on learning twice on the graphics cards, from the same positions, everything else alike: once with the short answers, once with the long ones (plans `pupil-short`, `pupil-long`). The measure is the error between
 the moves of a position, against 100,000 nodes on the positions of the section before this one (`eight`, eight moves each) and against 1,000,000 nodes on the finer ruler's.
 
-**How it will be read.** The pupil of the long answers is less wrong than the pupil of the short ones by at least 1% of the error, the whole interval above 0, on the first of these sets, and not more wrong on the second: then the next lesson on the TPU gets answers of 20,000 nodes. Its chips are the limit with
-the wide network, not its processors, so that costs nothing but a smaller number of new positions (7 instead of 18 million a night). Otherwise 5,000 nodes stay.
+**A forecast first** (`scripts/probe_teacher.py`, plan `probe`; written before its numbers). The recording of the section before this one has the network's eight likeliest moves in 9,800 positions of the openings to try on. Stockfish values each of them with 5,000, 20,000 and 100,000 nodes.
+The network stays as it is; on top of its last state a small correction is learned, once from each of these teachers, and measured on other openings against the 100,000 nodes. If the deeper teacher's correction is the better one, then a position shows some of what the shallow teacher
+overlooks, and a network could learn it. If not, that proves little: a network that learns as a whole may come to see what its last state does not show today. *How it will be read:* if the correction learned from 20,000 nodes is less wrong than the one from 5,000 nodes by at least 0.5% of the
+error, the whole interval above 0, then the second night of step 9, which is still waiting for its TPU, asks for 20,000 nodes for its new positions at once. If it is less, that night stays as it is, and the trial decides about the third.
+
+**How the trial will be read.** The pupil of the long answers is less wrong than the pupil of the short ones, the whole interval above 0, on the first of these sets, and not more wrong on the second: then the next lesson on the TPU gets answers of 20,000 nodes. (I had first asked for at least
+1% of the error. But the trial's lesson is thirty times shorter than a night on the TPU, and so is what it can show; no number of it is there yet.) With the wide network
+the TPU machine's chips are the limit, not its processors, so that costs nothing but a smaller number of new positions (7 instead of 18 million a night). Otherwise 5,000 nodes stay.
+
+**The forecast's answer** (2027-01-01, 10,676 positions of 451 openings, 81,902 moves): *a deeper teacher would hardly help.*
+
+| a correction on top of the network's last state, learned from | error between the moves on other openings, against 100,000 nodes | less wrong than the one from 5,000 nodes |
+|---|---|---|
+| none: the network as it is | 0.0639 | |
+| Stockfish, 5,000 nodes | 0.0638 | |
+| Stockfish, 20,000 nodes | 0.0638 | 0.08% [0.05, 0.11] |
+| Stockfish, 100,000 nodes | 0.0637 | 0.15% [0.07, 0.22] |
+
+- *What 5,000 nodes overlook cannot be seen in the position,* not by this network: its last state shows 1% of it (of the square), and a small network in place of the straight line finds nothing more, although it reads 75% of what the moves are worth from the same state.
+- *So the pupil does not repeat its teacher's mistakes because it has learned them.* Both find the same positions hard: what takes more than 5,000 nodes to see is what one look does not see either, whoever the teacher was.
+- The 0.08% are real and far below the 0.5% asked for. **The second night of step 9 stays as it is:** 5,000 nodes, and three times as many positions for it. I also call off the trial with the two pupils (it has been rehearsed and works, `teacher-small`): a lesson of 20 million boards could not show a difference
+  of this size, and five hours on the graphics cards have better uses. What limits the network is how much it sees at one look, that is its size and its practice, and what limits the player is which moves it thinks about: the section before this one.
