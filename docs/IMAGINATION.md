@@ -1954,6 +1954,9 @@ These numbers have been looked at for several shares, and the openings kept back
   - *My guess:* they will miss it. In December's recordings a second mind brought 4 to 5%, twice as many boards bring step 8's network 6%.
   - The same recording tells how much the wide one gains from thinking twice as long. Its player may do so if that is at least 0.03 less, the whole interval above 0, as it was asked of step 8's.
   - *A check of the reading,* with step 8's network in both roles: conferring with itself brings nothing (0.000; with a shorter thinking of its own between 0.007 more and 0.002 less), and thinking twice as long comes out as before, 0.054 less [0.028, 0.079].
+- *One more question for the same recording* (added in the evening, before any number): does the wide network want other numbers in its rule? Those of `configs/second.json` were found with step 8's. It is less often wrong, so its own word might count more and the dream behind it less. The five numbers with which a
+  board is settled are searched for once more on two thirds of the openings and tested on the others. If they give away at least 0.02 less there, the whole interval above 0, the wide network gets numbers of its own, looked for again when the second night's network has thought (`more-longer`). If not, it keeps step 8's. My
+  guess: it keeps them, for with step 8's network itself 381 other settings brought nothing that held.
 
 ### Do these positions tell the truth about games? (2027-01-01, a check)
 
