@@ -52,6 +52,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{f"uneven-lab-{k}": ("cpu", 80, {"sets": [OLD], "from": [ME + "wider-narrow", *(ME + f"second-lab-{i}" for i in range(3))]}) for k in range(2)},
     "wide-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wins"]}),
     "more-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),                    # the same after the second night
+    **{f"more-{what}{k}{small}": ("cpu" if small else "gpu", 120 if small else limit[k == "-long"], {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + ("wins" if small else "wide-more")]})
+       for what, limit in (("mark", (160, 240)), ("match", (240, 515)), ("stockfish", (180, 335))) for k in ("-second", "-four", "-long") for small in ("", "-small")},      # by the rule that has won
     "more-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),
     **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards"]}) for p, m, limit in (("think-mark", "gpu", 160), ("think-match", "gpu", 240), ("think-stockfish", "gpu", 120), ("think-small", "cpu", 120),
                                                                                                                                 ("second-mark", "gpu", 120), ("second-mark-four", "gpu", 120), ("second-mark-long", "gpu", 180), ("second-small", "cpu", 110), ("second-long-small", "cpu", 110), 

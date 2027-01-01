@@ -1364,6 +1364,9 @@ the wide one. Given away per 100 moves:
 - *If the machine becomes free before the week's hours are new* (Saturday, 3 a.m.), only 2.8 hours are left. Then a first round ends after 150 minutes with everything kept. Tried out: a job that is cut off by its time limit does hand
   over the files it has written.
 - *Then mark 1 again,* against step 8's network as before.
+- *If one of the new ways of thinking has won its match by then* (added 2027-01-01, before the second night has run), the player as it will play is what counts. Both networks think on by the rule that has won (plans `more-mark-second`, `-four` and `-long`), and the wide one gets its match if it gives away
+  at least 0.05 less in this way, the whole interval above 0. The bound is lower than the 0.10 for the short dream because there is less left to gain after thinking on: on the recordings the network of the first night gives away 0.05 less than step 8's when both think on, and 0.09 less in the short dream.
+  Then 1,000 games, both sides thinking in the same way, neither with a planner, which has learned with the short dream only (`more-match-...`). Better only if the whole interval is above 0.
 
 **The third night** (plan, 2027-01-01, written before the second one has run; plan `wide-third`). The author allowed 50 GB of DeepMind's files, and after the second night they are used up. So the third one fetches nothing. It waits for the second one only because the place in the queue takes 19 to 52 hours
 and has to be taken at once.
@@ -1893,7 +1896,8 @@ in any case.
 - *How it was counted matters here.* The reading I had planned gives a best gain of 0.047 [0.024, 0.070], a hair below the 0.05 asked for. But the run always thought all four thoughts of a round, also those that were not worth their price, and the player leaves them out. So the line "today's price" of that reading
   is not today's player but one that looks at 222 boards. I noticed it while checking something else, how many boards the player will look at on Saturday. The table above replays from the same recordings what the player would think (`think_longer.py read --replay`); only 0.04 to 0.08 thoughts a position are missing in them.
 - So `configs/second_many.json` goes through the player's own mark as a third version (plan `second-mark-long`), on the 12,000 positions that none of this has seen. It looks at twice as many boards as the other two and has to earn them: it goes into the match instead of the better one of the short rules only
-  if it gives away at least 0.03 less than that one on the same positions, the whole interval above 0. (Written before any of the three marks has run.)
+  if it gives away at least 0.03 less than that one on the same positions, the whole interval above 0. (Written before any of the three marks has run.) `scripts/choose_rule.py` reads the three marks by these rules; "the same positions" are all 12,000 together. It is written and tested before there is
+  anything to read, too.
 
 **Why twice the boards bring so little.** Stockfish gives away a fifth to a third less with three times the nodes, this player 6% less with twice the boards.
 
@@ -1903,6 +1907,8 @@ in any case.
   2.3 and 2.2, 4.2 and 4.3, 7.2 and 7.9, 11.6 and 12.4.
 - *Sharing the boards out better does not help.* The player asks what the next thought is worth. That is known to be short-sighted: one thought may be worth nothing and five together much ([Frazier and Powell 2010](https://doi.org/10.1287/deca.1100.0190)). Asking for the value of a whole series of thoughts
   instead gives away 0.011 less at best [-0.002, 0.023].
+- *Weighing the same boards differently does not help either.* 381 sets of numbers were tried on the boards of the last line of the table, with three more screws to turn: how strongly doubt decides between a board's own win chance and what lies behind it, a sharper choice among replies where there is less doubt,
+  and a doubt that shrinks when a board has been thought about. The best set gives away 0.017 less on the openings it was searched on and 0.007 less on the others [-0.020, 0.035].
 - *It still makes the same mistakes* (`scripts/check_mistakes.py --longer`, plans `longer-why-0` and `-1`). 600 positions in which it gives away more than 0.02 after thinking for long, 635 boards each, and Stockfish's word with 1,000,000 nodes: 250 are real mistakes, in 23% of the positions its move is the better one.
   The line breaks off: 34% of what they cost (33% with 280 boards); one of the fourth to sixth likeliest moves is missing: 18% (22%); the network does not see it even at the end of the line: 24% (21%); a move that is not among the six likeliest: 18% (12%); weighed wrongly: 6% (12%). Where a line breaks off the
   network was off by 23 win chances of 100 and had expected 13, so nothing told the player to go on there. That takes a better eye.
