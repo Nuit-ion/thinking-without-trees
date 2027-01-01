@@ -7,6 +7,9 @@ pictured. So a thought may also come back to a board where one has already start
     1  what else could they play? their next three replies, our three likeliest answers to each. Only our favourite can be spoiled by that
     2  what else could we play? their three likeliest replies again, our next three answers to each. Only a move that is not our favourite can become it by that
 
+With `Rule.glance` the three replies of a thought are not simply the likeliest: the boards after all six get a glance, and the thought goes on with the three that look best for the opponent ("A glance at six").
+From then on the six stand in this order, and the next three are the other three.
+
 The opponent's boards have numbers: 0 to K - 1 after our candidates, then nine for every thought, K + 9 j + 3 r + a after its reply r and our answer a. The dream itself is the first four thoughts, one
 at each of the first four candidates. Only arithmetic on win chances (all ours; NaN: no such board), the same for numpy and jax.numpy: nothing is changed in place.
 """
@@ -47,6 +50,8 @@ class Rule:
     share: 0, the next three moves only add to what the first three say; 1, all six are treated alike, so that three bad moves more make their side look worse.
     enough: too small a gain for a thought. Close to 0, every position gets as many thoughts as there may be; higher, the player thinks long where the choice is open and moves at once where it is clear.
     candidates: so many of the likeliest moves are looked at. The dream is about the first four; the others are boards that nobody has thought about yet, until a thought there is worth it.
+    glance: 0, a thought goes on with their three likeliest replies. Otherwise the boards after their six likeliest get a glance first, and it goes on with the three that look best for them: win chance + this x log
+    chance. That costs up to three boards more.
     end: own, soft, prior, trust and share once more, for the last word, when the thinking is over; (): the same. The more was pictured, the more sharply it wants to be weighed, but where to think next is better
     decided by the softer numbers."""
     own: float = 0.124
@@ -62,6 +67,7 @@ class Rule:
     enough: float = 1e-7
     candidates: int = 4
     end: tuple = ()
+    glance: float = 0.0
 
     def __post_init__(self):
         object.__setattr__(self, "end", tuple(self.end))                            # a file says it as a list
@@ -341,6 +347,11 @@ class Record:
         """The thoughts of this way at these boards (n, any), -1: not recorded."""
         return np.where(names >= 0, self.starts[np.arange(self.n)[:, None], np.maximum(names, 0), way], -1)
 
+    def chances(self, rows, names):
+        """The log chances of the six moves at these boards (any, 6)."""
+        b = np.maximum(names - self.K, 0)
+        return np.where((names < self.K)[:, None], self.x["p0"][rows, np.minimum(names, self.K - 1)], self.x["p2"][rows, b // NINE, b % NINE // 3, b % 3])
+
     def ready(self, names, way):
         """Think about these boards (n, any) where nobody did yet."""
         rows, j = np.nonzero((names >= 0) & (self.known(names, way) < 0))
@@ -384,6 +395,11 @@ def thinking(rec: Record, rule: Rule, rounds: int, leave: bool = True):
         calls = np.where(at >= 0, names[row, np.maximum(at, 0)], -1)
         if rec.more:
             rec.ready(calls, way)
+            if rule.glance:                                                                # the moves at these boards stand in another order now
+                i, j = np.nonzero(at >= 0)
+                p = m.p.copy()
+                p[i, at[i, j]] = rec.chances(i, calls[i, j])
+                m = m._replace(p=p)
         k = rec.known(calls, way)
         assert ((k >= 0) == (at >= 0)).all()
 
@@ -394,6 +410,8 @@ def thinking(rec: Record, rule: Rule, rounds: int, leave: bool = True):
         m = Mind(*last, *(np.concatenate([old, new], 1) for old, new in ((m.at, at), (m.way, way), (m.v1, of("w1")), (m.d1, of("e1")), (m.q, of("q1")))))
         names = np.concatenate([names, np.where((k >= 0)[..., None], K + NINE * k[..., None] + np.arange(NINE), -1).reshape(n, -1)], 1)
         boards = boards + np.isfinite(of("w1")).sum((1, 2)) + np.isfinite(of("w2")).sum((1, 2, 3))
+        if rule.glance:                                                                    # where a thought starts, the other three were looked at, too
+            boards = boards + np.where((at >= 0) & (way == 0), np.isfinite(m.p[row, np.maximum(at, 0), 3:]).sum(-1), 0).sum(1)
         s = settle(m, rule)
         yield here, s, boards.copy(), m
         if r == rounds:

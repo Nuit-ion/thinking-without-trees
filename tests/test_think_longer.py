@@ -26,6 +26,53 @@ def run(monkeypatch, folder, *more):
     tl.main()
 
 
+def test_a_glance_at_six_replies(record, monkeypatch):                                             # noqa: F811
+    """The thought goes on with the three that look best for the opponent after a glance; a plain walk to every board says the same. And what was written down, thought through again, is the same once more."""
+    from chessr import encoding as enc
+    from test_record_wider import after, says
+    (folder, d), rule = record, replace(RULE, glance=0.05)
+    tried = np.flatnonzero(d["group"] % 5 < 3)[:8]
+    r, about = tl.recorder(d["tokens"][tried], made_up, 8, wider.DREAM + 4 * 12, glance=rule.glance)
+    *_, (s, boards, m) = wider.loops(r.rec, rule, 12)
+    others = second = 0
+    for i, t in enumerate(d["tokens"][tried]):
+        root = enc.decode_board(t)
+        there = {c: after(root, enc.index_to_move(int(x), root.turn)) for c, x in enumerate(about["moves"][i]) if x >= 0}
+        looked, started, order = 1 + len(there), 0, {}
+        for k in np.flatnonzero(r.x["at"][i] >= 0):
+            b, way = int(r.x["at"][i, k]), int(r.x["way"][i, k])
+            if way == 0:
+                _, _, moves, p = says(there[b], False)
+                v = np.array([says(after(there[b], x), True)[0] for x in moves])
+                o = np.argsort(v - 0.05 * p[:len(v)], kind="stable")
+                order[b] = [moves[j] for j in o]
+                kept = r.x["p0"][i, b] if b < 8 else r.x["p2"][i, (b - 8) // 9, (b - 8) % 9 // 3, (b - 8) % 3]
+                np.testing.assert_allclose(kept[:len(o)], p[o], atol=1e-9)
+                others, started, looked = others + (sorted(o[:3]) != list(range(min(3, len(o))))), started + 1, looked + len(o[3:])
+            second += way > 0
+            replies = order[b][3 * (way == 1):][:3]
+            for q, x in enumerate(replies):
+                v, e, answers, chances = says(after(there[b], x), True)
+                assert r.x["w1"][i, k, q] == pytest.approx(v, abs=1e-9) and r.x["e1"][i, k, q] == pytest.approx(e, abs=1e-9)
+                np.testing.assert_allclose(r.x["q1"][i, k, q], chances, atol=1e-9)
+                answers = answers[3 * (way == 2):][:3]
+                for a, y in enumerate(answers):
+                    there[8 + 9 * k + 3 * q + a] = after(after(there[b], x), y)
+                    assert r.x["w2"][i, k, q, a] == pytest.approx(says(there[8 + 9 * k + 3 * q + a], False)[0], abs=1e-9)
+                looked += 1 + len(answers)
+            assert np.isfinite(r.x["w1"][i, k]).sum() == len(replies)
+        assert looked == boards[i]
+    assert others > 20 and second > 5                                                                  # other moves than the three likeliest, and second looks at the rest
+    *_, (s2, boards2, m2) = wider.loops(wider.Record(wider.unpacked(wider.packed(r.x | about))), rule, 12)
+    assert np.array_equal(boards, boards2) and np.allclose(s.last[:, :8], s2.last[:, :8], atol=3e-3, equal_nan=True)
+    (folder / "glance.json").write_text(json.dumps({"rule": asdict(rule), "rounds": 12}))
+    run(monkeypatch, folder, "think", "--record", folder / "eight", "--judge", "made up", "--think", folder / "glance.json", "--rounds", 12, "--price", 0.3, "--run", "glanced")
+    with np.load(next((folder / "glanced").glob("long_*.npz"))) as z:
+        x, asked, last, many = wider.unpacked(dict(z)), float(z["asked"]), z["worth"][-1], z["boards"][-1]
+    *_, (s, boards, m) = wider.loops(wider.Record(x), replace(rule, enough=0.3 * asked), 12)
+    assert np.array_equal(boards, many) and np.allclose(wider.choice(m, s, x["logp"], rule), last, atol=3e-3)
+
+
 def test_from_end_to_end(record, monkeypatch, capsys):                                             # noqa: F811
     folder, d = record
     for share in ("0/2", "1/2"):

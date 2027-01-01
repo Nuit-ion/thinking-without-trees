@@ -2021,3 +2021,31 @@ a board is how the same move (same side, same squares) has done on the other boa
   candidates changes by less than a percent (0.2% less, the same, 1.2% more). An error that comes with the same move in every line is there for all candidates, and cancels out when they are compared.
 - *The same board twice.* Another order of moves often leads to the same position, and chess programs gain much by recognising it. Here it is 8% of the boards after our moves, and only 1.5 boards a dream stand at the end of one line while the player has thought about them in another. If they share what was found out, 0.003 less is
   given away [-0.004, 0.011]. Not worth building.
+
+### A glance at six (2027-01-01, the plan, written before its numbers are there)
+
+**Where the idea comes from.** A thought always goes on with the three replies the network finds likeliest. That is a judgement made *before* anybody has looked at the boards after them. For our own eight candidates Stockfish has said what each is worth, so it can be counted what three out of six cost
+(10,627 positions, win chances given away per 100 moves if the best of the six is not among the three):
+
+| the three are chosen by | lost |
+|---|---|
+| the likeliest moves, as today | 0.351 |
+| a glance at the six boards | 0.263 |
+| **a glance, and 0.02 times the log chance** | **0.228**, 0.123 less [0.088, 0.161] |
+
+A third of what is lost by looking at too few moves could be saved, for three boards more a thought (15 instead of 12). Today the player gets part of it back with second looks at the next three, which cost twelve boards each.
+
+**What did not help, tried on the recordings the same day:**
+
+- *Leaner thoughts.* If moves with a chance below 1% are not pictured and the boards saved go into other thoughts, the player gives away the same with 8% fewer boards (0.874 with 165, 0.875 with 180). From 3% on it gets worse: 0.02 to 0.13 more. Unlikely moves matter; what is missing is a better eye for them.
+- *Another beginning.* Today every position starts with four thoughts, at the four likeliest candidates. If they go to those that look best after the glance, or if there are only three, two or one of them, 1 to 4% of the boards are saved and as much or a little more is given away (0.005 to 0.024).
+
+**The measurement** (`scripts/think_longer.py` with `configs/second_glance.json`; plan `glance` on the graphics cards, a quarter of an hour, or `glance-0` and `-1` on free processors). The player thinks in the same positions as in "Much longer", at a quarter of the price, so that stopping earlier can be read from the same record. A thought
+looks at the boards after their six likeliest replies and goes on with the three that look best for the opponent; the other three are the next three from then on. All the other numbers stay those of `configs/second.json`.
+
+**How it will be read.** In pairs, position by position, against `configs/second.json` on the recording of "Much longer", at the price at which both look at as many boards (180, all glances counted).
+
+- If it gives away at least 0.03 less, the whole interval above 0, the glance is built into the player, and gets a mark of its own beside Saturday's others.
+- Second looks will be worth less then. How much they still count (`theirs`) may be looked for on the openings with even numbers; what counts is the gain on the others.
+- On the same record, without a claim: whether replies that look much worse than the best one after the glance need our answers at all.
+- If it is less, the plain three stay.

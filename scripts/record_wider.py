@@ -101,11 +101,13 @@ def looker(a):
 
 
 class Recorder:
-    """Dreams about real boards, kept as chessr/wider.py wants them. tops: the candidates of each position, logp (n, K) their log chances. see: another function of this kind, one that keeps more."""
+    """Dreams about real boards, kept as chessr/wider.py wants them. tops: the candidates of each position, logp (n, K) their log chances. see: another function of this kind, one that keeps more.
+    glance: as in the rule (chessr/wider.py); the moves and chances of a board where a thought has started are kept in the order of what the glance at the boards after them says."""
 
-    def __init__(self, bs, tops, logp, look, room, see=see):
+    def __init__(self, bs, tops, logp, look, room, see=see, glance=0.0):
         n, K = logp.shape
         self.bs, self.look, self.K, self.see, self.ours = bs, look, K, see, {}                       # ours: (position, thought, reply) -> how to get there
+        self.glance, self.seen = glance, {}                                                           # seen: (position, board) -> what the glance said of its six moves, in their new order
         shapes = {"w1": (3,), "e1": (3,), "q1": (3, SIX), "w2": (3, 3), "e2": (3, 3), "p2": (3, 3, SIX)}
         self.x = {"v0": np.full((n, K), np.nan), "d0": np.full((n, K), np.nan), "p0": np.full((n, K, SIX), np.nan), "logp": logp, "at": np.full((n, room), -1), "way": np.zeros((n, room), int)}
         self.x |= {k: np.full((n, room, *s), np.nan) for k, s in shapes.items()}
@@ -116,9 +118,16 @@ class Recorder:
         self.rec = Record(self.x, self.more)
 
     def more(self, rows, slots, boards, ways):
-        x, nodes = self.x, [(i, k, w, *self.last[i, b]) for i, k, b, w in zip(rows.tolist(), slots.tolist(), boards.tolist(), ways.tolist())]
+        x = self.x
+        if self.glance:
+            self.look_around([(i, b) for i, b, w in zip(rows.tolist(), boards.tolist(), ways.tolist()) if w == 0])
+        nodes = [(i, k, w, *self.last[i, b]) for i, k, b, w in zip(rows.tolist(), slots.tolist(), boards.tolist(), ways.tolist())]
         todo = [(i, k, r, (*path, m), w) for i, k, w, path, first in nodes for r, m in enumerate(first[3 * (w == 1):][:3])]
-        v, d, q, first = self.see(self.bs, [(t[0], t[3]) for t in todo], True, self.look)
+        if self.glance:
+            had = [self.seen[i, b][3 * (w == 1) + r] for i, b, w in zip(rows.tolist(), boards.tolist(), ways.tolist()) for r in range(len(self.last[i, b][1][3 * (w == 1):][:3]))]
+            v, d, q, first = (np.array([h[j] for h in had]) if j < 3 else [h[j] for h in had] for j in range(4))
+        else:
+            v, d, q, first = self.see(self.bs, [(t[0], t[3]) for t in todo], True, self.look)
         self.ours |= {t[:3]: t[3] for t in todo}
         at = tuple(np.array([t[:3] for t in todo]).T)
         x["w1"][at], x["e1"][at], x["q1"][at] = v, d, q
@@ -129,6 +138,22 @@ class Recorder:
         at = tuple(np.array([t[:4] for t in todo]).T)
         x["w2"][at], x["e2"][at], x["p2"][at] = v, d, p
         self.last |= {(i, self.K + NINE * k + 3 * r + a): (path, f) for (i, k, r, a, path), f in zip(todo, first)}
+
+
+    def look_around(self, nodes):
+        """A glance at the boards after the six likeliest moves of the opponent at these boards (position, board); the moves that look best for them come first from now on."""
+        todo = [(i, b, (*self.last[i, b][0], m)) for i, b in nodes for m in self.last[i, b][1]]
+        v, d, q, first = self.see(self.bs, [(i, path) for i, _, path in todo], True, self.look)
+        s = 0
+        for i, b in nodes:
+            path, moves = self.last[i, b]
+            k = len(moves)
+            p = self.x["p0"][i, b] if b < self.K else self.x["p2"][(i, *np.unravel_index(b - self.K, (self.x["p2"].shape[1], 3, 3)))]           # a view: what is written here stays
+            order = np.argsort(v[s:s + k] - self.glance * p[:k], kind="stable")
+            p[:k] = p[:k][order]
+            self.last[i, b] = path, [moves[j] for j in order]
+            self.seen[i, b] = [(v[s + j], d[s + j], q[s + j], first[s + j]) for j in order]
+            s += k
 
 
 def block(d, mine, look, candidates=0) -> dict:

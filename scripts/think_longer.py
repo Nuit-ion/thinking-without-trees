@@ -79,7 +79,7 @@ def think(a):
         if s and t - t0 + 1.15 * longest > 60 * a.until:
             print(f"[{(t - t0) / 60:.1f} min] time is over: {s:,} of {len(mine):,} positions", flush=True)
             break
-        r, about = recorder(tokens[i], look, max(rule.candidates, 4), wider.DREAM + rule.each * a.rounds, [moves[k] for k in i.tolist()] if a.same_moves else None)
+        r, about = recorder(tokens[i], look, max(rule.candidates, 4), wider.DREAM + rule.each * a.rounds, [moves[k] for k in i.tolist()] if a.same_moves else None, glance=rule.glance)
         worth, boards, left = think_on(r, rule, a.rounds)
         most = int((r.x["at"] >= 0).sum(1).max())
         kept = {k: v[:, :most] if k in ("at", "way", "w1", "e1", "q1", "w2", "e2", "p2") else v for k, v in r.x.items()}

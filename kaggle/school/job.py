@@ -162,6 +162,11 @@ PLANS = {
                                                          *more, minutes=minutes)]} for name, judge in (("wide", WIDE), ("more", MORE)) for small, where, more, minutes in (
         ("", {"needs": "Cuda"}, ["--price", 0.02, "--processes", 4, "--precision", "mixed_float16", "--batch", 256, "--until", 50], 60),
         ("-small", {"env": {"JAX_PLATFORMS": "cpu"}}, ["--price", 0.1, "--processes", 2, "--n", 12, "--block", 6, "--rounds", 20], 80))},
+    # a glance at six replies before a thought goes on with three: the same positions as in the plans below, at a quarter of the price, so that other numbers can be tried on the record. On the cards, or on free processors
+    "glance": {"needs": "Cuda", "steps": [step("think_longer.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", NEW, "--think", f"{root}/configs/second_glance.json", "--run", "glance", "--price", 0.25, "--rounds", 24,
+                                               "--processes", 4, "--precision", "mixed_float16", "--batch", 256, "--until", 35, minutes=45)]},
+    **{f"glance-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("think_longer.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", NEW, "--think", f"{root}/configs/second_glance.json", "--run", "glance",
+                                                                       "--price", 0.25, "--rounds", 24, "--share", f"{k}/2", "--block", 64, "--batch", 64, "--until", 570, minutes=585)]} for k in range(2)},
     # and what is left after thinking much longer (the plans below, with a thought at a fiftieth of its price)?
     **{f"longer-why-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--judge", NEW, "--think", f"{root}/configs/second.json",
                                                                            "--longer", f"{data}/runs/longer", "--price", 0.02, "--rounds", 60, "--n", 300, "--skip", 300 * k, "--run", f"longer_why_{k}", minutes=300)]} for k in range(2)},
