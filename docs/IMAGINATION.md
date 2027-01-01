@@ -2052,6 +2052,10 @@ looks at the boards after their six likeliest replies and goes on with the three
 - On the same record, without a claim: whether replies that look much worse than the best one after the glance need our answers at all.
 - If it is less, the plain three stay.
 
+    python scripts/think_longer.py read --labels data/runs/eight_labels --run glance --replay configs/second_glance.json --against longer,configs/second.json --try theirs=0,0.5,1,1.5
+
+The line `AS MANY BOARDS` decides. Tried on the old recording against itself it says 180 boards, 0.875, and a difference of 0.000.
+
 *In the player.* The glance is built into the player's own thinking, too, behind a number in the rule that is 0 today (`glance`), so that a pass does not have to wait for it. The dream itself begins with it: 12 more boards for its first four thoughts. With made-up networks the player thinks exactly as the recorder does.
 
 ### More practice of the same kind? (2027-01-01, a look at the first wide night, nothing is trained)
@@ -2072,3 +2076,38 @@ planner has learned on, but the two were never compared again. And it costs noth
 
 - Whole interval above 0: the planner stays on top. It has learned with the short dream; a lesson from wins with the new way of thinking is then worth a night on the graphics cards.
 - 0 inside the interval, or worse: the rule plays alone, because it is simpler, and the hours go to the network.
+
+**If it passes: a lesson from wins with the new way of thinking** (plans `second-wins`, `-four`, `-glance`, `-long`, `configs/second_wins.json`). Five hours on both cards, from today's planner on, with games in which it thinks in the new way: half of them against itself, half against Stockfish 19 with 1,000 to
+30,000 nodes. In the last lesson from wins most of what was learned came early: its practice rating rose from about 745 to 850 in the first 18 of 42 rounds and to 865 by the end, so five hours may be enough although games with the new way of thinking take longer. Right after it, in the same job, 1,000 games of the new
+planner against today's, both thinking in the new way. Whole interval above 0: the new one plays. Otherwise today's stays.
+
+### What the cards do with their time (2027-01-01, the plan of a measurement, written before its numbers are there)
+
+**Why.** The wide network has four times as many weights, and a dream with it takes only a tenth longer (40 instead of 44 positions a second on two T4). So where does the time go? If most of it went into something useless, games could be several times as fast, and every mark and match would cost a fraction of the free hours.
+
+**The arithmetic, before any measurement.** 44 positions of 53 boards on two cards are about 840 microseconds a board and card. A block of width 256 takes about 23 microseconds a board when it runs alone, a wide one about 37; only about 7 of the 23 are matrix products, the rest is traffic between the chip and its
+memory. A board goes through about 27 blocks: 4 to play the move, 2 to see what is allowed, 1 to read the position, 10 of the judge, 10 of the older judge, which the planner reads. That makes 620, and the planner's own layers about a fifth on top. So little is left to be explained, and the hope of several times the speed
+does not survive this. What could be gained by hand is about a third, by this estimate. Without the planner 17 blocks are enough.
+
+**The measurement** (`scripts/where_time_goes.py`, plan `where`, a quarter of an hour on the cards): every part of the player compiled alone, whole dreams and thinking on as in a match, and the same under JAX's profiler, which names the kernels that take the most time and the place in the program they come from.
+
+**How it will be read.** A part is worth work if it takes at least a tenth of the time and the account shows how to make it cheaper. A change goes into the player only if the moves stay the same and matches become at least a fifth faster. If nothing of the kind shows, the player stays as it is, and the question is closed.
+
+### How large the steps should be (2027-01-01, a change of the coming TPU nights, written before their numbers are there)
+
+A lesson's steps start large and end small, like a cosine, every night anew. The courses of both nights, by the error between the moves on positions kept back:
+
+| part of the night | 0 | 1/8 | 1/4 | 3/8 | 1/2 | 5/8 | 3/4 | 7/8 | end |
+|---|---|---|---|---|---|---|---|---|---|
+| size of a step, as a share of the largest | 0 | 0.96 | 0.85 | 0.69 | 0.50 | 0.31 | 0.15 | 0.04 | 0 |
+| step 8's night, width 256 | 0.0630 | 0.0619 | 0.0604 | 0.0586 | 0.0574 | 0.0565 | 0.0558 | 0.0555 | 0.0553 |
+| the first wide night | 0.0550 | 0.0556 | 0.0553 | 0.0541 | 0.0530 | 0.0525 | 0.0517 | 0.0514 | 0.0513 |
+
+The last quarter of a night brings 0.0004 to 0.0005, and the next one begins by losing what the small steps had gained. [Hägele and others](https://arxiv.org/abs/2405.18392) found for language models that steps that stay level and become small only in the last fifth end as well as a cosine, at about half its largest step,
+and then a lesson can be made longer afterwards without losing anything. Over two or three nights that should be worth a little, by my estimate less than 1% of the error.
+
+What the table cannot say is how large a level step should be: while the steps are large, the weights jitter, and the jitter hides how far the lesson has come. An average of the weights over the last part of the way does not jitter ([Karras and others](https://arxiv.org/abs/2312.02696),
+[Morales-Brotons and others](https://arxiv.org/abs/2411.18704)). So from now on two such averages run beside the lesson (`--averages 0.1,0.05` in `scripts/school.py`), which knows nothing of them. They are graded at every check, and the best of the three networks is kept.
+
+**How it will be read.** The third night's steps are as large as they were when the second night's average fell fastest, they stay level for four fifths of the night and then fall in a straight line to nothing (`--hold 0.8`). The weights from just before the fall are kept for a fourth night. If the averages show nothing
+clear, the third night is a cosine with a largest step of 1.2e-4, as planned.
