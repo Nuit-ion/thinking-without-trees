@@ -2003,3 +2003,13 @@ a board is how the same move (same side, same squares) has done on the other boa
   0.03 less given away with the same boards, on openings kept back), and then the player's mark.
 - Values are corrected in the same way only if that takes at least 3% of the squared error away, the whole interval above 0.
 - If neither, a dream's lines have nothing to tell each other that this network does not know already, and this is closed.
+
+**What the measurement says** (2027-01-01; 3,456 dreams, 185 boards each, the last five minutes of the week's graphics cards). *No: the lines of a dream have nothing to tell each other that helps the choice.*
+
+- *The missing moves* had done well on some other board in 49% of the cases (one of the fourth to sixth likeliest, or not among the six at all), the other likely moves on the same boards in 32%. That is one and a half times as often, not twice, and compared with moves of the same chance it is no more often at all (50%).
+- *Six moves pictured:* the echo does tell something. The best of the six gets a log chance 0.037 higher [0.026, 0.050]. But it stands among the first three in 79.8% of the cases instead of 78.1%, so hardly any second look would be saved. By the rule above, which asks for both, moves get no echo.
+- *Values* looked promising at first: the network is off by the same way on boards after the same move, and taking that away leaves 80% of the squared error [75, 85]. Part of it is a mere constant and the lean of the whole dream. Beyond these it is 5% [3, 7] on boards after our moves and 11% [7, 15] on boards after theirs, still more than the 3% asked for.
+- *But the choice does not get better.* On the 3,250 dreams drawn by lot, with Stockfish's values for the candidates: if the ends of the lines are corrected by 0.3, 0.6 or 1 times the error found elsewhere after the same move, the player gives away 0.002, 0.006 and 0.028 *more*, and the squared error between the
+  candidates changes by less than a percent (0.2% less, the same, 1.2% more). An error that comes with the same move in every line is there for all candidates, and cancels out when they are compared.
+- *The same board twice.* Another order of moves often leads to the same position, and chess programs gain much by recognising it. Here it is 8% of the boards after our moves, and only 1.5 boards a dream stand at the end of one line while the player has thought about them in another. If they share what was found out, 0.003 less is
+  given away [-0.004, 0.011]. Not worth building.
