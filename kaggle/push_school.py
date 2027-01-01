@@ -65,6 +65,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{f"wider-{p}": ("gpu", limit, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts", ME + "wins"]}) for p, limit in (("narrow", 70), ("wide", 85))},
     "eight": ("gpu", 40, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}), "eight-small": ("cpu", 60, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}),
     **{f"eight-labels-{k}": ("cpu", 170, {"sets": [OLD], "from": [ME + "eight"]}) for k in range(2)},
+    **{f"eight-why-{k}": ("cpu", 110, {"sets": [OLD], "from": [ME + x for x in ("lesson", "eight", "eight-labels-0", "eight-labels-1")]}) for k in range(2)},
+    **{f"decisive-{k}": ("cpu", 120, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}) for k in range(2)},
     **{f"eight-lab-{k}": ("cpu", 80, {"sets": [OLD], "from": [ME + x for x in ("eight", "eight-labels-0", "eight-labels-1", "uneven-lab-0", "uneven-lab-1")]}) for k in range(4)},
     "wide-later-small": ("cpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-small"]}),
     "wins-cards": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}),

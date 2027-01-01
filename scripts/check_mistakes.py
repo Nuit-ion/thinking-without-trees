@@ -1,6 +1,7 @@
 """Where the player that thinks on still goes wrong: what was missing? (docs/IMAGINATION.md, "Loops that doubt".) A measurement; nothing is trained.
 
     python scripts/check_mistakes.py --record data/runs/thoughts_narrow --judge data/runs/school/school.npz --think configs/think.json
+    python scripts/check_mistakes.py --record data/runs/eight_narrow --labels data/runs/eight_labels --judge data/runs/school/school.npz --think configs/second.json         the way of thinking of chessr/wider.py
 
 Takes recorded positions (scripts/record_thoughts.py) in which the rule's choice gives away more than --least, and thinks again there on real boards, so that every board has its moves. Stockfish then looks much
 longer (--nodes) at the best move and at the chosen one. Where the mistake is real, take the move the player judges worse of the two, and follow Stockfish's best play from there, asking the network about every board
@@ -8,6 +9,7 @@ on the way: from which half-move on does it see at least half of what it had mis
 
     blind         not within --deep half-moves: only a better judge helps
     not proposed  it would see it, but a move on the way there is not among the few that a dream looks at
+    second look   it is among the next three likeliest moves, which only a second thought looks at, and none did (chessr/wider.py)
     not reached   all moves on the way were proposed, but no thought went there: more thoughts, or a better sense for where to look
     outvoted      the board was in the dream, and did not count enough
 
@@ -33,10 +35,10 @@ import chess  # noqa: E402
 import numpy as np  # noqa: E402
 
 import make_practice  # noqa: E402
-from chessr import encoding as enc, paths  # noqa: E402
+from chessr import encoding as enc, paths, wider  # noqa: E402
 from chessr.thinking import FIRST, MORE, A, R, Record, loops, read_rule, score, unpacked  # noqa: E402
 
-CAUSES = ("blind", "not proposed", "not reached", "outvoted")
+CAUSES = ("blind", "not proposed", "second look", "not reached", "outvoted")
 
 
 def choices(folder, rule, rounds) -> tuple:
@@ -52,6 +54,34 @@ def choices(folder, rule, rounds) -> tuple:
             c = np.where(np.isnan(y["sf"]), -np.inf, score(st, y["logp"], rule)).argmax(1)
             out.append((y["index"], c, np.nanmax(y["sf"], 1) - y["sf"][np.arange(len(s)), c]))
     return tuple(np.concatenate(o) for o in zip(*out))
+
+
+def wider_choices(folder, labels, rule, rounds) -> tuple:
+    """The same for a record of scripts/record_wider.py with the values of scripts/label_candidates.py; also the candidates (n, K) and these values."""
+    from try_wider import labelled
+    out = []
+    for f in sorted(Path(folder).glob("wider_*.npz")):
+        with np.load(f) as z:
+            x = {k: z[k] for k in z.files}
+        i, sf = labelled(x, np.flatnonzero(x["group"] % 5 < 3), labels)
+        for s in np.split(np.arange(len(i)), range(512, len(i), 512)):
+            y = wider.fewer(wider.unpacked({k: v[i[s]] for k, v in x.items()} | {"sf": sf[s]}), rule.candidates)
+            c, lost = np.zeros(len(s), int), np.zeros(len(s))
+            for rows, st, _, m in wider.thinking(wider.Record(y), rule, rounds):
+                c[rows] = np.where(np.isnan(y["sf"][rows]), -np.inf, wider.choice(m, st, y["logp"][rows], rule)).argmax(1)
+            lost = np.nanmax(y["sf"], 1) - y["sf"][np.arange(len(s)), c]
+            out.append((y["index"], c, lost, y["moves"][:, :rule.candidates], y["sf"][:, :rule.candidates]))
+    return tuple(np.concatenate(o) for o in zip(*out))
+
+
+def pictured(rec, m) -> list:
+    """What the record calls the boards after our answers in these thoughts, position by position (chessr/wider.py, `thinking`)."""
+    row, names = np.arange(rec.n)[:, None], np.tile(np.arange(rec.K), (rec.n, 1))
+    for t in range(m.at.shape[1]):
+        at, way = m.at[:, t:t + 1], m.way[:, t:t + 1]
+        k = rec.known(np.where(at >= 0, names[row, np.maximum(at, 0)], -1), way)
+        names = np.concatenate([names, np.where(k >= 0, rec.K + wider.NINE * k + np.arange(wider.NINE), -1)], 1)
+    return names
 
 
 def _look(job):
@@ -71,11 +101,13 @@ def lines_of(boards):
 
 def main():
     import record_thoughts as rt
+    import record_wider as rw
     from test_deeper import numbers
     ap = argparse.ArgumentParser()
     ap.add_argument("--record", required=True)
     ap.add_argument("--judge", required=True)
     ap.add_argument("--think", required=True)
+    ap.add_argument("--labels", default="", help="the record is one of scripts/record_wider.py with all its candidates valued (scripts/label_candidates.py), and the rule one of chessr/wider.py")
     ap.add_argument("--run", default="mistakes")
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
@@ -88,38 +120,51 @@ def main():
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
-    t0, (rule, rounds) = time.time(), read_rule(a.think)
+    t0, (rule, rounds) = time.time(), (wider.read_rule if a.labels else read_rule)(a.think)
 
     def say(*x):
         print(f"[{(time.time() - t0) / 60:.1f} min]", *x, flush=True)
-    index, _, lost = choices(a.record, rule, rounds)
+    index, _, lost, *known = wider_choices(a.record, a.labels, rule, rounds) if a.labels else choices(a.record, rule, rounds)
     wrong = np.flatnonzero(lost > a.least)
     say(f"{len(lost):,} recorded positions; the thinking player gives away {100 * lost.mean():.3f} per 100 moves, {100 * lost[wrong].sum() / lost.sum():.0f}% of it in the {len(wrong):,} positions where it loses more than {a.least}")
     mine = np.sort(np.random.default_rng(3).permutation(index[wrong])[a.skip:a.skip + a.n])
     with np.load(Path(a.record) / "positions.npz") as z:
         d = {k: z[k] for k in z.files}
+    if known:                                                         # the network's likeliest moves and what they are worth, instead of the four of the practice
+        place = {int(i): j for j, i in enumerate(index)}
+        d["moves"], d["sf"] = ({i: x[place[i]] for i in mine.tolist()} for x in known)
 
     # think again, on real boards
-    look = rt.looker(a)
+    look = (rw if a.labels else rt).looker(a)
     bs = [enc.decode_board(t) for t in d["tokens"][mine]]
     legal = [list(b.legal_moves) for b in bs]
     ids = [numbers(b, ms) for b, ms in zip(bs, legal)]
     lp, tops = look(d["tokens"][mine], ids, whole=True)[4], []
-    logp, sf = np.full((len(bs), 4), -np.inf), np.full((len(bs), 4), np.nan)
+    K = rule.candidates if a.labels else 4
+    logp, sf = np.full((len(bs), K), -np.inf), np.full((len(bs), K), np.nan)
     for j, (i, ms, k, p) in enumerate(zip(mine, legal, ids, lp)):
         by = {int(x): (m, y) for x, m, y in zip(k, ms, p)}
         four = [(by[int(x)], v) for x, v in zip(d["moves"][i], d["sf"][i]) if x >= 0]
         tops.append([m for (m, _), _ in four])
         logp[j, :len(four)], sf[j, :len(four)] = [y for (_, y), _ in four], [v for _, v in four]
-    r = rt.Recorder(bs, tops, logp, look)
-    *_, (s, boards) = loops(r.rec, rule, rounds)
     rows = np.arange(len(bs))
-    chosen, best = np.where(np.isnan(sf), -np.inf, score(s, logp, rule)).argmax(1), np.nanargmax(sf, 1)
+    if a.labels:
+        r = rw.Recorder(bs, tops, logp, look, wider.DREAM + rule.each * rounds)
+        *_, (s, boards, m) = wider.loops(r.rec, rule, rounds)
+        worth, chosen = s.last[:, :K], np.where(np.isnan(sf), -np.inf, wider.choice(m, s, logp, rule)).argmax(1)
+    else:
+        r = rt.Recorder(bs, tops, logp, look)
+        *_, (s, boards) = loops(r.rec, rule, rounds)
+        worth, chosen = s.worth, np.where(np.isnan(sf), -np.inf, score(s, logp, rule)).argmax(1)
+    best = np.nanargmax(sf, 1)
     say(f"thought again in {len(bs)} of them, {boards.mean():.0f} boards each; the choice still differs from the best move in {100 * (chosen != best).mean():.0f}%")
     dreamt = [set() for _ in bs]                                      # every board of the dream, as the moves that lead there
-    used = [FIRST + MORE * k + A * x + y for k in range(r.x["at"].shape[1]) for x in range(rule.replies) for y in range(rule.answers)]
+    if a.labels:
+        used = pictured(r.rec, m).tolist()
+    else:
+        used = [[*range(FIRST), *(FIRST + MORE * k + A * x + y for k in range(r.x["at"].shape[1]) for x in range(rule.replies) for y in range(rule.answers))]] * len(bs)
     for i in rows:
-        for b in (*range(FIRST), *used):
+        for b in used[i]:
             path = r.last.get((i, b), ((), ()))[0]
             dreamt[i] |= {path[:n] for n in range(1, len(path) + 1)}
 
@@ -137,7 +182,7 @@ def main():
     # follow best play from the move that is judged worse of the two
     lines, told = [], []
     for i in some[real > a.least]:
-        off = {c: s.worth[i, c] - said[i, c][0] for c in (chosen[i], best[i])}
+        off = {c: worth[i, c] - said[i, c][0] for c in (chosen[i], best[i])}
         c = max(off, key=lambda c: abs(off[c]))
         b, path = after[i, c].copy(), [tops[i][c]]
         lines.append((i, c, []))
@@ -153,7 +198,7 @@ def main():
     out = look(rt.encoded([rt.facts(b) for b, _ in told]), [numbers(b, ms) for b, ms in told], whole=True)
     got, seen_at, whose, kept = defaultdict(list), [], defaultdict(float), []
     for i, c, boards in lines:
-        truth, thought = said[i, c][0], s.worth[i, c]
+        truth, thought = said[i, c][0], worth[i, c]
         loss, need = said[i, best[i]][0] - said[i, chosen[i]][0], abs(thought - truth) / 2
         v = np.array([out[0][n] if k % 2 else 1 - out[0][n] for k, (n, _) in enumerate(boards)])     # the first board is the opponent's to move
         good = np.abs(v - truth) <= need
@@ -173,8 +218,11 @@ def main():
                 b, ms = told[n]
                 p = out[4][n][:len(ms)]
                 rank = int((p > p[ms.index(path[-1])]).sum())
-                wide = (R if len(path) == 2 else A) if len(path) <= 3 else rule.replies if len(path) % 2 == 0 else rule.answers
-                cause = "not proposed" if rank >= wide else "not reached"
+                if a.labels:
+                    cause = "not proposed" if rank >= rw.SIX else "second look" if rank >= rw.SIX // 2 else "not reached"
+                else:
+                    wide = (R if len(path) == 2 else A) if len(path) <= 3 else rule.replies if len(path) % 2 == 0 else rule.answers
+                    cause = "not proposed" if rank >= wide else "not reached"
                 m = path[-1]
                 kept[-1] |= {"missing": m.uci(), "half-move": len(path), "whose": "theirs" if len(path) % 2 == 0 else "ours", "rank": rank + 1, "chance": float(np.exp(p[ms.index(m)])), "moves": len(ms),
                              "chances": np.sort(np.exp(p))[::-1][:12].round(4).tolist(), "takes": b.is_capture(m), "check": b.gives_check(m), "promotes": m.promotion is not None, "in check": b.is_check()}

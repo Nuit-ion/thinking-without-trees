@@ -1777,3 +1777,16 @@ the TPU machine's chips are the limit, not its processors, so that costs nothing
 - *So the pupil does not repeat its teacher's mistakes because it has learned them.* Both find the same positions hard: what takes more than 5,000 nodes to see is what one look does not see either, whoever the teacher was.
 - The 0.08% are real and far below the 0.5% asked for. **The second night of step 9 stays as it is:** 5,000 nodes, and three times as many positions for it. I also call off the trial with the two pupils (it has been rehearsed and works, `teacher-small`): a lesson of 20 million boards could not show a difference
   of this size, and five hours on the graphics cards have better uses. What limits the network is how much it sees at one look, that is its size and its practice, and what limits the player is which moves it thinks about: the section before this one.
+
+### Practise what decides (2027-01-01, a measurement, nothing is trained; written before the numbers are there)
+
+**Why.** Nothing is lost any more because a move was not considered: with eight candidates, 99.6% of what the player still gives away are moves it did think about and judged wrongly. So the network's eye is the limit. It has practised on boards picked by lot: the four likeliest moves of a position,
+three replies to one of them, three answers to one of those. But the boards that decide a dream are not picked by lot. The player looks for the best, so it is drawn to boards where the network errs in its favour, and they lie deeper, five or seven half-moves from the position and not three.
+If the network is worse there than where it practises, its practice should move there. It is an old lesson of computer chess: the boards of a search look different from the boards of games, and a program that learned from all boards of its search became far stronger than the same program
+that learned from the board it stood at (2,157 against 1,362 points in their own tournament, [Veness and others 2009](https://papers.nips.cc/paper/3722-bootstrapping-from-game-tree-search)).
+
+**The measurement** (`scripts/check_decisive.py`, plans `decisive-0` and `-1`, a free processor). The player thinks in 1,600 positions of the openings to try on, on real boards, with the new rule. Stockfish values, with 50,000 nodes each, three kinds of boards: those the lesson would have taken from the position
+(*practice*), those that count most for the two best candidates (*decisive*), and last boards of the same dream drawn by lot (*any*). Three questions: how far is the network off there, does it lean to one side, and does it know (its own doubt)?
+
+**How it will be read.** If its error on the decisive boards is at least a tenth larger than on practice boards of the same depth, or if it is a tenth larger than its doubt there while on the practice boards it is not, then a lesson with such boards is worth a trial on the graphics cards. If the network is as good
+there as where it practises, the practice is the right one and it simply needs more of it, and a larger network.

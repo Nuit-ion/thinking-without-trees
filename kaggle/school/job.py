@@ -136,6 +136,12 @@ PLANS = {
     **{f"eight-lab-{k}": {"steps": [step("try_wider.py", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--candidates", (8, 4)[k % 2], "--workers", 4, "--search", 50, "--seed", 20 + k // 2,
                                          "--rounds", 12, "--boards", 150, "--today", f"{root}/configs/second.json", "--start", ",".join(f"{data}/runs/uneven_lab_{i}/found.json" for i in range(2)),
                                          "--out", f"{data}/runs/eight_lab_{k}/found.json", minutes=70)]} for k in range(4)},
+    # with the rule that came out of it: why does the player still go wrong? Two parts, other positions in each
+    **{f"eight-why-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--judge", NEW, "--think", f"{root}/configs/second.json",
+                                                                          "--n", 300, "--skip", 300 * k, "--run", f"eight_why_{k}", minutes=100)]} for k in range(2)},
+    # is the network worse on the boards that decide its dreams than on those it practises on?
+    **{f"decisive-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_decisive.py", "--record", f"{data}/runs/eight_narrow", "--judge", NEW, "--think", f"{root}/configs/second.json",
+                                                                         "--n", 800, "--skip", 800 * k, minutes=110)]} for k in range(2)},
     "eight-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [
         step("record_wider.py", "--judge", NEW, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--candidates", 8, "--run", "eight_narrow", "--share", "0/800", "--workers", 2, "--batch", 64, "--block", 8, minutes=45),
         step("label_candidates.py", f"{data}/runs/eight_narrow", "--run", "eight_labels", minutes=55)]},
