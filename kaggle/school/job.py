@@ -134,7 +134,7 @@ PLANS = {
     **{f"eight-labels-{k}": {"steps": [step("label_candidates.py", f"{data}/runs/eight_narrow", "--run", "eight_labels", "--share", f"{k}/2", "--until", 150, minutes=165)]} for k in range(2)},
     # rules for eight candidates and for four, looked for on the same dreams, with the same boards, starting from the same rules; two searches each
     **{f"eight-lab-{k}": {"steps": [step("try_wider.py", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--candidates", (8, 4)[k % 2], "--workers", 4, "--search", 50, "--seed", 20 + k // 2,
-                                         "--rounds", 12, "--boards", 150, "--today", f"{root}/configs/second.json", "--start", ",".join(f"{data}/runs/uneven_lab_{i}/found.json" for i in range(2)),
+                                         "--rounds", 12, "--boards", 150, "--today", f"{root}/configs/second_four.json", "--start", ",".join(f"{data}/runs/uneven_lab_{i}/found.json" for i in range(2)),
                                          "--out", f"{data}/runs/eight_lab_{k}/found.json", minutes=70)]} for k in range(4)},
     # with the rule that came out of it: why does the player still go wrong? Two parts, other positions in each
     **{f"eight-why-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--judge", NEW, "--think", f"{root}/configs/second.json",
@@ -153,6 +153,9 @@ PLANS = {
                                           "--start", ",".join(f"{data}/runs/second_lab_{i}/found.json" for i in ((0, 1), (2,))[k]), "--out", f"{data}/runs/uneven_lab_{k}/found.json", minutes=70)]} for k in range(2)},
     # second thoughts, and thinking longer where it matters: the rule that the lab has found (configs/second.json) in the player itself, against today's way of thinking on
     "second-mark": {"needs": "Cuda", "steps": [step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)]},
+    # the same with four candidates instead of eight: the one of the two that gives away less goes into the match
+    "second-mark-four": {"needs": "Cuda", "steps": [step("test_school.py", *(x.replace("second.json", "second_four.json").replace("second_mark", "second_mark_four") if isinstance(x, str) else x for x in SECOND_THOUGHTS),
+                                                         "--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)]},
     "second-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
     # can the network learn to propose the moves it misses? Only copies of its last layer learn; then Stockfish says, on a free processor, what the moves are worth that they propose

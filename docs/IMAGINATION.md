@@ -1732,6 +1732,21 @@ four of them and one that knows all.
 **How it will be read.** The rules for both are searched for on the openings to try on, with the same 150 boards on average. Eight candidates go into the player if they give away less on the openings kept back, looked at once, with the whole interval above 0. Then the mark in the player and the match of
 the section before this one are played with everything together: thinking longer where it matters, second thoughts and eight candidates against today's best player.
 
+**The result** (2027-01-01). On the openings to try on, two searches of 50 minutes for each side agree with each other: with the same 150 boards, four candidates give away 0.958 and 0.958 per 100 moves, eight 0.885 and 0.884. Then the one look at the openings kept back (5,708 positions, 300 openings):
+
+| who | boards a move | gives away per 100 moves |
+|---|---|---|
+| four candidates, the best rule found on these dreams | 160 | 0.982 |
+| four candidates, the rule confirmed in the section before the last (`configs/second_four.json`) | 153 | 0.975 |
+| eight candidates | 152 | 0.943 |
+| **eight candidates, a thought at half the price** (`configs/second.json`) | 179 | **0.910** |
+
+- *By the letter of my rule, eight candidates have missed the mark by a hair:* with the same boards they give away 0.038 less, but the interval is [-0.003, +0.080].
+- *The rule that was meant for the player does better.* I had chosen the lower price before this look, on the openings to try on, because there eight candidates gained from a few more boards, up to about 180, and four did not (0.957 with 157 boards, 0.962 with 178). It gives away 0.065 less than the
+  confirmed rule for four [0.021, 0.109] and 0.072 less than the other one [0.033, 0.111], and it still needs 13% fewer boards than today's player (206).
+- *So the player itself decides.* Both rules go through the mark, each against today's 16 thoughts everywhere, on the same 12,000 positions that no rule was made with (plans `second-mark` and `second-mark-four`). The one that gives away less there goes into the match, if it passes.
+- Where the eight-candidate player still loses, 99.6% of the loss are moves that it did think about and judged wrongly. From here on the network's eye is the limit, no longer the choice of what to think about.
+
 ### The pupil has caught up with its teacher (2027-01-01, a measurement, and a plan written before its numbers are there)
 
 **The measurement.** The network has learned what a board is worth from Stockfish's answers, and more than half of its lesson, the boards that tempt it, was answered with 5,000 nodes. In step 8 that was the right choice: such answers were far better than the network's own, and there were 3.6 times as
@@ -1785,8 +1800,16 @@ three replies to one of them, three answers to one of those. But the boards that
 If the network is worse there than where it practises, its practice should move there. It is an old lesson of computer chess: the boards of a search look different from the boards of games, and a program that learned from all boards of its search became far stronger than the same program
 that learned from the board it stood at (2,157 against 1,362 points in their own tournament, [Veness and others 2009](https://papers.nips.cc/paper/3722-bootstrapping-from-game-tree-search)).
 
+**Not a question of the kind of board.** Before that, a look at the 81,779 boards after the network's eight likeliest moves, which Stockfish has valued with 100,000 nodes: checks, captures, pieces that hang, threats, passed pawns, kings under attack, few pieces or many, queens on the board or not. The network
+errs by 7.4 win chances of 100 on average, by 4 to 10 on any of these kinds, and everywhere it knows: its error is between 0.9 and 1.1 times its own doubt on nearly all of them. No kind of board stands out that it would have to learn.
+Nor is it how the player weighs what it has pictured: a small network that reads thirty numbers about each candidate of a finished dream (its worth after every few thoughts, how many thoughts it got, how much its last boards count, how far apart they are, how doubtful) and learns from Stockfish what the rule got
+wrong finds nothing. The error between the moves is 0.0424 instead of 0.0425 on openings it has not seen, and it chooses no better. What is left to ask is *where in a dream* the boards lie, and how they got there.
+
 **The measurement** (`scripts/check_decisive.py`, plans `decisive-0` and `-1`, a free processor). The player thinks in 1,600 positions of the openings to try on, on real boards, with the new rule. Stockfish values, with 50,000 nodes each, three kinds of boards: those the lesson would have taken from the position
 (*practice*), those that count most for the two best candidates (*decisive*), and last boards of the same dream drawn by lot (*any*). Three questions: how far is the network off there, does it lean to one side, and does it know (its own doubt)?
+
+**What the recordings say already** (the network's doubt is in them, Stockfish's values are not): on the boards of the lesson the network expects to be off by 7.4 to 7.7 of 100, on those that count most in the finished dream by 6.6. That is what thinking is for: the thoughts go where there is doubt, and what
+decides in the end are boards it is surer about. If it is right to be sure there, the practice is the right one. But those are also the boards that looked best to somebody, and whoever picks the best of many picks its own mistakes as well; only Stockfish can tell.
 
 **How it will be read.** If its error on the decisive boards is at least a tenth larger than on practice boards of the same depth, or if it is a tenth larger than its doubt there while on the practice boards it is not, then a lesson with such boards is worth a trial on the graphics cards. If the network is as good
 there as where it practises, the practice is the right one and it simply needs more of it, and a larger network.

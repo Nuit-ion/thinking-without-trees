@@ -52,7 +52,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "more-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),                    # the same after the second night
     "more-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),
     **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards"]}) for p, m, limit in (("think-mark", "gpu", 160), ("think-match", "gpu", 240), ("think-stockfish", "gpu", 120), ("think-small", "cpu", 120),
-                                                                                                                                ("second-mark", "gpu", 120), ("second-small", "cpu", 110), ("second-match", "gpu", 240), ("second-match-small", "cpu", 120),
+                                                                                                                                ("second-mark", "gpu", 120), ("second-mark-four", "gpu", 120), ("second-small", "cpu", 110), ("second-match", "gpu", 240), ("second-match-small", "cpu", 120),
                                                                                                                                 ("think-plain", "gpu", 240), ("think-plain-small", "cpu", 110), ("think-plain-0", "gpu", 140), ("think-plain-1", "gpu", 140))},
     **{p: ("cpu", 110, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}) for p in ("mistakes", "mistakes-400", "mistakes-800")},
     **{p: ("cpu", 185, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}) for p in ("finer-0", "finer-1")},

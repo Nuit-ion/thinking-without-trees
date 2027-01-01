@@ -1,0 +1,18 @@
+{
+ "rule": {
+  "own": 0.128,
+  "soft": 0.0175,
+  "prior": 0.191,
+  "trust": 0.00378,
+  "each": 4,
+  "doubt": 1.73,
+  "least": 0.00972,
+  "theirs": 0.639,
+  "ours": 0.385,
+  "share": 0.859,
+  "enough": 0.000754,
+  "candidates": 4
+ },
+ "rounds": 12,
+ "note": "Thinking longer where it matters, with four candidates (docs/IMAGINATION.md). Confirmed in the lab on openings kept back, 2027-01-01: 0.067 less given away per 100 moves [0.028, 0.105] than today's 16 thoughts everywhere, with 146 boards instead of 205."
+}
