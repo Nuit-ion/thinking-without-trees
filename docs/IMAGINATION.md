@@ -1866,3 +1866,32 @@ better than today's as well. With 177 boards the new numbers bring nothing, and 
 So the rule gets a last word of its own (`Rule.end` in `chessr/wider.py`): the old numbers say where to think, the new ones weigh all of it when the thinking is over. Twice the boards and the last word together are worth 0.043 on the openings to try on and 0.082 on those kept back. That much is clear before the
 long run: longer thinking does pay, the question is how far. The long run is read twice, as it was thought and with the last word of `configs/second_many.json`, whose numbers are fixed now; the better of the two tables counts, by the rule above, and Saturday's mark on positions that none of this has seen decides
 in any case.
+
+### Two minds (2027-01-01, the plan, written before its numbers are there)
+
+**Where the idea comes from.** What one network can see is used up after about 180 boards. On the recordings nothing that only uses the same network helps any more: not twenty other ways of weighing one and the same tree of thoughts, averaged (0.876 given away instead of 0.871); not two trees led by
+different rules (0.874 to 0.892); not a fairer question for where to think, what a whole *series* of thoughts could change instead of a single one (0.5917 and 0.5921 with the same boards). Its mistakes show on all the boards of a line alike, so more of them do not cancel out.
+
+Another network makes partly other mistakes. In December I had asked step 8's network and the wide one about the same short dream, and that gained nothing. But if each of them *thinks for itself* and only their verdicts on the candidates are mixed, both together are better than the better one alone. From the
+recordings of 31 December (four candidates, 16 thoughts each, by the rule of that day):
+
+| given away per 100 moves | 9,008 positions of the openings to try on | 4,816 of those kept back |
+|---|---|---|
+| step 8's network | 0.639 | 0.704 |
+| the wide one after its first night | 0.584 | 0.652 |
+| **both: a quarter step 8's word, three quarters the wide one's** | **0.560** | **0.620** |
+| both, less than the wide one alone | 0.024 [0.003, 0.049] | 0.032 [-0.000, 0.067] |
+
+- The errors of the two agree to 0.92 on a single look, after thinking only to 0.82.
+- *There is no short cut.* If the wide network only looks at the four boards after our candidates, 0.2% of the squared error goes; with its short dream of 53 boards 4.6%; with its own thinking 15.2%. It has to think, too.
+- The wide network costs four times as much a board, so step 8's as a second mind costs a quarter more.
+
+These numbers have been looked at for several shares, and the openings kept back had been opened before for another question. So it is measured once more, with today's way of thinking.
+
+**The measurement** (`scripts/think_longer.py --same-moves`, plans `wide-thinks-0` to `-3`, four free processors, eleven hours). The wide network thinks by the rule of `configs/second.json` about the same eight candidates in the same positions in which step 8's network has just thought for long ("Much longer", above).
+
+**How it will be read.** The wide one's share is chosen on two thirds of the openings and tested on the last third, three times in turn.
+
+- If both together give away at least 0.02 less than the wide one alone, the whole interval above 0, the player gets two minds as soon as the network of the second wide night is there, and its own mark decides with that one.
+- If not, the wide network alone is the next player's eye.
+- With the same numbers: how much the wide one alone is better than step 8's now that both think in the new way, and how short the second mind's thinking may be.
