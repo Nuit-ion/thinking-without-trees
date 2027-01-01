@@ -1912,6 +1912,8 @@ in any case.
 - *It still makes the same mistakes* (`scripts/check_mistakes.py --longer`, plans `longer-why-0` and `-1`). 600 positions in which it gives away more than 0.02 after thinking for long, 635 boards each, and Stockfish's word with 1,000,000 nodes: 250 are real mistakes, in 23% of the positions its move is the better one.
   The line breaks off: 34% of what they cost (33% with 280 boards); one of the fourth to sixth likeliest moves is missing: 18% (22%); the network does not see it even at the end of the line: 24% (21%); a move that is not among the six likeliest: 18% (12%); weighed wrongly: 6% (12%). Where a line breaks off the
   network was off by 23 win chances of 100 and had expected 13, so nothing told the player to go on there. That takes a better eye.
+- *A third look would bring little.* Of the moves that are not among the six likeliest, two thirds stand in the seventh to ninth place. They cost 8% of the real loss with 280 boards and 12% with 635, but their chance is only 2% on average, a third of that of the fourth to sixth (6 to 7%), of which second looks
+  have recovered about half. So three more moves would have to be pictured at very many boards to find one of them. Not built.
 
 ### Two minds (2027-01-01, the plan, written before its numbers are there)
 
