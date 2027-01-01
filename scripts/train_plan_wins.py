@@ -31,7 +31,7 @@ import numpy as np  # noqa: E402
 
 from chessr import paths  # noqa: E402
 
-LADDER = {100: 0, 300: 151, 1000: 476, 3000: 906, 10000: 1200}
+LADDER = {100: 0, 300: 151, 1000: 476, 3000: 906, 10000: 1200, 30000: 1419}
 DEFAULTS = dict(arms={"A": [0, False, "planner/none.npz"], "C": [8, True, "planner/kept.npz"]}, rounds=1000, lessons=60_000, window=8,
                 batch=64, epochs=2, lr=1e-4, temperature=0.25, lam=0.97, clip=0.2, max_kl=0.02, critic_weight=0.25, critic_rounds=1,
                 duels=0.5, starts="rl/starts_tactics.epd", sf_scores={"300": 0.75, "1000": 0.5, "3000": 0.2, "10000": 0.08},
@@ -90,6 +90,7 @@ def main():
     ap.add_argument("--lessons", type=int, help="per round, instead of the config's")
     ap.add_argument("--rules", help="step 6b: a closer look at what is allowed on a pictured board")
     ap.add_argument("--batch", type=int, help="windows per lesson step, instead of the config's")
+    ap.add_argument("--think", help="the rule for thinking on, a file beside the config, instead of the config's")
     ap.add_argument("--max-plies", type=int, default=600, help="games longer than this are drawn (short ones for a trial)")
     ap.add_argument("--max-hours", type=float)
     ap.add_argument("--keep-every", type=int, default=0, help="also keep the planners of every so many rounds (round20_A.npz)")
@@ -97,7 +98,7 @@ def main():
     ap.add_argument("--bench", action="store_true")
     a = ap.parse_args()
     t0 = time.time()
-    cfg = {**DEFAULTS, **json.loads(Path(a.config).read_text()), **{k: getattr(a, k) for k in ("lessons", "batch") if getattr(a, k)}}
+    cfg = {**DEFAULTS, **json.loads(Path(a.config).read_text()), **{k: getattr(a, k) for k in ("lessons", "batch", "think") if getattr(a, k)}}
     run = paths.RUNS / a.run
     run.mkdir(parents=True, exist_ok=True)
     state, names = {"round": 0, "games": 0, "scores": {}, "lessons": 0}, list(cfg["arms"])

@@ -23,7 +23,6 @@ import json
 import multiprocessing as mp
 import os
 import queue
-import shutil
 import subprocess
 import sys
 import threading
@@ -269,6 +268,11 @@ def report(check: dict, win, rank) -> dict:
     return old({"value": check["value"], "over": check["over"]}, {"win": win, "rank": rank})
 
 
+def size(done: float, hold: float = 0) -> float:
+    """How large a step is, as a share of the largest, when so much of the lesson is done: it falls to nothing like a cosine, or stays as it is until `hold` and then falls in a straight line."""
+    return min(1.0, (1 - done) / (1 - hold)) if hold else 0.5 * (1 + np.cos(np.pi * done))
+
+
 def told(r: dict) -> str:
     return (f"error {r['error']:.4f}, between candidates {r['between candidates']:.4f}, replies {r['between replies']:.4f}, answers {r['between answers']:.4f}; one look gives "
             f"away {r['gives away']:.2f}; Stockfish's move among its first 4: {r['best move among 4']:.1f}%, same move {r['same move']:.1f}%")
@@ -283,9 +287,10 @@ def learn(a):
     lib, shape = Library(a, apart), [int(x) for x in a.shape.split(",")]
     import jax
 
-    from chessr.schoollearn import SchoolLearner
+    from chessr.schoollearn import Averages, SchoolLearner
     devices = len(jax.devices())
     L = SchoolLearner(a.base, a.imagination, a.start, a.rules, a.precision, related=not a.plain, between=a.between, policy=a.policy, wide=a.wide, pool=a.pool, muon=a.muon)
+    average = Averages([float(x) for x in a.averages.split(",")], L.m.same) if a.averages else None
     per_step = devices * (shape[0] * BOARDS + shape[1] * (1 + data.KIDS) + shape[2])
     say(f"{jax.devices()}: {per_step:,} boards a step, {sum(x.size for x in L.p) / 1e6:.1f} million weights learn")
 
@@ -321,7 +326,7 @@ def learn(a):
     threading.Thread(target=feed, daemon=True).start()
     ends, check, history, best, stockfish = [T0 + 60 * x for x in a.until], None, [], None, None
     recent, i, begun, checks, named, last_named, t, said, steps_said = [], 0, 0, 0, len(list(Path(a.folder).glob("grown_*.npz"))), 0.0, None, time.time(), 0
-    seen, checked, earlier = 0, 0, out / "lesson.json"
+    seen, checked, fell, earlier = 0, 0, False, out / "lesson.json"
     given = sum(len(np.load(f)["index"]) for f in Path(a.folder).glob("grown_*.npz"))                       # positions that went to Stockfish
     if Path(a.start).name == "last.npz" and earlier.exists():     # a second attempt: what was best stays until something is better, and a shorter lesson learns more slowly
         d = json.loads(earlier.read_text())
@@ -341,15 +346,28 @@ def learn(a):
             order = np.random.default_rng(3).permutation(order)[:a.n_valid]
             check = {k: v[order] for k, v in rows.items()}
         checked = i
-        r = {"step": i, "boards": seen + i * per_step, "minutes": round((time.time() - T0) / 60, 1), "done": done, "apart": L.apart(),
-             **report(check, *L.look("grade", (check["tokens"], check["moves"], check["best"]), look["grade"]))}
-        better = best is None or r["between candidates"] < best["between candidates"]
+        ways = {"as it is": L.p, **({f"average over {w:g}": p for w, p in zip(average.widths, average.all)} if average and average.taken > 1 else {})}
+        got = {}
+        for way, p in ways.items():
+            with L.being(p):
+                got[way] = report(check, *L.look("grade", (check["tokens"], check["moves"], check["best"]), look["grade"]))
+        r = {"step": i, "boards": seen + i * per_step, "minutes": round((time.time() - T0) / 60, 1), "done": done, "apart": L.apart(), **got["as it is"], **({"averages": {k: v for k, v in got.items() if k != "as it is"}} if len(got) > 1 else {})}
+        first = min(got, key=lambda way: got[way]["between candidates"])
+        better = best is None or got[first]["between candidates"] < best["between candidates"]
         history.append(r)
-        say(f"== held out, {len(check['tokens']):,} positions, after {i:,} steps: {told(r)}{'  kept' if better else ''}" + (f"  COPIES APART {r['apart']:.1e}" if r["apart"] > 1e-3 else ""))
+        say(f"== held out, {len(check['tokens']):,} positions, after {i:,} steps: {told(r)}{f'  kept ({first})' if better else ''}" + (f"  COPIES APART {r['apart']:.1e}" if r["apart"] > 1e-3 else ""))
+        for way, x in r.get("averages", {}).items():
+            say(f"   {way} of the way so far: {told(x)}")
         L.save(out / "last.npz")
         if better:
-            best = r
-            shutil.copy(out / "last.npz", out / "school.npz")
+            best = {**r, **got[first], "weights": first}
+            with L.being(ways[first]):
+                L.save(out / "school.npz")
+        if done >= 1:
+            for k, (way, p) in enumerate(ways.items()):
+                if k:
+                    with L.being(p):
+                        L.save(out / f"average_{average.widths[k - 1]:g}.npz")
         (out / "lesson.json").write_text(json.dumps({"settings": vars(a), "boards a step": per_step, "best": best, "log": history,
                                                      "shown": {k: getattr(lib, k).shown for k in ("singles", "families", "old", "new")},
                                                      "there": {k: getattr(lib, k).n for k in ("singles", "families", "old", "new")}, "read": lib.count}, indent=1))
@@ -409,7 +427,13 @@ def learn(a):
             jax.block_until_ready((L.p, b))
         now = time.time()
         done = 0.0 if t is None else min(1.0, max((i - begun) / a.steps if a.steps else 0, (now - t) / max(ends[0] - t, 1)))
-        recent.append(L.update(b, a.lr * np.minimum(1.0, (i - begun + 1 + np.arange(a.at_once)) / a.warmup) * 0.5 * (1 + np.cos(np.pi * done))))
+        if a.hold and done >= a.hold and not fell:                # the next lesson may go on from here, as if this one had not ended
+            fell = True
+            L.save(out / "level.npz")
+            say(f"the steps become smaller from now on, after {i:,}; the weights as they are: {out / 'level.npz'}")
+        recent.append(L.update(b, a.lr * np.minimum(1.0, (i - begun + 1 + np.arange(a.at_once)) / a.warmup) * size(done, a.hold)))
+        if average:
+            average.take(L.p)
         if trying:
             jax.block_until_ready((L.p, recent[-1]))
             took.append(time.time() - now)
@@ -487,7 +511,9 @@ def learn(a):
             if checked != i:                                      # it could not be graded
                 L.save(out / "last.npz")
             ends.pop(0)
-            t, begun, checks = time.time(), i, 1
+            if average:
+                average.taken = 0
+            t, begun, checks, fell = time.time(), i, 1, False
             say(f"a round is over after {i:,} steps; the next one ends {(ends[0] - T0) / 60:.0f} minutes after the job began")
     over.set()
     alive()
@@ -580,6 +606,7 @@ def main():
     ap.add_argument("--plain", action="store_true", help="without relations between squares, for comparison")
     ap.add_argument("--wide", action="store_true", help="twice as wide (step 9)")
     ap.add_argument("--muon", action="store_true", help="the matrices inside the network's blocks learn by Muon instead of AdamW, with the same learning rate")
+    ap.add_argument("--averages", default="", help="running averages of the weights beside the lesson, each over such a share of the way so far: a,b (chessr/schoollearn.py). They are graded as well, and the best of all is kept")
     ap.add_argument("--pool", type=int, default=1, help="look at so many times as many positions of practice and families as a step has room for, and learn from those the network is in doubt about")
     ap.add_argument("--glance", type=int, default=1, help="the same for the new positions that Stockfish gets")
     ap.add_argument("--portions", default="1", help="a device goes through its rows of a step in so many portions (chessr/schoollearn.py); --shape has to be divisible by it. "
@@ -606,6 +633,7 @@ def main():
     ap.add_argument("--shape", default="14,18,250", help="rows per device and step: practice (11 boards each), families (6), singles")
     ap.add_argument("--lr", type=float, default=2.8e-4)
     ap.add_argument("--warmup", type=int, default=1000)
+    ap.add_argument("--hold", type=float, default=0, help="the steps stay as large as they are until so much of the lesson is done, and then become smaller in a straight line (0: they do so from the beginning, like a cosine)")
     ap.add_argument("--between", type=float, default=60.0)
     ap.add_argument("--policy", type=float, default=1.0)
     ap.add_argument("--until", default="520", help="minutes after the job began; the learning rate falls to zero by then. Several, as in 150,516: a round of the lesson ends at "

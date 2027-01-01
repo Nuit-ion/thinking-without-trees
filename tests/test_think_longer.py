@@ -48,6 +48,7 @@ def test_a_glance_at_six_replies(record, monkeypatch):                          
                 order[b] = [moves[j] for j in o]
                 kept = r.x["p0"][i, b] if b < 8 else r.x["p2"][i, (b - 8) // 9, (b - 8) % 9 // 3, (b - 8) % 3]
                 np.testing.assert_allclose(kept[:len(o)], p[o], atol=1e-9)
+                np.testing.assert_allclose(r.x["o1"][i, k], np.r_[v[o[3:]], np.full(3 - len(o[3:]), np.nan)], atol=1e-9)       # what it thinks of the three put aside
                 others, started, looked = others + (sorted(o[:3]) != list(range(min(3, len(o))))), started + 1, looked + len(o[3:])
             second += way > 0
             replies = order[b][3 * (way == 1):][:3]
@@ -65,10 +66,13 @@ def test_a_glance_at_six_replies(record, monkeypatch):                          
     assert others > 20 and second > 5                                                                  # other moves than the three likeliest, and second looks at the rest
     *_, (s2, boards2, m2) = wider.loops(wider.Record(wider.unpacked(wider.packed(r.x | about))), rule, 12)
     assert np.array_equal(boards, boards2) and np.allclose(s.last[:, :8], s2.last[:, :8], atol=3e-3, equal_nan=True)
+    first = r.x["way"] == 0
+    assert (np.isfinite(r.x["o1"]) == np.isfinite(r.x["od"])).all() and np.isfinite(r.x["o1"][first]).any() and not np.isfinite(r.x["o1"][~first]).any()
     (folder / "glance.json").write_text(json.dumps({"rule": asdict(rule), "rounds": 12}))
     run(monkeypatch, folder, "think", "--record", folder / "eight", "--judge", "made up", "--think", folder / "glance.json", "--rounds", 12, "--price", 0.3, "--run", "glanced")
     with np.load(next((folder / "glanced").glob("long_*.npz"))) as z:
         x, asked, last, many = wider.unpacked(dict(z)), float(z["asked"]), z["worth"][-1], z["boards"][-1]
+    assert x["o1"].shape == x["w1"].shape and np.isfinite(x["o1"]).sum() == np.isfinite(x["od"]).sum() > 100
     *_, (s, boards, m) = wider.loops(wider.Record(x), replace(rule, enough=0.3 * asked), 12)
     assert np.array_equal(boards, many) and np.allclose(wider.choice(m, s, x["logp"], rule), last, atol=3e-3)
 
@@ -150,16 +154,22 @@ def test_two_ways_of_thinking_at_as_many_boards(record, monkeypatch, capsys):   
     run(monkeypatch, folder, *ask, "--run", "plain", "--replay", folder / "rule.json")
     said = capsys.readouterr().out.splitlines()
     assert "price     1" in said[2] and said[2].endswith("+0.000 [+0.000, +0.000]") and said[-1].startswith("AS MANY BOARDS") and said[-1].endswith("+0.000 [+0.000, +0.000]")        # itself: no difference
-    run(monkeypatch, folder, *ask, "--run", "glanced", "--replay", folder / "glance.json", "--try", "theirs=0,9")
+    run(monkeypatch, folder, *ask, "--run", "glanced", "--replay", folder / "glance.json", "--try", "theirs=0,9,aside=1+counts=1")
     said = capsys.readouterr().out.splitlines()
     first, same = said[0], next(s for s in said if s.startswith("AS MANY BOARDS"))
     many = int(first.split(": ")[1].split(" boards")[0])
-    assert abs(int(same.split(": ")[1].split(" boards")[0]) - many) <= 1 and "ON THE OTHER OPENINGS" in said[-1] and sum("even numbers" in s for s in said) == 3
+    assert abs(int(same.split(": ")[1].split(" boards")[0]) - many) <= 1 and "ON THE OTHER OPENINGS" in said[-1] and sum("even numbers" in s for s in said) == 4 and any(s.startswith("  aside 1 and counts 1, ") for s in said)
     # the sums by hand: every position thought through once more, both ways
     (i, sf), x = (lambda x: (labelled(x, np.arange(len(x["index"])), folder / "labels"), x))(tl.taken(folder / "plain"))
     got = {k: [tl.replayed((f, folder / "labels", [(r, rounds)], [])) for f in sorted((folder / k).glob("long_*.npz"))] for k, r in (("plain", RULE), ("glanced", glance))}
     plain, new = (np.concatenate([g[1][0, 0] for g in got[k]])[np.argsort(np.concatenate([g[4] for g in got[k]]))] for k in ("plain", "glanced"))
     assert len(plain) == len(i) and f"gives away {plain.mean():.3f}" in first and f"gives away {new.mean():.3f}; less than the old way: {(plain - new).mean():+.3f}" in said[2]
+
+
+def test_other_numbers_in_the_rule():
+    assert tl.others(RULE, "") == []
+    assert tl.others(RULE, "theirs=0,2.5,aside=1+counts=1,aside=2") == [("theirs 0", replace(RULE, theirs=0.0)), ("theirs 2.5", replace(RULE, theirs=2.5)), ("aside 1 and counts 1", replace(RULE, aside=1.0, counts=1.0)),
+                                                                       ("aside 2", replace(RULE, aside=2.0))]
 
 
 def test_half_of_the_positions_at_one_price_half_at_the_other():

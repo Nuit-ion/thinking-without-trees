@@ -84,7 +84,7 @@ def think(a):
         r, about = recorder(tokens[i], look, max(rule.candidates, 4), wider.DREAM + rule.each * a.rounds, [moves[k] for k in i.tolist()] if a.same_moves else None, glance=rule.glance)
         worth, boards, left = think_on(r, rule, a.rounds)
         most = int((r.x["at"] >= 0).sum(1).max())
-        kept = {k: v[:, :most] if k in ("at", "way", "w1", "e1", "q1", "w2", "e2", "p2") else v for k, v in r.x.items()}
+        kept = {k: v[:, :most] if k in ("at", "way", "w1", "e1", "q1", "w2", "e2", "p2", "o1", "od") else v for k, v in r.x.items()}
         np.savez_compressed(out / f"long_{share}_{s:05d}.npz", worth=worth.astype(np.float32), boards=boards.astype(np.int32), left=left.astype(np.float32), index=i, group=group[i], asked=asked,
                             **wider.packed(kept | about))
         longest = max(longest, time.time() - t)
@@ -225,14 +225,27 @@ def at_as_many(lost, boards, many):
     return (1 - share) * lost[i] + share * lost[j], (int(i), int(j)), float(share)
 
 
+def others(rule, text):
+    """theirs=0,0.5: the rule with each of these numbers; aside=1+counts=1,aside=2: with several at once. -> what was written, rule."""
+    out, key = [], ""
+    for one in filter(None, text.split(",")):
+        new = {}
+        for y in one.split("+"):
+            k, _, v = y.rpartition("=")
+            key = k or key
+            new[key] = float(v)
+        out.append((" and ".join(f"{k} {v:g}" for k, v in new.items()), replace(rule, **new)))
+    return out
+
+
 def against(a):
     """Two recordings of the same positions, each thought through again by its own rule: at as many boards, position by position."""
     from multiprocessing import get_context
 
     from try_thinking import interval
-    (run, name), (rule, rounds), (key, _, values) = a.against.split(","), wider.read_rule(a.replay), a.try_.partition("=")
+    (run, name), (rule, rounds) = a.against.split(","), wider.read_rule(a.replay)
     prices, (old, old_rounds) = [float(p) for p in a.prices.split(",")], wider.read_rule(name)
-    rules = [rule, *(replace(rule, **{key: float(v)}) for v in values.split(",") if v)]
+    called, rules = zip(("as it is", rule), *others(rule, a.try_))
     ways = [(replace(r, enough=rule.enough * p), rounds) for r in rules for p in prices]                  # in as many rounds as the player has
     with get_context("spawn").Pool(a.workers) as pool:
         sides = []
@@ -259,8 +272,8 @@ def against(a):
         got = [less(r, np.flatnonzero(even)) for r in range(len(rules))]
         best = int(np.argmax([x[0] for x, _ in got]))
         for r, (_, said) in enumerate(got):
-            print(f"  {key} {getattr(rules[r], key):g}{' (as it is)' if not r else ''}, openings with even numbers: {said}")
-        print(f"{key} {getattr(rules[best], key):g} ON THE OTHER OPENINGS: {less(best, np.flatnonzero(~even))[1]}; as it is: {less(0, np.flatnonzero(~even))[1]}", flush=True)
+            print(f"  {called[r]}, openings with even numbers: {said}")
+        print(f"{called[best]}, ON THE OTHER OPENINGS: {less(best, np.flatnonzero(~even))[1]}; as it is: {less(0, np.flatnonzero(~even))[1]}", flush=True)
 
 
 def replay(a):
@@ -293,7 +306,7 @@ def main():
     ap.add_argument("--replay", default="", help="with read: the player's rule, a.json; what it would have thought at each price, instead of how the run stood then")
     ap.add_argument("--against", default="", help="with read and --replay: another run of the same positions and its rule, run,b.json")
     ap.add_argument("--prices", default="3,2,1.5,1.25,1,0.8,0.6,0.4", help="with --against: at which prices the new way is thought through")
-    ap.add_argument("--try", dest="try_", default="", help="with --against: also with other numbers in the rule, number=a,b,c")
+    ap.add_argument("--try", dest="try_", default="", help="with --against: also with other numbers in the rule, number=a,b,c; several at once: one=a+two=b,one=c")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--judge", default="")
     ap.add_argument("--think", default="")

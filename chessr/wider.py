@@ -41,6 +41,20 @@ class Mind(NamedTuple):
     q: Any
 
 
+class Glanced(NamedTuple):
+    """The same after glances at six replies. o, od (n, T, 3): our win chance after the three replies that a thought put aside, and the doubt about it (NaN: none, or this thought did not go on, but came back)."""
+    v: Any
+    d: Any
+    p: Any
+    at: Any
+    way: Any
+    v1: Any
+    d1: Any
+    q: Any
+    o: Any
+    od: Any
+
+
 @dataclass(frozen=True)
 class Rule:
     """own: how much a board's own win chance counts beside what the dream behind it says (more, if the boards behind it are the more doubtful ones). soft: moves of a side that are worse than its best one by
@@ -52,6 +66,9 @@ class Rule:
     candidates: so many of the likeliest moves are looked at. The dream is about the first four; the others are boards that nobody has thought about yet, until a thought there is worth it.
     glance: 0, a thought goes on with their three likeliest replies. Otherwise the boards after their six likeliest get a glance first, and it goes on with the three that look best for them: win chance + this x log
     chance. That costs up to three boards more.
+    aside: how much the glance at the three replies put aside says about a second look at them (so far only for records that have kept it, `Glanced`). Each of them is a board like any other that nobody has thought about
+    yet: our favourite is spoiled if it turns out to be so much better for them. 1: as it stands; 0: `theirs` decides, which only knows how likely they are. counts: 1, they also count with what the glance said
+    of them when a board is settled; 0, only once somebody has thought about them.
     end: own, soft, prior, trust and share once more, for the last word, when the thinking is over; (): the same. The more was pictured, the more sharply it wants to be weighed, but where to think next is better
     decided by the softer numbers."""
     own: float = 0.124
@@ -68,6 +85,8 @@ class Rule:
     candidates: int = 4
     end: tuple = ()
     glance: float = 0.0
+    aside: float = 0.0
+    counts: float = 0.0
 
     def __post_init__(self):
         object.__setattr__(self, "end", tuple(self.end))                            # a file says it as a list
@@ -81,6 +100,12 @@ def read_rule(path) -> tuple:
     """A rule and how often it thinks on, from a file: {"rule": {...}, "rounds": 4}."""
     x = json.loads(Path(path).read_text())
     return Rule(**x["rule"]), int(x["rounds"])
+
+
+def by_glance(v, p, glance, xp=np):
+    """The order of their six moves after a glance at the boards behind them, best for them first (any, 6). v: our win chance there, p: the log chances of the moves (NaN: no such move; these come last)."""
+    none = xp.isnan(p)
+    return xp.argsort(xp.where(none, xp.inf, v - glance * xp.where(none, 0, p)), -1, stable=True)
 
 
 def merge(x, dx, p, sign, rule, xp):
@@ -148,7 +173,10 @@ def settle(m: Mind, rule: Rule, xp=np) -> Settled:
             other = boards(x, r)
             return xp.concatenate([xp.concatenate([boards(x, j), boards(x, a)], -1), xp.concatenate([other, xp.full(other.shape, xp.nan, other.dtype)], -1)], -2)
         e, de, k2 = merge(six(last), six(off), xp.concatenate([m.q[:, g], only(r, m.q)], -2), 1, rule, xp)
-        w, dw, more2 = with_own(e, de, *(xp.concatenate([x[:, g], only(r, x)], -1) for x in (m.v1, m.d1)), rule, xp)
+        v1, d1 = (xp.concatenate([x[:, g], only(r, x)], -1) for x in (m.v1, m.d1))
+        if rule.counts:                                              # of the others at least what the glance said
+            v1, d1 = (xp.concatenate([x[..., :3], xp.where((r >= 0)[..., None], x[..., 3:], y[:, g])], -1) for x, y in ((v1, m.o), (d1, m.od)))
+        w, dw, more2 = with_own(e, de, v1, d1, rule, xp)
         e, de, k1 = merge(w, dw, m.p[row, xp.maximum(at, 0)], -1, rule, xp)
         w, dw, more1 = with_own(e, de, *(x[row, xp.maximum(at, 0)] for x in (m.v, m.d)), rule, xp)
         here = (places == at[..., None]) & ((at >= 0) & (m.way[:, g] == 0))[..., None]
@@ -209,9 +237,15 @@ def gains(m: Mind, s: Settled, logp, rule: Rule, xp=np):
         return chance(p) * size * xp.exp(-far / size)
     d, d1 = (xp.where(xp.isnan(x), 0, x) for x in (m.d[row, at], m.d1))
     theirs = xp.where(leads & best & ~s.looked[..., 0], one_way(m.p[row, at], rule.theirs * s.inner * d, far), 0)
+    if rule.aside:
+        inner, none = s.inner[..., None], xp.isnan(m.o)
+        size = xp.maximum(0.5513 * inner * xp.maximum(rule.doubt * xp.where(none, 0, m.od), rule.least), 1e-9)
+        away = far[..., None] + inner * (xp.where(none, 0, m.o) - s.last[row, at][..., None])                                        # so much worse for us than the glance says it has to be
+        said = xp.where(none, 0, size * xp.logaddexp(0.0, -away / size)).sum(-1)
+        theirs = xp.where(leads & best & ~s.looked[..., 0], rule.aside * said, 0)
     ours = xp.where(leads & ~best & ~s.looked[..., 1], one_way(m.q, rule.ours * s.answers * d1, far[..., None]).sum(-1), 0)
     free = (m.d > 0) & xp.isfinite(m.p[..., 0]) & ~s.begun
-    return xp.where(free, on, 0), theirs if rule.theirs else theirs * 0, ours if rule.ours else ours * 0
+    return xp.where(free, on, 0), theirs if rule.theirs or rule.aside else theirs * 0, ours if rule.ours else ours * 0
 
 
 def pick(m: Mind, s: Settled, logp, rule: Rule, xp=np, can=None):
@@ -240,6 +274,7 @@ def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
     (`rule.enough`), every position thinks only as long as one is, `rounds` times at most: see `share_out`."""
     import jax
     import jax.numpy as jnp
+    assert not rule.aside and not rule.counts                                                                                       # only tried out on records so far
     if not rounds:
         return settle(dream, rule.last_word(), jnp), dream
     n, G = logp.shape[0], rule.each
@@ -253,7 +288,9 @@ def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
         m, z, moves = state
         at, way = pick(m, settle(m, rule, jnp), logp, rule, jnp)
         here = jax.tree.map(lambda x: x[row, jnp.maximum(at, 0)].reshape(n * G, *x.shape[2:]), (z, moves, m.p))
-        z2, m2, p2, v2, d2, q, v1, d1 = _think(*here[:2], jnp.where((at >= 0).reshape(-1, 1), here[2], jnp.nan), way.reshape(-1), see, 3 * G, 9 * G)
+        z2, m2, p2, v2, d2, q, v1, d1, *six = _think(*here[:2], jnp.where((at >= 0).reshape(-1, 1), here[2], jnp.nan), way.reshape(-1), see, (6 if rule.glance else 3) * G, 9 * G, glance=rule.glance)
+        if rule.glance:
+            m, moves = _in_order(m, moves, row, at, way, *(x.reshape(n, G, 6) for x in six))
 
         def put(x, y, wide):
             """y's rows, `wide` for every thought, at the places of this round's thoughts."""
@@ -276,20 +313,37 @@ def _room(dream: Mind, z, moves, logp, T: int):
     return jax.tree.map(lambda x: jnp.where(jnp.isnan(logp[0, 0]), x, x), (whole, jax.tree.map(lambda x: longer(x, B, 0), z), longer(moves, B, 0)))     # x either way: see chessr/thinking.py, go_on
 
 
-def _think(z, moves, p, way, see, *whose):
+def _think(z, moves, p, way, see, *whose, glance=0.0):
     """N thoughts at once: z (N, ...), the six moves there and their log chances (N, 6; NaN: none), in which way (N,). whose: what `see` wants to know about whose boards these are, after their replies and after
-    our answers. -> of the 9 N boards after our answers z, moves, log chances, our win chance, doubt; of the 3 N after their replies log chances, our win chance, doubt."""
+    our answers. glance: as in the rule; then all six replies are pictured, 6 N boards, and a thought that goes on (way 0) puts them in order first. -> of the 9 N boards after our answers z, moves, log chances, our
+    win chance, doubt; of the 3 N after their replies log chances, our win chance, doubt; the six moves where the thoughts start and their log chances, in the order in which they stand from now on."""
     import jax
     import jax.numpy as jnp
 
-    def after(z, moves, p, next3, ours, whose):
-        """The boards after three of the moves, (3 N, ...)."""
-        i = jnp.where(next3, 3, 0)[:, None] + jnp.arange(3)
-        m3, there = jnp.take_along_axis(moves, i, 1).reshape(-1), jnp.isfinite(jnp.take_along_axis(p, i, 1)).reshape(-1)
-        z, moves, p, v, d = see(jax.tree.map(lambda x: jnp.repeat(x, 3, 0), z), m3, whose)
+    def after(z, moves, p, which, ours, whose):
+        """The boards after the moves `which` (N, k), (k N, ...)."""
+        m, there = jnp.take_along_axis(moves, which, 1).reshape(-1), jnp.isfinite(jnp.take_along_axis(p, which, 1)).reshape(-1)
+        z, moves, p, v, d = see(jax.tree.map(lambda x: jnp.repeat(x, which.shape[1], 0), z), m, whose)
         return z, moves, jnp.where((there & (d > 0))[:, None], p, jnp.nan), jnp.where(there, v if ours else 1 - v, jnp.nan), jnp.where(there, d, jnp.nan)
-    z, moves, q, v1, d1 = after(z, moves, p, way == 1, True, whose[0])
-    return *after(z, moves, q, jnp.repeat(way == 2, 3), False, whose[1]), q, v1, d1
+
+    def three(others):
+        return jnp.where(others, 3, 0)[:, None] + jnp.arange(3)
+    if glance:
+        six = after(z, moves, p, jnp.broadcast_to(jnp.arange(6), p.shape), True, whose[0])
+        order = jnp.where((way == 0)[:, None], by_glance(six[3].reshape(p.shape), p, glance, jnp), jnp.arange(6))
+        which = (6 * jnp.arange(len(p))[:, None] + jnp.take_along_axis(order, three(way == 1), 1)).reshape(-1)
+        z, mine, q, v1, d1 = jax.tree.map(lambda x: x[which], six)
+        moves, p = (jnp.take_along_axis(x, order, 1) for x in (moves, p))
+    else:
+        z, mine, q, v1, d1 = after(z, moves, p, three(way == 1), True, whose[0])
+    return *after(z, mine, q, three(jnp.repeat(way == 2, 3)), False, whose[1]), q, v1, d1, moves, p
+
+
+def _in_order(m: Mind, moves, who, at, way, moves0, p0):
+    """The six moves of the boards `at` of the positions `who`, where thoughts have just started (way 0), stand in their new order from now on."""
+    import jax.numpy as jnp
+    at = jnp.where((at >= 0) & (way == 0), at, m.v.shape[1])                                              # elsewhere: there is no such board, nothing is written
+    return m._replace(p=m.p.at[who, at].set(p0.astype(m.p.dtype), mode="drop")), moves.at[who, at].set(moves0.astype(moves.dtype), mode="drop")
 
 
 def share_out(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int, width: int):
@@ -315,7 +369,9 @@ def share_out(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int, width: 
         real, who, j = i < n * G, jnp.minimum(i // G, n - 1), i % G
         a, w = jnp.where(real, at[who, j], -1), jnp.where(real, way[who, j], 0)
         z1, m1, p1 = jax.tree.map(lambda x: x[who, jnp.maximum(a, 0)], (z, moves, m.p))
-        z2, m2, p2, v2, d2, q, v1, d1 = _think(z1, m1, jnp.where(real[:, None], p1, jnp.nan), w, see, jnp.repeat(who, 3), jnp.repeat(who, 9))
+        z2, m2, p2, v2, d2, q, v1, d1, *six = _think(z1, m1, jnp.where(real[:, None], p1, jnp.nan), w, see, jnp.repeat(who, 6 if rule.glance else 3), jnp.repeat(who, 9), glance=rule.glance)
+        if rule.glance:
+            m, moves = _in_order(m, moves, who, a, w, *six)
         t = jnp.where(real, DREAM + G * turn[who] + j, T)                                                 # T: there is no such place, nothing is written
 
         def put(x, y, wide):
@@ -365,7 +421,7 @@ class Record:
         """The same for some of the positions; nothing new can be thought there."""
         assert not self.more
         new = object.__new__(Record)
-        new.x, new.K, new.more, new.n, new.missed, new.starts = {k: self.x[k][rows] for k in ("logp", "w1", "e1", "q1", "w2", "e2", "p2")}, self.K, None, len(rows), None, self.starts[rows]
+        new.x, new.K, new.more, new.n, new.missed, new.starts = {k: self.x[k][rows] for k in ("logp", "w1", "e1", "q1", "w2", "e2", "p2", *ASIDE) if k in self.x}, self.K, None, len(rows), None, self.starts[rows]
         return new
 
 
@@ -388,7 +444,9 @@ def thinking(rec: Record, rule: Rule, rounds: int, leave: bool = True):
     all_of_it, here = rec, np.arange(rec.n)
     n, K, x, row = rec.n, rec.K, rec.x, np.arange(rec.n)[:, None]
     names = np.tile(np.arange(K), (n, 1))                                                   # what the record calls our boards
-    m = Mind(x["v0"], x["d0"], x["p0"], np.zeros((n, 0), int), np.zeros((n, 0), int), *(np.zeros((n, 0, *s)) for s in ((3,), (3,), (3, 6))))
+    aside = [k for k in ASIDE if k in x]
+    kind = Glanced if aside else Mind
+    m = kind(x["v0"], x["d0"], x["p0"], np.zeros((n, 0), int), np.zeros((n, 0), int), *(np.zeros((n, 0, *s)) for s in ((3,), (3,), (3, 6), *[(3,)] * len(aside))))
     at, boards = np.where((x["d0"] > 0) & np.isfinite(x["p0"][..., 0]), np.arange(K), -1)[:, :DREAM], 1 + np.isfinite(x["v0"]).sum(1)
     way = np.zeros(at.shape, int)
     for r in range(rounds + 1):
@@ -407,7 +465,7 @@ def thinking(rec: Record, rule: Rule, rounds: int, leave: bool = True):
             y = x[name][row, np.maximum(k, 0)]
             return np.where((k >= 0).reshape(*k.shape, *[1] * (y.ndim - 2)), y, np.nan)
         last = [np.concatenate([old, of(new).reshape(n, -1, *old.shape[2:])], 1) for old, new in ((m.v, "w2"), (m.d, "e2"), (m.p, "p2"))]
-        m = Mind(*last, *(np.concatenate([old, new], 1) for old, new in ((m.at, at), (m.way, way), (m.v1, of("w1")), (m.d1, of("e1")), (m.q, of("q1")))))
+        m = kind(*last, *(np.concatenate([old, new], 1) for old, new in ((m.at, at), (m.way, way), (m.v1, of("w1")), (m.d1, of("e1")), (m.q, of("q1")), *zip(m[8:], map(of, aside)))))
         names = np.concatenate([names, np.where((k >= 0)[..., None], K + NINE * k[..., None] + np.arange(NINE), -1).reshape(n, -1)], 1)
         boards = boards + np.isfinite(of("w1")).sum((1, 2)) + np.isfinite(of("w2")).sum((1, 2, 3))
         if rule.glance:                                                                    # where a thought starts, the other three were looked at, too
@@ -426,24 +484,24 @@ def thinking(rec: Record, rule: Rule, rounds: int, leave: bool = True):
             if not on.any():
                 return
             on = np.flatnonzero(on)
-            rec, here, m = rec.only(on), here[on], Mind(*(v[on] for v in m))
+            rec, here, m = rec.only(on), here[on], kind(*(v[on] for v in m))
             at, way, names, boards, x, row = at[on], way[on], names[on], boards[on], rec.x, np.arange(len(on))[:, None]
             n = len(on)
 
 
-CHANCES, LOGS = ("v0", "d0", "w1", "e1", "w2", "e2", "root_v", "root_d", "sf"), ("p0", "q1", "p2")
+CHANCES, LOGS, ASIDE = ("v0", "d0", "w1", "e1", "w2", "e2", "root_v", "root_d", "sf"), ("p0", "q1", "p2"), ("o1", "od")          # ASIDE: only where there was a glance, of the replies it put aside
 
 
 def packed(x: dict) -> dict:
     """Two bytes for every number: chances in steps of 1/65534, 65535: nothing there."""
     out = dict(x)
-    for k in CHANCES:
+    for k in (*CHANCES, *(k for k in ASIDE if k in x)):
         out[k] = np.where(np.isnan(x[k]), 65535, np.rint(np.nan_to_num(x[k]) * 65534)).astype(np.uint16)
     return out | {k: x[k].astype(np.float16) for k in LOGS} | {"at": x["at"].astype(np.int16), "way": x["way"].astype(np.int8)}
 
 
 def unpacked(x: dict) -> dict:
     out = {k: np.asarray(v) for k, v in x.items()}
-    for k in CHANCES:
+    for k in (*CHANCES, *(k for k in ASIDE if k in x)):
         out[k] = np.where(out[k] == 65535, np.nan, out[k] / np.float32(65534)).astype(np.float32)
     return out | {k: out[k].astype(np.float32) for k in LOGS} | {"at": out["at"].astype(np.int64), "way": out["way"].astype(np.int64)}

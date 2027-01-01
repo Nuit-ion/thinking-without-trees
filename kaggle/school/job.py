@@ -100,13 +100,13 @@ PLANS = {
                                                    "--lr", 2e-4, "--warmup", 3000, minutes=528, again=True)]},
     "wide-more": {"needs": "TpuDevice", "steps": [learn(*AGAIN, "--precision", "mixed_bfloat16", "--until", "516" if SATURDAY - T0 < 3600 * HOURS_LEFT else "150,516", "--gigabytes", 8,
                                                         "--root-share", 1, "--room-old", 46_000_000, "--workers", max(CORES - 64, 1), "--shape", "24,24,104", "--portions", "8,4,1",
-                                                        "--pool", 4, "--glance", 3, "--often", 4, "--film", "--lr", 1.5e-4, "--warmup", 2000, minutes=528, again=True)]},
+                                                        "--pool", 4, "--glance", 3, "--often", 4, "--film", "--lr", 1.5e-4, "--warmup", 2000, "--averages", "0.1,0.05", minutes=528, again=True)]},
     "wide-more-small": {**FOUR, "steps": [learn(*AGAIN, "--steps", 16, "--at-once", 2, *LITTLE, "--until", "45,80", "--shortest", 1, "--n-earlier", 3, "--name", 128, "--n-files", 1,
-                                                 "--name-every", 5, "--shape", "2,2,4", "--portions", "2,1", "--calls", 3, "--pool", 4, "--glance", 3, "--often", 4, "--film", minutes=95, again=True)]},
+                                                 "--name-every", 5, "--shape", "2,2,4", "--portions", "2,1", "--calls", 3, "--pool", 4, "--glance", 3, "--often", 4, "--film", "--averages", "0.1,0.05", minutes=95, again=True)]},
     "wide-third": {"needs": "TpuDevice", "steps": [learn(*THIRD, "--start", MORE, "--precision", "mixed_bfloat16", "--until", 516, "--room-old", 64_000_000, "--workers", max(CORES - 64, 1), "--shape", "32,24,16",
-                                                         "--portions", "8,4,1", "--lr", 1.2e-4, "--warmup", 2000, minutes=528, again=True)]},
+                                                         "--portions", "8,4,1", "--lr", 1.2e-4, "--warmup", 2000, "--averages", "0.1,0.05", minutes=528, again=True)]},
     "wide-third-small": {**FOUR, "steps": [learn(*THIRD, *LITTLE, "--start", WIDE, "--steps", 16, "--at-once", 2, "--until", 80, "--n-earlier", 3, "--name", 128, "--name-every", 5, "--shape", "2,2,2", "--portions", "2,1",
-                                                  "--calls", 3, "--own-roots", 0.02, minutes=95, again=True)]},
+                                                  "--calls", 3, "--own-roots", 0.02, "--averages", "0.1,0.05", minutes=95, again=True)]},
     "tests-doubt": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_schoollearn.py", "tests/test_schooldata.py", "-k", "doubt or put_together or portions or grades", minutes=60)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
@@ -187,6 +187,9 @@ PLANS = {
     # the same with four candidates instead of eight: the one of the two that gives away less goes into the match
     "second-mark-four": {"needs": "Cuda", "steps": [step("test_school.py", *(x.replace("second.json", "second_four.json").replace("second_mark", "second_mark_four") if isinstance(x, str) else x for x in SECOND_THOUGHTS),
                                                          "--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)]},
+    # the same as `second-mark`, with a glance at their six likeliest replies before a thought goes on with three
+    "second-mark-glance": {"needs": "Cuda", "steps": [step("test_school.py", *(x.replace("second.json", "second_glance.json").replace("second_mark", "second_mark_glance") if isinstance(x, str) else x for x in SECOND_THOUGHTS),
+                                                           "--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)]},
     # the same as `second-mark`, but it thinks on as long as a thought is worth three hundredths of that, with twice the boards: for the match it has to be clearly better than the better one of the two
     "second-mark-long": {"needs": "Cuda", "steps": [step("test_school.py", *LONGER, "--precision", "mixed_float16", "--n-held-out", 10000, "--batch", 64, minutes=170)]},
     "second-long-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
@@ -288,21 +291,35 @@ def by_rule(name):
     return f"none=rule:{rule['end'][3] if rule.get('end') else rule['trust']}"
 
 
-# Saturday's marks choose one of three rules: eight candidates; four; eight, and thinking on for twice as long (with half the games at once, because of the memory)
-for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170)), ("-four", "second_four", CARDS, (230, 170)), ("-long", "second_many", ["--workers", 4, "--group", 32, "--max-groups", 2], (500, 320))):
+# Saturday's marks choose one of these rules: eight candidates; four; eight, with a glance at six replies; eight, and thinking on for twice as long (with half the games at once, because of the memory)
+for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170)), ("-four", "second_four", CARDS, (230, 170)), ("-glance", "second_glance", CARDS, (230, 170)), ("-long", "second_many", ["--workers", 4, "--group", 32, "--max-groups", 2], (500, 320))):
     way = ["--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW, "--think", f"{root}/configs/{name}.json", *DREAM]
     short = "second" + suffix.replace("-", "_")
     for small, where, precision in (("", {"needs": "Cuda"}, "mixed_float16"), ("-small", {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16")):
         PLANS[f"second-match{suffix}{small}"] = {**where, "steps": [step(
             "duel_planners.py", "--name", f"{short}_vs_think", "--new", by_rule(name), "--old", f"none={LATER['planner']}", "--old-think", f"{root}/configs/think.json", *way, "--precision", precision,
             *([*TINY, "--n-openings", 4] if small else cards), minutes=110 if small else alone)]}
+        # does today's planner, which has learned with the short dream, help the new way of thinking? It reads the boards of the first four moves; the others get what it gives these on average (chessr/planner.py)
+        PLANS[f"second-planner{suffix}{small}"] = {**where, "steps": [step(
+            "duel_planners.py", "--name", f"{short}_planner_vs_rule", "--new", f"none={LATER['planner']}", "--old", by_rule(name), "--old-thinks", *way, "--precision", precision,
+            *([*TINY, "--n-openings", 4] if small else cards), minutes=110 if small else alone)]}
+        # if it does: it learns from wins while it thinks in the new way, five hours; then the same match against today's planner
+        PLANS[f"second-wins{suffix}{small}"] = {**where, "steps": [
+            step("train_plan_wins.py", "--config", f"{root}/configs/second_wins.json", "--run", f"{short}_wins", "--think", f"{name}.json", *DREAM, "--precision", precision,
+                 *([*TINY, "--max-hours", 0.7, "--lessons", 60, "--batch", 2] if small else cards), minutes=75 if small else 315, **({} if small else {"hours_until": 5})),
+            step("duel_planners.py", "--name", f"{short}_wins_vs_today", "--new", f"none={data}/runs/{short}_wins/best.npz", "--old", f"none={LATER['planner']}", "--old-thinks", *way, "--precision", precision,
+                 *([*TINY, "--n-openings", 4] if small else cards), minutes=180 if small else 535)]}
         # and against Stockfish, a measuring stick for after that match: the 200 openings of `think-stockfish` with both colours, 3,000 and 10,000 nodes a move
         PLANS[f"second-stockfish{suffix}{small}"] = {**where, "steps": [step(
             "duel_planners.py", "--name", f"{short}_vs_stockfish", "--new", by_rule(name), "--old", by_rule(name), *way, "--precision", precision,
             *([*TINY, "--n-openings", 2, "--sf-nodes", 100, 300] if small else ["--n-openings", 200, "--sf-nodes", 3000, 10000, *cards]), minutes=110 if small else measured)]}
-# the wide network after its second night, if one of the three rules has won by then: the mark, with today's dream and with one that thinks on by that rule; then 1,000 games against step 8's network that thinks in the same
+# where the time of a dream goes: a network four times as large makes it only a tenth slower. A quarter of an hour
+PLANS["where"], PLANS["where-small"] = ({**where, "steps": [step("where_time_goes.py", "--judge", NEW, "--wide", WIDE, "--think", f"{root}/configs/second.json", "--precision", precision, *more, minutes=minutes)]}
+                                        for where, precision, more, minutes in (({"needs": "Cuda"}, "mixed_float16", [], 24),
+                                                                                ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", ["--n", 4, "--boards", "8", "--times", 1], 60)))
+# the wide network after its second night, if one of these rules has won by then: the mark, with today's dream and with one that thinks on by that rule; then 1,000 games against step 8's network that thinks in the same
 # way; and against Stockfish. No planner anywhere. In miniature with the network of the first night
-for suffix, name, cards, (mark, alone, measured) in (("-second", "second", CARDS, (150, 230, 170)), ("-four", "second_four", CARDS, (150, 230, 170)), ("-long", "second_many", ["--workers", 4, "--group", 32, "--max-groups", 2], (230, 500, 320))):
+for suffix, name, cards, (mark, alone, measured) in (("-second", "second", CARDS, (150, 230, 170)), ("-four", "second_four", CARDS, (150, 230, 170)), ("-glance", "second_glance", CARDS, (150, 230, 170)), ("-long", "second_many", ["--workers", 4, "--group", 32, "--max-groups", 2], (230, 500, 320))):
     rule, goes_on = by_rule(name), ["--think", f"{root}/configs/{name}.json"]
     for small, where, precision, judge in (("", {"needs": "Cuda"}, "mixed_float16", MORE), ("-small", {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", WIDE)):
         way = ["--new", rule, "--old", rule, "--dream", "3,3", "--same-dream", "--old-leads", "--new-judge", judge, *goes_on, *DREAM, "--precision", precision]

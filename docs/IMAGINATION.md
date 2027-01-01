@@ -1905,6 +1905,9 @@ in any case.
   (ten thousandths) with 55, 154, 222, 297 and 400 boards. The real squared error of the same 10,617 pairs falls by a third only: 50.5, 39.4, 37.5, 35.7, 34.9.
 - *More than half of what is left is the same on all boards of a move.* If a fifth of the squared doubt about the board right after the move is added, a part that no thought removes, then what the player says is what it is, in every group from sure to unsure: 0.9 win chances of 100 said and 0.7 real,
   2.3 and 2.2, 4.2 and 4.3, 7.2 and 7.9, 11.6 and 12.4.
+- *Correction (the same evening): a third of it is the ruler's own mistake.* A move has only one value from Stockfish, so an error in that value looks exactly like something the network sees wrongly on all boards behind the move. 1,500 positions whose four moves were valued with 1,000,000 nodes have now been asked
+  again the way this ruler asks, with 100,000: the distance between the two best moves is wrong by 12.0 ± 1.2 (ten thousandths, squared; with 20,000 nodes 24.5 ± 2.7). So of the 35 that are left after 400 boards, 12 belong to the ruler, 4 to the doubts of single boards and about 19 to the network. The network's eye
+  is still the larger part of what can be helped. Comparisons between two players are not touched by this: the ruler's mistakes favour neither.
 - *Sharing the boards out better does not help.* The player asks what the next thought is worth. That is known to be short-sighted: one thought may be worth nothing and five together much ([Frazier and Powell 2010](https://doi.org/10.1287/deca.1100.0190)). Asking for the value of a whole series of thoughts
   instead gives away 0.011 less at best [-0.002, 0.023].
 - *Weighing the same boards differently does not help either.* 381 sets of numbers were tried on the boards of the last line of the table, with three more screws to turn: how strongly doubt decides between a board's own win chance and what lies behind it, a sharper choice among replies where there is less doubt,
@@ -2040,6 +2043,9 @@ A third of what is lost by looking at too few moves could be saved, for three bo
 - *Leaner thoughts.* If moves with a chance below 1% are not pictured and the boards saved go into other thoughts, the player gives away the same with 8% fewer boards (0.874 with 165, 0.875 with 180). From 3% on it gets worse: 0.02 to 0.13 more. Unlikely moves matter; what is missing is a better eye for them.
 - *No answers to harmless replies.* A thought looks at their three replies, then at our three answers to each. If the answers are left out wherever a reply looks worse for them than their best one, by 0.3 or more of the win chance, 6% of the boards are saved and nothing is lost (0.871 with 170). From 0.15 on it loses:
   0.02 with 157 boards, 0.08 with 141, 0.10 with 122. One look at the board after a reply does not say well enough whether the reply is dangerous. That is a warning for the glance at six, too: it also puts replies aside after one look.
+- *Thin thoughts.* Where a line broke off too early, what was missing was the opponent's likeliest reply in 71% of the cases. So why not follow only the likeliest moves, two boards instead of twelve? One reply alone takes away 19% of the squared error between the candidates, two replies with two answers each
+  35% and the whole thought 38%. But only if it is mixed with the first look in just the right way. The choice itself gains nothing: 8,028 positions in which all eight candidates had a thought give away 1.82 without any thought and with one reply each, 1.52 with three replies and no answers (31 boards),
+  1.42 with two replies and two answers at the four likeliest (32 boards) and 1.40 with today's dream (55 boards). A move that got only one reply looks better than it is, because a second one may be worse for us.
 - *Another beginning.* Today every position starts with four thoughts, at the four likeliest candidates. If they go to those that look best after the glance, or if there are only three, two or one of them, 1 to 4% of the boards are saved and as much or a little more is given away (0.005 to 0.024).
 
 **The measurement** (`scripts/think_longer.py` with `configs/second_glance.json`; plan `glance` on the graphics cards, a quarter of an hour, or `glance-0` and `-1` on free processors). The player thinks in the same positions as in "Much longer", at a quarter of the price, so that stopping earlier can be read from the same record. A thought
@@ -2056,7 +2062,19 @@ looks at the boards after their six likeliest replies and goes on with the three
 
 The line `AS MANY BOARDS` decides. Tried on the old recording against itself it says 180 boards, 0.875, and a difference of 0.000.
 
-*In the player.* The glance is built into the player's own thinking, too, behind a number in the rule that is 0 today (`glance`), so that a pass does not have to wait for it. The dream itself begins with it: 12 more boards for its first four thoughts. With made-up networks the player thinks exactly as the recorder does.
+*In the player.* The glance is built into the player's own thinking, too, behind a number in the rule that is 0 today (`glance`), so that a pass does not have to wait for it. The dream itself begins with it: 12 more boards for its first four thoughts. With made-up networks the player thinks exactly as the recorder does, and with the real ones, too: thought after thought by a plain walk, or all at once as in a match, the same numbers to five digits.
+
+**The three put aside** (added the same evening, still before any number). A glance pays for six boards and then forgets three of them. What it saw there can be used in two ways, both for nothing:
+
+- *Where to look a second time* (`aside` in the rule). Today a second look at their next three replies is worth what their chances say (`theirs`), because nothing else is known about them. After a glance more is known: each of the three is a board like any other that nobody has thought about yet, with a win chance and a
+  doubt. Our favourite is spoiled if one of them turns out to be so much better for them that another candidate overtakes it, and how likely that is follows from these two numbers, as for every other board.
+- *What the board before them is worth* (`counts`). The three may count with what the glance said, instead of not at all until somebody has thought about them.
+
+The recorder keeps the three from now on. The run that is on its way on a free processor began before that, so only Saturday's recording on the cards can say something about it:
+
+    python scripts/think_longer.py read --labels data/runs/eight_labels --run glance --replay configs/second_glance.json --against glance,configs/second_glance.json --try aside=0.5,aside=1,aside=2,counts=1,aside=0.5+counts=1,aside=1+counts=1,aside=2+counts=1
+
+That compares with the glance alone, at as many boards. The best of the seven on the openings with even numbers has to give away at least 0.015 less on the others, the whole interval above 0; then it is built into the player. If not, or if the glance itself does not pass, it stays out.
 
 ### More practice of the same kind? (2027-01-01, a look at the first wide night, nothing is trained)
 

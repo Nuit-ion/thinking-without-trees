@@ -92,8 +92,8 @@ class DreamLearner:
         it, so that it can be exchanged for one that has (`other`). related_judge: the first judge has them, all zero (chessr/schoollearn.py).
         wide, wide_judge: the same for a judge twice as wide (step 9).
         think: None, or (rule, rounds): `tree` thinks on from its last boards so many times (chessr/thinking.py), or also comes back to a board for other moves (chessr/wider.py).
-        eyes: False, there is no planner that needs the first judge's eyes, and the second one leads: the first one is not asked at all, `tree` says zero for what it would have seen. Only then may the rule of
-        `think` look at more candidates than there are lines: `tree` then says of all of them what they are worth ("ok": of those that may be played)."""
+        eyes: False, there is no planner that needs the first judge's eyes, and the second one leads: the first one is not asked at all, `tree` says zero for what it would have seen.
+        The rule of `think` may look at more candidates than there are lines: `tree` then says of all of them what they are worth ("ok": of those that may be played)."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -137,7 +137,7 @@ class DreamLearner:
         assert think is None or lead                                                          # only the judge that leads is asked about thoughts
         assert eyes or lead and valuer is not None
         known = getattr(think[0], "candidates", lines) if think else lines                    # moves that the player may choose from
-        assert known == lines or known > lines and not eyes
+        assert known >= lines
         self.think, self.eyes = think, eyes
         if lead is not None:
             assert valuer is not None
@@ -260,6 +260,7 @@ class DreamLearner:
             likes it better than the second one (where they differ, both are often wrong). leaves=True adds what
             `extend` needs to dream on from each of the L R line endings (step 5). count=True adds how many boards were pictured for each position."""
             n, L, R, A = tokens.shape[0], lines, replies, answers
+            glance = getattr(think[0], "glance", 0.0) if think else 0.0                        # does it look at their six likeliest replies before it goes on with three (wider.Rule)?
             assert plies == 3 and (A == 1 or not leaves)
 
             def rep(x, k):
@@ -282,11 +283,19 @@ class DreamLearner:
             top, ok, mv = top_all[:, :L], ok_all[:, :L], mv_all[:, :L]
             z, lg, v1, over1, n_legal, h, (f1, d1, e1) = see(rep(z, L), jnp.maximum(mv, 0).reshape(-1), rep(twice, L), not eyes)
             z1, lg1 = z, lg
-            _, rr = jax.lax.top_k(lg, R)
-            p2 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), rr, 1).reshape(-1)
-            real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(R) < n_legal[:, None])
+            Q = 2 * R if glance else R
+            _, rr = jax.lax.top_k(jax.nn.log_softmax(lg, -1) if glance else lg, Q)
+            p2 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), rr, 1)
+            real = ok.reshape(-1)[:, None] & ~over1[:, None] & (jnp.arange(Q) < n_legal[:, None])
             tw = rep(rep(twice, L), R)
-            z, lg, v2, over2, n_own, _, (f2, d2, e2) = see(rep(z, R), rr.reshape(-1), tw, not eyes)
+            boards2 = see(rep(z, Q), rr.reshape(-1), rep(rep(twice, L), Q), not eyes)
+            if glance:
+                order = wider.by_glance(boards2[2].reshape(-1, Q), jnp.where(real, p2, jnp.nan), glance, jnp)
+                rr, p2, real = (jnp.take_along_axis(x, order[:, :R], 1) for x in (rr, p2, real))
+                three = (Q * jnp.arange(n * L)[:, None] + order[:, :R]).reshape(-1)
+                boards2 = jax.tree.map(lambda x: x[three], boards2)
+            z, lg, v2, over2, n_own, _, (f2, d2, e2) = boards2
+            p2 = p2.reshape(-1)
             _, best = jax.lax.top_k(lg, A)                                                     # (n L R, A)
             p3 = jnp.take_along_axis(jax.nn.log_softmax(lg, -1), best, 1)
             z, lg3, v3, over3, n_last, _, (f3, d3, e3) = see(rep(z, A), best.reshape(-1), rep(tw, A), not eyes)
@@ -318,6 +327,8 @@ class DreamLearner:
                 first, p = likeliest(lg3, n_last, over3 | ~there3.reshape(-1))
                 if second:
                     first1, p1 = likeliest(lg1, n_legal, over1 | ~ok.reshape(-1))
+                    if glance:
+                        first1, p1 = (jnp.take_along_axis(x, order, 1) for x in (first1, p1))
                     _, own = likeliest(lg, n_own, over2 | ~there2)
                     parts, after = [[z1, first1, p1, V0, D0], [z, first, p, V2.reshape(n, -1), D2.reshape(n, -1)]], [h]
                     if known > L:                                                  # a glance at the boards after the other candidates
@@ -334,6 +345,9 @@ class DreamLearner:
                     chances = jnp.where(ok_all, top_all, -jnp.inf)
                     settled, pictured = wider.go_on(dreamt, chances, theirs(zs), theirs(firsts), look, *think)
                     on = jnp.isfinite(pictured.v[:, known + L * R * A:]).sum(1) + jnp.isfinite(pictured.v1[:, L:]).sum((1, 2)) + ok_all[:, L:].sum(1)
+                    if glance:                                                     # where a thought started, the other three were looked at, too
+                        others = jnp.isfinite(pictured.p[jnp.arange(n)[:, None], jnp.maximum(pictured.at, 0), R:]).sum(-1)
+                        on = on + jnp.where((pictured.at >= 0) & (pictured.way == 0), others, 0).sum(1)
                     thought = thinking.Settled(settled.last[:, :L], settled.last[:, known:], None)
                 else:
                     last = {"z": z.reshape(n, L * R * A, *z.shape[1:]), "moves": first.reshape(n, L * R * A, R), "p": p.reshape(n, L * R * A, R)}
@@ -438,7 +452,7 @@ class DreamLearner:
                     "out": jnp.where(there, jnp.where(over4, v4, 1 - v5), jnp.inf), "alive": there & ~over4 & ~over5,
                     "z": r(z5), "lg": r(lg5), "tw": r(tw)}
         self._act, self._train, self.imagined, self.tree, self.extend = act, train, imagined, tree, extend
-        self.net, self.mask_of, self.wp = net, mask_of, wp
+        self.net, self.mask_of, self.wp, self.picture = net, mask_of, wp, picture
 
     def other(self, valuer, lead: bool) -> dict:
         """The frozen parts with another second judge (its weights' path): the same compiled dream serves both. Needs `lead`."""

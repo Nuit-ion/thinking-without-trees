@@ -25,7 +25,7 @@ import numpy as np  # noqa: E402
 
 from chessr import encoding as enc, paths  # noqa: E402
 from chessr.arena import MAX_LEGAL  # noqa: E402
-from chessr.wider import DREAM, NINE, Record, Rule, fewer, loops, packed  # noqa: E402
+from chessr.wider import DREAM, NINE, Record, Rule, by_glance, fewer, loops, packed  # noqa: E402
 from record_thoughts import encoded, facts, over  # noqa: E402
 from test_deeper import handed_out, numbers, share_out  # noqa: E402
 
@@ -108,7 +108,7 @@ class Recorder:
         n, K = logp.shape
         self.bs, self.look, self.K, self.see, self.ours = bs, look, K, see, {}                       # ours: (position, thought, reply) -> how to get there
         self.glance, self.seen = glance, {}                                                           # seen: (position, board) -> what the glance said of its six moves, in their new order
-        shapes = {"w1": (3,), "e1": (3,), "q1": (3, SIX), "w2": (3, 3), "e2": (3, 3), "p2": (3, 3, SIX)}
+        shapes = {"w1": (3,), "e1": (3,), "q1": (3, SIX), "w2": (3, 3), "e2": (3, 3), "p2": (3, 3, SIX)} | ({"o1": (3,), "od": (3,)} if glance else {})      # o: what the glance said of the three put aside
         self.x = {"v0": np.full((n, K), np.nan), "d0": np.full((n, K), np.nan), "p0": np.full((n, K, SIX), np.nan), "logp": logp, "at": np.full((n, room), -1), "way": np.zeros((n, room), int)}
         self.x |= {k: np.full((n, room, *s), np.nan) for k, s in shapes.items()}
         todo = [(i, (m,)) for i, moves in enumerate(tops) for m in moves]
@@ -121,6 +121,10 @@ class Recorder:
         x = self.x
         if self.glance:
             self.look_around([(i, b) for i, b, w in zip(rows.tolist(), boards.tolist(), ways.tolist()) if w == 0])
+            for i, k, b, w in zip(rows.tolist(), slots.tolist(), boards.tolist(), ways.tolist()):
+                if w == 0:
+                    for j, (v, d, *_) in enumerate(self.seen[i, b][3:]):
+                        x["o1"][i, k, j], x["od"][i, k, j] = v, d
         nodes = [(i, k, w, *self.last[i, b]) for i, k, b, w in zip(rows.tolist(), slots.tolist(), boards.tolist(), ways.tolist())]
         todo = [(i, k, r, (*path, m), w) for i, k, w, path, first in nodes for r, m in enumerate(first[3 * (w == 1):][:3])]
         if self.glance:
@@ -149,7 +153,7 @@ class Recorder:
             path, moves = self.last[i, b]
             k = len(moves)
             p = self.x["p0"][i, b] if b < self.K else self.x["p2"][(i, *np.unravel_index(b - self.K, (self.x["p2"].shape[1], 3, 3)))]           # a view: what is written here stays
-            order = np.argsort(v[s:s + k] - self.glance * p[:k], kind="stable")
+            order = by_glance(v[s:s + k], p[:k], self.glance)
             p[:k] = p[:k][order]
             self.last[i, b] = path, [moves[j] for j in order]
             self.seen[i, b] = [(v[s + j], d[s + j], q[s + j], first[s + j]) for j in order]

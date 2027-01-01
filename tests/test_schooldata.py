@@ -154,6 +154,13 @@ def test_the_network_may_name_moves_in_our_own_positions():
                 assert set(np.flatnonzero(bits[i])) == set(enc.legal_move_indices(enc.decode_board(r["tokens"][i])))
 
 
+def test_how_large_the_steps_are():
+    sys.path.insert(0, str(paths.ROOT / "scripts"))
+    from school import size
+    assert size(0) == 1 and abs(size(0.5) - 0.5) < 1e-9 and abs(size(1)) < 1e-9                                       # like a cosine ...
+    assert size(0, 0.8) == size(0.79, 0.8) == 1 and abs(size(0.9, 0.8) - 0.5) < 1e-9 and abs(size(1, 0.8)) < 1e-9     # ... or level, and then in a straight line
+
+
 def test_a_step_is_put_together_from_all_sources_or_from_what_there_is():
     sys.path.insert(0, str(paths.ROOT / "scripts"))
     from school import ROWS, Library

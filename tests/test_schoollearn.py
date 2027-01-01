@@ -195,6 +195,31 @@ def test_it_learns_where_it_is_in_doubt(nf):
     assert max(float(np.abs(x - y).max()) for x, y in zip(after, jax.device_get(L.p))) < 5e-5
 
 
+def test_an_average_of_the_weights_beside_the_lesson():
+    import jax.numpy as jnp
+
+    from chessr.schoollearn import Averages, power
+    assert abs(power(0.1) - 6.94) < 0.01 and abs(power(0.05) - 16.97) < 0.01                                          # the numbers of Karras and others
+    rng, n = np.random.default_rng(3), 400
+    path = np.cumsum(rng.normal(size=(n, 6)), 0).astype(np.float32) * 0.01                                            # where the lesson goes ...
+    seen, a = path + rng.normal(size=path.shape).astype(np.float32), Averages((0.1, 0.05))                            # ... and the weights, which jitter about it
+    for x in seen:
+        p = [jnp.asarray(x[:4].reshape(2, 2)), jnp.asarray(x[4:])]
+        a.take(p)
+    np.testing.assert_allclose(np.concatenate([np.asarray(y).ravel() for y in p]), seen[-1])                          # the lesson's own weights are as they were
+    assert a.taken == n and [y.shape for y in a.all[1]] == [(2, 2), (2,)]
+    for width, one in zip(a.widths, a.all):
+        w = np.diff(np.r_[0, np.arange(1, n + 1) / n] ** (power(width) + 1))                                          # how much each step counts
+        at = (np.arange(1, n + 1) * w).sum()
+        assert abs(np.sqrt((w * (np.arange(1, n + 1) - at) ** 2).sum()) / n - width) < 0.002
+        mine = np.concatenate([np.asarray(y).ravel() for y in one])
+        np.testing.assert_allclose(mine, (w[:, None] * seen).sum(0), atol=2e-3)
+        assert np.abs(mine - path[-1]).mean() < 0.3 * np.abs(seen[-20:] - path[-20:]).mean()
+    a.taken = 0
+    a.take(p)
+    assert all(np.array_equal(x, y) for one in a.all for x, y in zip(one, p))                                         # a new one begins with the weights as they are
+
+
 def test_every_direction_counts_the_same():
     """The step of Muon: the directions stay, their sizes become about 1, however large the matrix is and whichever way it lies."""
     from chessr.schoollearn import in_blocks, straight

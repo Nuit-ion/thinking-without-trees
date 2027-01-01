@@ -13,6 +13,7 @@ Lessons: value (who is winning, on every board), between (how the boards after t
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from functools import partial
 
 import numpy as np
@@ -54,6 +55,35 @@ def in_blocks(shapes) -> list:
     and the answers' layers are not. -> for each weight the shape as a matrix, or None."""
     d = max(s[0] for s in shapes if len(s) == 3)
     return [(d, s[1] * s[2]) if len(s) == 3 and s[0] == d else (s[0] * s[1], d) if len(s) == 3 else tuple(s) if len(s) == 2 and sorted(s) == [d, 4 * d] else None for s in shapes]
+
+
+def power(width: float) -> float:
+    """In a running average of everything so far, in which what came at step s counts s ** g: the g for which the steps that count are spread over `width` of the way (their standard deviation)."""
+    low, high = 0.0, 1e6
+    assert 1e-5 < width < 0.28
+    for _ in range(100):
+        g = (low + high) / 2
+        low, high = (g, high) if (g + 1) / ((g + 2) ** 2 * (g + 3)) > width ** 2 else (low, g)
+    return g
+
+
+class Averages:
+    """Running averages of the weights, beside the lesson, which knows nothing of them. While the steps are large, the weights jitter about a path, and that alone makes the network judge worse; on the average of the
+    last steps it does not. So an average shows how far the lesson has come, long before the steps become small, and may be the better network. Its window grows with the lesson: `widths`, as in `power`
+    (Karras and others 2024, https://arxiv.org/abs/2312.02696)."""
+
+    def __init__(self, widths, same=None):
+        import jax
+        self.widths, self.powers, self.taken, self.all = tuple(widths), [power(w) for w in widths], 0, []
+
+        def take_in(old, p, keep):
+            return [[a + (1 - k) * (x - a) for a, x in zip(one, p)] for one, k in zip(old, keep)]
+        self._copy, self._take_in = jax.jit(lambda p: [[x + 0 for x in p] for _ in self.widths], out_shardings=same), jax.jit(take_in, donate_argnums=0, out_shardings=same)
+
+    def take(self, p):
+        """The weights as they are now count, too. taken = 0: a new average begins with them."""
+        self.taken += 1
+        self.all = self._copy(p) if self.taken == 1 else self._take_in(self.all, p, np.float32([(1 - 1 / self.taken) ** (g + 1) for g in self.powers]))
 
 
 class SchoolLearner:
@@ -363,6 +393,15 @@ class SchoolLearner:
             x = [np.concatenate([r, np.repeat(r[:1], size - len(r), 0)]) if len(r) < size else r for r in x]
             parts.append(self._ready[what](self.p, self.m.fz, *self._jax.device_put(tuple(x), self.m.spread)))
         return [np.concatenate(x)[:n] for x in zip(*self._jax.device_get(parts))]
+
+    @contextmanager
+    def being(self, p):
+        """with L.being(p): the network looks, and is saved, with these weights."""
+        mine, self.p = self.p, p
+        try:
+            yield
+        finally:
+            self.p = mine
 
     # ------------------------------------------------------------------ keeping
     def apart(self) -> float:

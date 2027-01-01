@@ -13,6 +13,9 @@ Step 6: a dream with several answers of ours to every reply (`answers` > 1) has 
 then also sees which answer a board shows, how likely the dream found the move that led there, how far the board is
 from deciding its candidate's outcome and how much the two judges disagree about it. `widen` hands a trained planner's
 weights to one that reads such a dream.
+
+A dream that thinks on by chessr/wider.py may know more candidates than it has lines. The planner reads the same boards as ever, and
+corrects the score of a further candidate by what it gives the others on average.
 """
 from __future__ import annotations
 
@@ -86,7 +89,7 @@ class Plan(layers.Layer):
         """x: feat (n, B, 68, d) or, already read, seen (n, B, n_read, d); value (n, B) win chance for the player, there
         (n, B) 0 where the dream has no such board, over (n, B), logp, q, ok (n, L), with several answers also line
         (n, B, 3). notes (n, N, d), or None for blank ones. -> scores (n, L), notes; whole=True adds the mean of its last
-        state (n, d), for a critic."""
+        state (n, d), for a critic. logp, q and ok may be about more candidates than L; then so are the scores."""
         t = self.compute_dtype
         n, B, d = ops.shape(x["value"])[0], self.where.shape[1], self.d_model
         s = ops.cast(x["seen"], t) if "seen" in x else self.read(x["feat"])
@@ -96,9 +99,10 @@ class Plan(layers.Layer):
         if self.answers > 1:
             e = e + self.more(ops.cast(x["line"], t))
         s = s * ops.cast(there, t)[..., None, None] + (self.facts(ops.cast(facts, t)) + e)[:, :, None]
-        ok = ops.cast(x["ok"], "float32")
+        L, K = self.lines, ops.shape(x["logp"])[1]
+        ok = ops.cast(x["ok"][:, :L], "float32")
         lp, q = ops.where(x["ok"], x["logp"], 0.0), ops.where(x["ok"], x["q"], 0.0)
-        c = self.cand(ops.cast(ops.stack([lp / 3, q, 1 - ok], -1), t)) + ops.cast(self.e_cand, t)
+        c = self.cand(ops.cast(ops.stack([lp[:, :L] / 3, q[:, :L], 1 - ok], -1), t)) + ops.cast(self.e_cand, t)
         seq = [c, ops.reshape(s, (n, B * self.n_read, d))]
         if self.notes:
             if notes is None:
@@ -108,7 +112,10 @@ class Plan(layers.Layer):
         for b in self.blocks:
             h = b(h)
         h = self.ln_out(h)
-        extra = 5.0 * self.out(h[:, :self.lines])[..., 0]
+        extra = 5.0 * self.out(h[:, :L])[..., 0]
+        if K > L:
+            usual = ops.sum(extra * ok, 1, keepdims=True) / ops.maximum(ops.sum(ok, 1, keepdims=True), 1.0)
+            extra = ops.concatenate([extra, ops.repeat(usual, K - L, 1)], 1)
         a = ops.exp(20.0 * ops.cast(self.scale, "float32"))                    # moves fast enough to matter
         score = ops.where(x["ok"], a[0] * lp + a[1] * q / self.trust + extra, -1e9)
         if self.notes:

@@ -9,12 +9,13 @@ import numpy as np
 import pytest
 
 from chessr import thinking
-from chessr.wider import DREAM, NINE, Mind, Record, Rule, choice, gains, go_on, in_the_end, loops, packed, pick, score, settle, share_out, unpacked
+from chessr.wider import DREAM, NINE, Glanced, Mind, Record, Rule, choice, gains, go_on, in_the_end, loops, packed, pick, score, settle, share_out, unpacked
 from chessr.wider import thinking as while_it_pays
 
 N = 24
 DEEP = Rule()
 WIDE = Rule(theirs=1.5, ours=1.5, share=0.4, soft=0.06, prior=0.5)
+LOOKS = replace(WIDE, glance=0.05)
 RULES = [DEEP, WIDE, Rule(theirs=3, own=0.4, soft=0.1, prior=1.0, each=2), Rule(ours=3, share=1, soft=0.03, each=3), Rule(theirs=8, ours=8, soft=0.2, each=1)]
 
 
@@ -35,8 +36,9 @@ def scrambled(xp, z, moves):
 class Game:
     """Live thinking in the made-up game, written down as scripts/record_wider.py does."""
 
-    def __init__(self, n=N, K=4, room=80, seed=8):
+    def __init__(self, n=N, K=4, room=80, seed=8, glance=0.0, aside=False):
         rng = np.random.default_rng(seed)
+        self.glance, self.likeliest = glance, {}                                                       # likeliest: what stood at a board before the glance
         self.logp = np.sort(np.log(rng.random((n, K))), 1)[:, ::-1].astype(np.float32)
         z, moves, p, v, d = scrambled(np, rng.integers(0, 2 ** 32, (n, K), np.uint32), np.zeros((n, K), int))
         if n > 3:
@@ -45,10 +47,12 @@ class Game:
         self.there = {(i, c): (z[i, c], moves[i, c], p[i, c]) for i in range(n) for c in range(K)}
         self.x = {"v0": 1 - v, "d0": d, "p0": p, "logp": self.logp, "at": np.full((n, room), -1), "way": np.zeros((n, room), int)}
         self.x |= {k: np.full((n, room, *s), np.nan) for k, s in (("w1", (3,)), ("e1", (3,)), ("q1", (3, 6)), ("w2", (3, 3)), ("e2", (3, 3)), ("p2", (3, 3, 6)))}
+        if aside:                                                                                      # what the glance said of the three replies put aside is kept, too
+            self.x |= {k: np.full((n, room, 3), np.nan) for k in ("o1", "od")}
         self.asked, self.K = [], K
 
     def step(self, z, moves, p, ours):
-        z, m, q, v, d = scrambled(np, np.repeat(z[..., None], 3, -1), moves)
+        z, m, q, v, d = scrambled(np, np.repeat(z[..., None], moves.shape[-1], -1), moves)
         there = np.isfinite(p)
         return z, m, np.where((there & (d > 0))[..., None], q, np.nan), np.where(there, v if ours else 1 - v, np.nan), np.where(there, d, np.nan)
 
@@ -58,6 +62,17 @@ class Game:
             self.asked.append((i, b, w))
             assert x["at"][i, k] == b and (x["at"][i, :k] >= 0).all() and np.isnan(x["w1"][i, k]).all()
             z, m, p = self.there[i, b]
+            if self.glance and w == 0:                                                                     # best for them first: our win chance there is low, the move likely
+                y = [v - self.glance * c if np.isfinite(c) else np.inf for v, c in zip(self.step(z, m, p, True)[3], p)]
+                o = sorted(range(6), key=y.__getitem__)
+                self.likeliest[i, b] = m.copy(), p.copy()
+                self.there[i, b] = z, m, p = z, m[o], p[o]
+                if b < self.K:
+                    x["p0"][i, b] = p
+                else:
+                    x["p2"][i, (b - self.K) // NINE].reshape(-1, 6)[(b - self.K) % NINE] = p
+                if "o1" in x:
+                    _, _, _, x["o1"][i, k], x["od"][i, k] = self.step(z, m[3:], p[3:], True)
             r, a = slice(3 * (w == 1), 3 + 3 * (w == 1)), slice(3 * (w == 2), 3 + 3 * (w == 2))
             z, m, x["q1"][i, k], x["w1"][i, k], x["e1"][i, k] = self.step(z, m[r], p[r], True)
             z, m, x["p2"][i, k], x["w2"][i, k], x["e2"][i, k] = self.step(z, m[:, a], x["q1"][i, k][:, a], False)
@@ -87,8 +102,8 @@ def plain(b, rule):
     return (1 - own) * e + own * b.v, (1 - own) * de + own * b.d
 
 
-def trees(m: Mind):
-    """All that was pictured as plain boards: for each position the opponent's boards by number, and our boards after the replies by (thought, reply)."""
+def trees(m: Mind, counts=False):
+    """All that was pictured as plain boards: for each position the opponent's boards by number, and our boards after the replies by (thought, reply). counts: also those that a glance has put aside."""
     n, T = m.at.shape
     K, out = m.v.shape[1] - NINE * T, []
     for i in range(n):
@@ -100,6 +115,8 @@ def trees(m: Mind):
             start, way = last[m.at[i, j]], m.way[i, j]
             if way == 0:
                 first[m.at[i, j]] = j
+                if counts:
+                    start.kids |= {3 + r: Board(m.o[i, j, r], m.od[i, j, r], None, True) for r in range(3) if not np.isnan(m.o[i, j, r])}
             for r in range(3):
                 if np.isnan(m.v1[i, j, r]):
                     continue
@@ -112,7 +129,7 @@ def trees(m: Mind):
 
 
 def thought(rule, rounds=5, **k):
-    g = Game(**k)
+    g = Game(glance=rule.glance, aside=bool(rule.aside or rule.counts), **k)
     rec = Record(g.x, g.more)
     *_, (s, boards, m) = loops(rec, rule, rounds)
     return g, rec, s, boards, m
@@ -226,6 +243,44 @@ def test_a_second_look_is_worth_what_it_brings():
     assert at.tolist() == [[1, -1, -1, -1]] and way.tolist() == [[2, 0, 0, 0]]
 
 
+def test_a_second_look_by_what_the_glance_said():
+    """A reply put aside is a board like any other: it spoils our favourite if it turns out to be so much better for them; how likely that is, trying says."""
+    v = np.array([[0.50, 0.49, 0.30, 0.30]])
+    nine, p = np.repeat(v, 9, 1), np.log(np.array([0.5, 0.2, 0.1, 0.08, 0.04, 0.03]))
+    o, od = np.tile(np.array([0.52, 0.47, np.nan]), (1, 4, 1)), np.tile(np.array([0.05, 0.02, np.nan]), (1, 4, 1))
+    m = Glanced(np.concatenate([v, nine], 1), np.full((1, 40), 0.05), np.tile(p, (1, 40, 1)), np.arange(4)[None], np.zeros((1, 4), int), np.repeat(v[..., None], 3, -1), np.full((1, 4, 3), 0.05), np.tile(p, (1, 4, 3, 1)), o, od)
+    rule, logp = Rule(own=0.0, trust=0.0, aside=0.7, ours=0.6), np.log(np.full((1, 4), 0.25))
+    s = settle(m, rule)
+    np.testing.assert_allclose(s.last[:, :4], v, atol=1e-9)                                                # they do not count by themselves
+    _, theirs, ours = gains(m, s, logp, rule)
+    rng = np.random.default_rng(0)
+    there = [x + 0.5513 * rule.doubt * y * rng.logistic(size=10 ** 6) for x, y in ((0.52, 0.05), (0.47, 0.02))]
+    assert theirs[0, 0] == pytest.approx(0.7 * sum(np.maximum(0.49 - x, 0).mean() for x in there), rel=0.02) and (theirs[0, 1:] == 0).all() and ours[0, 1] > 0
+    counted = settle(m, replace(rule, counts=1.0))
+    assert (counted.last[:, :4] < v + 1e-9).any() and counted.last[0, 0] == pytest.approx(plain(trees(m, True)[0][0][0], rule)[0], abs=1e-9) != s.last[0, 0]
+
+
+@pytest.mark.parametrize("rule", [replace(LOOKS, aside=1.0), replace(LOOKS, aside=0.5, counts=1.0, theirs=0), replace(LOOKS, counts=1.0, own=0.3)])
+def test_replies_put_aside_in_a_record(rule):
+    """The same as the plain way, also when they count; and read from a file, or while some have finished, it is the same once more."""
+    g, rec, s, boards, m = thought(rule, K=7, room=90)
+    np.testing.assert_allclose(s.last, [[plain(b, rule)[0] for b in last] for last, _ in trees(m, bool(rule.counts))], atol=1e-6)
+    ways = np.bincount(m.way[m.at >= 0], minlength=3)
+    assert isinstance(m, Glanced) and ways[1] > N / 2 and ways[2] > N / 2 and np.isfinite(m.o[m.way == 0]).sum() > 5 * N
+    *_, (s2, boards2, _) = loops(Record(unpacked(packed(g.x | {k: np.zeros(1) for k in ("root_v", "root_d", "sf")}))), rule, 5)
+    assert np.array_equal(boards, boards2)
+    np.testing.assert_allclose(s2.last[:, :7], s.last[:, :7], atol=3e-3)
+    some = replace(rule, enough=0.004)
+    g, _, s, boards, m = thought(some, rounds=9, K=7, room=90)
+    left, last = np.zeros(N, int), np.full((N, 7), np.nan)
+    for rows, s1, b, _ in while_it_pays(Record(g.x), some, 9):
+        left[rows], last[rows] = b, s1.last[:, :7]
+    assert np.array_equal(left, boards) and len(set(boards)) > 5
+    np.testing.assert_allclose(last, s.last[:, :7], atol=1e-9)
+    with pytest.raises(AssertionError):                                                                    # the player itself does not know this yet
+        go_on(m, None, None, None, None, rule, 3)
+
+
 def test_only_what_was_thought_about_is_played():
     _, _, s, _, m = thought(WIDE, 1, K=6)
     lp = np.zeros((N, 6))
@@ -279,7 +334,7 @@ def test_who_has_nothing_to_gain_leaves_and_nothing_changes(rule, enough):
     assert here[0] == N and here == sorted(here, reverse=True) and (enough < 0.01 or here[-1] < N / 2 or len(here) < 6) and whole.missed == some.missed == 0
 
 
-@pytest.mark.parametrize("rule", RULES)
+@pytest.mark.parametrize("rule", [*RULES, LOOKS])
 @pytest.mark.parametrize("K", [4, 6])
 def test_the_player_thinks_as_the_record_says(rule, K):
     """The compiled loop inside the player against the recorded way."""
@@ -289,13 +344,23 @@ def test_the_player_thinks_as_the_record_says(rule, K):
     got, t = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), lambda z, mv, k: scrambled(jnp, z, mv), rule, 5)
     close = np.isclose(got.last[:, :K], want.last[:, :K], atol=1e-4, equal_nan=True).all(1)
     assert close.mean() > 0.9 and (np.asarray(t.way) == m.way).all(1).mean() > 0.85             # a tie may be broken the other way in half the digits
-    assert np.isfinite(np.asarray(t.v)).sum() + np.isfinite(np.asarray(t.v1)).sum() + N == pytest.approx(boards.sum(), rel=0.03)
+    assert np.isfinite(np.asarray(t.v)).sum() + np.isfinite(np.asarray(t.v1)).sum() + N + others(rule, t).sum() == pytest.approx(boards.sum(), rel=0.03)
+    if rule.glance:
+        same = (np.asarray(t.at) == m.at).all(1) & (np.asarray(t.way) == m.way).all(1)
+        np.testing.assert_allclose(np.asarray(t.p)[same], m.p[same], atol=1e-4)                     # in the same order from then on
+        assert sum(not np.array_equal(g.likeliest[i, b][0], g.there[i, b][1]) for i, b in g.likeliest) > 0.5 * len(g.likeliest) > 2 * N
     none, _ = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), None, rule, 0)
     np.testing.assert_allclose(none.last, settle(Mind(*map(np.asarray, first)), rule).last, atol=1e-5)
 
 
+def others(rule, m):
+    """The boards after the other three replies, where a thought has started after a glance at all six."""
+    at, way, p = (np.asarray(x) for x in (m.at, m.way, m.p))
+    return np.where((at >= 0) & (way == 0), np.isfinite(p[np.arange(len(at))[:, None], np.maximum(at, 0), 3:]).sum(-1), 0).sum(1) if rule.glance else np.zeros(len(at), int)
+
+
 @pytest.mark.parametrize("width, K", [(4, 4), (12, 4), (96, 4), (12, 8)])
-@pytest.mark.parametrize("rule", [replace(DEEP, enough=0.003), replace(WIDE, enough=0.002), replace(RULES[2], enough=0.01), replace(RULES[3], enough=0.004), replace(RULES[4], enough=0.02)])
+@pytest.mark.parametrize("rule", [replace(LOOKS, enough=0.002), replace(DEEP, enough=0.003), replace(WIDE, enough=0.002), replace(RULES[2], enough=0.01), replace(RULES[3], enough=0.004), replace(RULES[4], enough=0.02)])
 def test_thoughts_are_shared_out_and_nobody_notices(rule, width, K):
     """Every position thinks as if it were alone, whatever the others do and however few thoughts are pictured at once; easy ones are done sooner. With eight candidates it also thinks about a fifth."""
     jnp = pytest.importorskip("jax.numpy")
@@ -309,13 +374,13 @@ def test_thoughts_are_shared_out_and_nobody_notices(rule, width, K):
         assert who.shape == mv.shape
         return scrambled(jnp, z, mv)
     got, t = share_out(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), see, rule, 6, width)
-    assert set(asked) == {3 * width, 9 * width}
+    assert set(asked) == {(6 if rule.glance else 3) * width, 9 * width}
     close = np.isclose(got.last[:, :K], want.last[:, :K], atol=1e-4, equal_nan=True).all(1)
     may = [np.isfinite(np.asarray(choice(x, y, g.logp, rule))) for x, y in ((t, got), (m, want))]
     assert (may[0] == may[1]).all(1)[close].all() and (may[0].sum(1) > 4).any() == (K > 4)          # only what was thought about may be played
     same = (np.asarray(t.at) == m.at).all(1) & (np.asarray(t.way) == m.way).all(1)
     assert close.mean() > 0.9 and same.mean() > 0.85
-    cost = 1 + np.isfinite(np.asarray(t.v)).sum(1) + np.isfinite(np.asarray(t.v1)).sum((1, 2))
+    cost = 1 + np.isfinite(np.asarray(t.v)).sum(1) + np.isfinite(np.asarray(t.v1)).sum((1, 2)) + others(rule, t)
     np.testing.assert_array_equal(cost[same], boards[same])
     thoughts = (m.at >= 0).sum(1) - (m.at[:, :DREAM] >= 0).sum(1)
     assert thoughts.min() < rule.each and thoughts.max() >= 2 * rule.each                           # some think much longer than others
@@ -352,14 +417,22 @@ def beginning(g, m, K):
     first = Mind(*(jnp.asarray(getattr(m, k)[:, :K + NINE * DREAM if k in "vdp" else DREAM], jnp.int32 if k in ("at", "way") else jnp.float32) for k in Mind._fields))
     z, moves = np.zeros((N, K + 36), np.uint32), np.zeros((N, K + 36, 6), np.int32)
     slot = {(i, b): k for i in range(N) for k, b in enumerate(g.x["at"][i]) if b >= 0 and g.x["way"][i, k] == 0}
+    chances = np.array(first.p)
+
+    def put(i, here, b):
+        z[i, here], moves[i, here] = g.there[i, b][:2]
+        if here >= K and (i, b) in g.likeliest:                                                       # the dream itself has not looked at the boards after the moves here
+            moves[i, here], chances[i, here] = g.likeliest[i, b]
     for i in range(N):
         for b in range(K):
-            z[i, b], moves[i, b] = g.there[i, b][:2]
+            put(i, b, b)
+            if b >= DREAM and (i, b) in g.likeliest:
+                moves[i, b], chances[i, b] = g.likeliest[i, b]
         for j in range(DREAM):
             if m.at[i, j] >= 0:
                 for r in range(9):
-                    z[i, K + 9 * j + r], moves[i, K + 9 * j + r] = g.there[i, K + 9 * slot[i, m.at[i, j]] + r][:2]
-    return first, z, moves
+                    put(i, K + 9 * j + r, K + 9 * slot[i, m.at[i, j]] + r)
+    return first._replace(p=jnp.asarray(chances)), z, moves
 
 
 TWO_CARDS = """
@@ -372,7 +445,7 @@ from chessr.dreamlearn import DreamLearner
 from chessr.wider import Mind, go_on
 import test_wider as T
 assert len(jax.devices()) == 2
-for rule in (T.WIDE, T.DEEP, T.replace(T.WIDE, enough=0.001)):
+for rule in (T.WIDE, T.DEEP, T.replace(T.WIDE, enough=0.001), T.LOOKS, T.replace(T.LOOKS, enough=0.001)):
     g, _, _, _, m = T.thought(rule, 0)
     rng = np.random.default_rng(3)
     rows = [np.asarray(x, np.int32 if k in ("at", "way") else np.float32) for k, x in zip(Mind._fields, m)] + [g.logp, rng.integers(0, 2 ** 32, (T.N, 40), np.uint32), rng.integers(0, 1000, (T.N, 40, 6))]
