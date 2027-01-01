@@ -2134,4 +2134,4 @@ What the table cannot say is how large a level step should be: while the steps a
 [Morales-Brotons and others](https://arxiv.org/abs/2411.18704)). So from now on two such averages run beside the lesson (`--averages 0.1,0.05` in `scripts/school.py`), which knows nothing of them. They are graded at every check, and the best of the three networks is kept.
 
 **How it will be read.** The third night's steps are as large as they were when the second night's average fell fastest, they stay level for four fifths of the night and then fall in a straight line to nothing (`--hold 0.8`). The weights from just before the fall are kept for a fourth night. If the averages show nothing
-clear, the third night is a cosine with a largest step of 1.2e-4, as planned.
+clear, the third night is a cosine with a largest step of 1.2e-4, as planned. `scripts/step_size.py` does the reading: three checks in a row of each average, taken to be as old as the weights in it are; clear means that both averages name the same size within a factor of 1.5. (Written and tested before that night has begun.)
