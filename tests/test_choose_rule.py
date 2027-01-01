@@ -37,16 +37,22 @@ def test_a_job_is_read(tmp_path):
 
 def test_the_better_short_rule_wins_if_it_passes(tmp_path):
     a, b, worse, dear = job(tmp_path, "a", 0.1, 180, 1), job(tmp_path, "b", 0.2, 190, 2), job(tmp_path, "c", -0.1, 150, 3), job(tmp_path, "d", 0.3, 207, 4)
-    assert cr.choose([a, b], None) == cr.choose([b, a], None) == "b"
-    assert cr.choose([a, dear], None) == "a"                                                         # one board too many
-    assert cr.choose([worse], None) is None
-    assert cr.choose([worse], b) == "b"
+    assert cr.choose([a, b]) == cr.choose([b, a]) == "b"
+    assert cr.choose([a, dear]) == "a"                                                               # one board too many
+    assert cr.choose([worse]) is None
+    assert cr.choose([worse], [b]) == "b"
 
 
 @pytest.mark.parametrize("better, winner", [(0.15, "long"), (0.115, "short"), (0.05, "short")])
 def test_the_long_rule_has_to_earn_its_boards(tmp_path, better, winner):
     short, long = job(tmp_path, "short", 0.1, 180, 1), job(tmp_path, "long", better, 384, 2)
-    assert cr.choose([short], long) == winner
+    assert cr.choose([short], [long]) == winner
+
+
+def test_of_two_long_rules_the_better_one_is_asked(tmp_path):
+    short, long, both, worse = job(tmp_path, "short", 0.1, 180, 1), job(tmp_path, "long", 0.15, 384, 2), job(tmp_path, "both", 0.25, 480, 3), job(tmp_path, "worse", -0.1, 480, 4)
+    assert cr.choose([short], [long, both]) == cr.choose([short], [both, long]) == "both"
+    assert cr.choose([short], [long, worse]) == "long" and cr.choose([short], [worse]) == "short"
 
 
 def test_jobs_are_compared_by_way_of_todays_player(tmp_path):

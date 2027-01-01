@@ -84,6 +84,7 @@ AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"],
 SECOND = ["--new", f"wide_more={MORE}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark", "--practice", given, "--think", f"{root}/configs/think.json"]          # with today's dream, and with one that thinks on
 SECOND_THOUGHTS = ["--think", f"{root}/configs/second.json", "--today-thinks", f"{root}/configs/think.json", "--least", 0, "--today", NEW, "--planner", LATER["planner"], "--run", "second_mark", "--practice", given, "--plain"]
 LONGER = [x.replace("second.json", "second_many.json").replace("second_mark", "second_mark_long") if isinstance(x, str) else x for x in SECOND_THOUGHTS]
+BOTH = [x.replace("second_many.json", "second_both.json").replace("second_mark_long", "second_mark_both") if isinstance(x, str) else x for x in LONGER]
 PROPOSED = "optimist"                                                                           # the copy that proposes best (scripts/try_proposals.py read)
 PROPOSALS = f"{data}/runs/school_{PROPOSED}/school.npz"                                         # step 8's network with it
 
@@ -192,6 +193,10 @@ PLANS = {
                                                            "--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)]},
     # the same as `second-mark`, but it thinks on as long as a thought is worth three hundredths of that, with twice the boards: for the match it has to be clearly better than the better one of the two
     "second-mark-long": {"needs": "Cuda", "steps": [step("test_school.py", *LONGER, "--precision", "mixed_float16", "--n-held-out", 10000, "--batch", 64, minutes=170)]},
+    # the same as `second-mark-long`, with the glance at six: only if the glance has passed in the lab
+    "second-mark-both": {"needs": "Cuda", "steps": [step("test_school.py", *BOTH, "--precision", "mixed_float16", "--n-held-out", 10000, "--batch", 64, minutes=200)]},
+    "second-both-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
+        step("test_school.py", *BOTH, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
     "second-long-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *LONGER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
     "second-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
@@ -291,8 +296,10 @@ def by_rule(name):
     return f"none=rule:{rule['end'][3] if rule.get('end') else rule['trust']}"
 
 
-# Saturday's marks choose one of these rules: eight candidates; four; eight, with a glance at six replies; eight, and thinking on for twice as long (with half the games at once, because of the memory)
-for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170)), ("-four", "second_four", CARDS, (230, 170)), ("-glance", "second_glance", CARDS, (230, 170)), ("-long", "second_many", ["--workers", 4, "--group", 32, "--max-groups", 2], (500, 320))):
+# Saturday's marks choose one of these rules: eight candidates; four; eight, with a glance at six replies; eight, and thinking on for twice as long (with half the games at once, because of the memory); and that with the glance
+FEWER = ["--workers", 4, "--group", 32, "--max-groups", 2]
+for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170)), ("-four", "second_four", CARDS, (230, 170)), ("-glance", "second_glance", CARDS, (230, 170)), ("-long", "second_many", FEWER, (500, 320)),
+                                               ("-both", "second_both", FEWER, (500, 320))):
     way = ["--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW, "--think", f"{root}/configs/{name}.json", *DREAM]
     short = "second" + suffix.replace("-", "_")
     for small, where, precision in (("", {"needs": "Cuda"}, "mixed_float16"), ("-small", {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16")):
@@ -319,13 +326,14 @@ PLANS["where"], PLANS["where-small"] = ({**where, "steps": [step("where_time_goe
                                                                                 ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", ["--n", 4, "--boards", "8", "--times", 1], 60)))
 # the wide network after its second night, if one of these rules has won by then: the mark, with today's dream and with one that thinks on by that rule; then 1,000 games against step 8's network that thinks in the same
 # way; and against Stockfish. No planner anywhere. In miniature with the network of the first night
-for suffix, name, cards, (mark, alone, measured) in (("-second", "second", CARDS, (150, 230, 170)), ("-four", "second_four", CARDS, (150, 230, 170)), ("-glance", "second_glance", CARDS, (150, 230, 170)), ("-long", "second_many", ["--workers", 4, "--group", 32, "--max-groups", 2], (230, 500, 320))):
+for suffix, name, cards, (mark, alone, measured) in (("-second", "second", CARDS, (150, 230, 170)), ("-four", "second_four", CARDS, (150, 230, 170)), ("-glance", "second_glance", CARDS, (150, 230, 170)), ("-long", "second_many", FEWER, (230, 500, 320)),
+                                                     ("-both", "second_both", FEWER, (230, 500, 320))):
     rule, goes_on = by_rule(name), ["--think", f"{root}/configs/{name}.json"]
     for small, where, precision, judge in (("", {"needs": "Cuda"}, "mixed_float16", MORE), ("-small", {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", WIDE)):
         way = ["--new", rule, "--old", rule, "--dream", "3,3", "--same-dream", "--old-leads", "--new-judge", judge, *goes_on, *DREAM, "--precision", precision]
         PLANS[f"more-mark{suffix}{small}"] = {**where, "steps": [step(
             "test_school.py", "--new", f"wide_more={judge}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark" + suffix.replace("-", "_"), "--practice", given, "--plain", *goes_on, "--precision", precision,
-            *(["--n", 16, "--n-held-out", 32, "--batch", 16] if small else ["--batch", 64] if suffix == "-long" else []), minutes=110 if small else mark)]}
+            *(["--n", 16, "--n-held-out", 32, "--batch", 16] if small else ["--batch", 64] if cards is FEWER else []), minutes=110 if small else mark)]}
         PLANS[f"more-match{suffix}{small}"] = {**where, "steps": [step(
             "duel_planners.py", "--name", "more_vs_step8" + suffix.replace("-", "_"), "--valuer", NEW, "--old-thinks", *way, *([*TINY, "--n-openings", 4] if small else cards), minutes=110 if small else alone)]}
         PLANS[f"more-stockfish{suffix}{small}"] = {**where, "steps": [step(

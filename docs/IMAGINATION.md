@@ -2079,6 +2079,9 @@ The recorder keeps the three from now on. The run that is on its way on a free p
 
 That compares with the glance alone, at as many boards. The best of the seven on the openings with even numbers has to give away at least 0.015 less on the others, the whole interval above 0; then it is built into the player. If not, or if the glance itself does not pass, it stays out.
 
+**Both together** (added the same evening, still before any number). If the glance passes, the strongest way of thinking there is would be the long one with the glance, and a match each for the two would cost a week's hours. So the two together get a mark of their own on Saturday (`configs/second_both.json`, plan `second-mark-both`;
+without a pass it does not run). Nothing is fitted for it. It counts as a long one: of the two long ones the one that gives away less is asked, and it goes into the match only if it gives away at least 0.03 less than the best short one on the same positions, the whole interval above 0 (`scripts/choose_rule.py`).
+
 ### More practice of the same kind? (2027-01-01, a look at the first wide night, nothing is trained)
 
 Would Stockfish have to value more positions for the next nights? A network that has too little to practise on gets better at what it has practised than at what it has not. The wide network has not: at the end of its first night the error between the moves was 0.0513 on practice it had seen about once, and 0.0513

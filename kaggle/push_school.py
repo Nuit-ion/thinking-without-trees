@@ -23,6 +23,8 @@ WAITING = {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson"]}                
 
 MORE = {"sets": [OLD, *SHARDS], "from": VALUED + [ME + "lesson", ME + "wins"]}                          # everything there is: for the second night of step 9
 
+KINDS, LONG = ("", "-four", "-glance", "-long", "-both"), ("-long", "-both")                            # the new ways of thinking, and those that look at twice as many boards
+
 PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in kaggle/school/job.py, so that they can still change while it waits
     "lesson": ("tpu", 535, {"sets": [OLD, *SHARDS], "from": VALUED}),
     "data": ("cpu", 40, {"sets": [OLD, SHARDS[1]]}),
@@ -53,14 +55,14 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{f"uneven-lab-{k}": ("cpu", 80, {"sets": [OLD], "from": [ME + "wider-narrow", *(ME + f"second-lab-{i}" for i in range(3))]}) for k in range(2)},
     "wide-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wins"]}),
     "more-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),                    # the same after the second night
-    **{f"more-{what}{k}{small}": ("cpu" if small else "gpu", 120 if small else limit[k == "-long"], {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + ("wins" if small else "wide-more")]})
-       for what, limit in (("mark", (160, 240)), ("match", (240, 515)), ("stockfish", (180, 335))) for k in ("-second", "-four", "-glance", "-long") for small in ("", "-small")},      # by the rule that has won
+    **{f"more-{what}{k}{small}": ("cpu" if small else "gpu", 120 if small else limit[k in LONG], {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + ("wins" if small else "wide-more")]})
+       for what, limit in (("mark", (160, 240)), ("match", (240, 515)), ("stockfish", (180, 335))) for k in ("-second", *KINDS[1:]) for small in ("", "-small")},      # by the rule that has won
     "more-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),
-    **{f"second-wins{k}{small}": ("cpu" if small else "gpu", 190 if small else 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards"]}) for k in ("", "-four", "-glance", "-long") for small in ("", "-small")},
+    **{f"second-wins{k}{small}": ("cpu" if small else "gpu", 190 if small else 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards"]}) for k in KINDS for small in ("", "-small")},
     **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards"]}) for p, m, limit in (("think-mark", "gpu", 160), ("think-match", "gpu", 240), ("think-stockfish", "gpu", 120), ("think-small", "cpu", 120),
-                                                                                                                                ("second-mark", "gpu", 120), ("second-mark-four", "gpu", 120), ("second-mark-glance", "gpu", 120), ("second-mark-long", "gpu", 180), ("second-small", "cpu", 110), ("second-long-small", "cpu", 110), 
-                                                                                                                                *((f"second-{game}{k}{small}", "cpu" if small else "gpu", 120 if small else limit[k == "-long"]) for game, limit in (("match", (240, 515)), ("planner", (240, 515)), ("stockfish", (180, 335)))
-                                                                                                                                  for k in ("", "-four", "-glance", "-long") for small in ("", "-small")),
+                                                                                                                                ("second-mark", "gpu", 120), ("second-mark-four", "gpu", 120), ("second-mark-glance", "gpu", 120), ("second-mark-long", "gpu", 180), ("second-mark-both", "gpu", 210), ("second-both-small", "cpu", 110), ("second-small", "cpu", 110), ("second-long-small", "cpu", 110), 
+                                                                                                                                *((f"second-{game}{k}{small}", "cpu" if small else "gpu", 120 if small else limit[k in LONG]) for game, limit in (("match", (240, 515)), ("planner", (240, 515)), ("stockfish", (180, 335)))
+                                                                                                                                  for k in KINDS for small in ("", "-small")),
                                                                                                                                 ("think-plain", "gpu", 240), ("think-plain-small", "cpu", 110), ("think-plain-0", "gpu", 140), ("think-plain-1", "gpu", 140))},
     **{p: ("cpu", 110, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}) for p in ("mistakes", "mistakes-400", "mistakes-800")},
     **{p: ("cpu", 185, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}) for p in ("finer-0", "finer-1")},

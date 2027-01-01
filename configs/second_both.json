@@ -1,0 +1,20 @@
+{
+ "rule": {
+  "own": 0.124,
+  "soft": 0.0229,
+  "prior": 0.246,
+  "trust": 0.00641,
+  "each": 4,
+  "doubt": 1.58,
+  "least": 0.00833,
+  "theirs": 2.08,
+  "ours": 0.293,
+  "share": 0.87,
+  "enough": 2.43e-05,
+  "candidates": 8,
+  "glance": 0.02,
+  "end": [0.136, 0.011, 0.081, 0.0043, 0.45]
+ },
+ "rounds": 60,
+ "note": "configs/second_many.json and configs/second_glance.json together: a thought may be worth as little as three hundredths of what configs/second.json asks for, and it goes on with three of the six likeliest replies, chosen by a glance (docs/IMAGINATION.md, \"Both together\"). Nothing is fitted for the two together."
+}
