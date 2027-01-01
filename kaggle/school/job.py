@@ -252,6 +252,12 @@ PLANS["second-match"], PLANS["second-match-small"] = ({**where, "steps": [step(
     "duel_planners.py", "--name", "second_vs_think", "--new", BY_RULE, "--old", f"none={LATER['planner']}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
     "--think", f"{root}/configs/second.json", "--old-think", f"{root}/configs/think.json", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
         ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 110)))
+# and against Stockfish, a measuring stick for after that match: the 200 openings of `think-stockfish` with both colours, 3,000 and 10,000 nodes a move
+PLANS["second-stockfish"], PLANS["second-stockfish-small"] = ({**where, "steps": [step(
+    "duel_planners.py", "--name", "second_vs_stockfish", "--new", BY_RULE, "--old", BY_RULE, "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
+    "--think", f"{root}/configs/second.json", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
+        ({"needs": "Cuda"}, "mixed_float16", ["--n-openings", 200, "--sf-nodes", 3000, 10000, *CARDS], 170),
+        ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 2, "--sf-nodes", 100, 300], 110)))
 # today's network with the last layer of the copy that proposes best (PROPOSED) against today's network; both think on in the same way, no planner on either side
 PLANS["proposals-match"], PLANS["proposals-match-small"] = ({**where, "steps": [proposals_mark(minutes=0)[0], step(
     "duel_planners.py", "--name", "proposals_vs_today", "--new", "none=rule:0.0042", "--old", "none=rule:0.0042", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads",
