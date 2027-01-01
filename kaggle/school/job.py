@@ -265,7 +265,7 @@ PLANS["think-plain"], PLANS["think-plain-small"] = ({**where, "steps": [step(
         ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 100)))
 for part in (0, 1):                                                        # the same in two halves, for what is left of a week's hours: it counts when both are there (scripts/join_match.py)
     PLANS[f"think-plain-{part}"] = {"needs": "Cuda", "steps": [{**x, "args": [*x["args"], "--part", f"{part}/2"], "minutes": 130} for x in PLANS["think-plain"]["steps"]]}
-# the new way of thinking (configs/second.json) by its rule alone, because the planner has learned with the short dream, against today's best player, planner and all
+# the new way of thinking by its rule alone, because the planner has learned with the short dream, against today's best player, planner and all
 def by_rule(name):
     """No planner, only the rule of this file, with the trust in the first impression that it has in its last word."""
     with open(f"{root}/configs/{name}.json") as f:
@@ -273,17 +273,18 @@ def by_rule(name):
     return f"none=rule:{rule['end'][3] if rule.get('end') else rule['trust']}"
 
 
-BY_RULE = by_rule("second")
-PLANS["second-match"], PLANS["second-match-small"] = ({**where, "steps": [step(
-    "duel_planners.py", "--name", "second_vs_think", "--new", BY_RULE, "--old", f"none={LATER['planner']}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
-    "--think", f"{root}/configs/second.json", "--old-think", f"{root}/configs/think.json", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
-        ({"needs": "Cuda"}, "mixed_float16", CARDS, 230), ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 4], 110)))
-# and against Stockfish, a measuring stick for after that match: the 200 openings of `think-stockfish` with both colours, 3,000 and 10,000 nodes a move
-PLANS["second-stockfish"], PLANS["second-stockfish-small"] = ({**where, "steps": [step(
-    "duel_planners.py", "--name", "second_vs_stockfish", "--new", BY_RULE, "--old", BY_RULE, "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
-    "--think", f"{root}/configs/second.json", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (
-        ({"needs": "Cuda"}, "mixed_float16", ["--n-openings", 200, "--sf-nodes", 3000, 10000, *CARDS], 170),
-        ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", [*TINY, "--n-openings", 2, "--sf-nodes", 100, 300], 110)))
+# Saturday's marks choose one of three rules: eight candidates; four; eight, and thinking on for twice as long (with half the games at once, because of the memory)
+for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170)), ("-four", "second_four", CARDS, (230, 170)), ("-long", "second_many", ["--workers", 4, "--group", 32, "--max-groups", 2], (500, 320))):
+    way = ["--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW, "--think", f"{root}/configs/{name}.json", *DREAM]
+    short = "second" + suffix.replace("-", "_")
+    for small, where, precision in (("", {"needs": "Cuda"}, "mixed_float16"), ("-small", {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16")):
+        PLANS[f"second-match{suffix}{small}"] = {**where, "steps": [step(
+            "duel_planners.py", "--name", f"{short}_vs_think", "--new", by_rule(name), "--old", f"none={LATER['planner']}", "--old-think", f"{root}/configs/think.json", *way, "--precision", precision,
+            *([*TINY, "--n-openings", 4] if small else cards), minutes=110 if small else alone)]}
+        # and against Stockfish, a measuring stick for after that match: the 200 openings of `think-stockfish` with both colours, 3,000 and 10,000 nodes a move
+        PLANS[f"second-stockfish{suffix}{small}"] = {**where, "steps": [step(
+            "duel_planners.py", "--name", f"{short}_vs_stockfish", "--new", by_rule(name), "--old", by_rule(name), *way, "--precision", precision,
+            *([*TINY, "--n-openings", 2, "--sf-nodes", 100, 300] if small else ["--n-openings", 200, "--sf-nodes", 3000, 10000, *cards]), minutes=110 if small else measured)]}
 # today's network with the last layer of the copy that proposes best (PROPOSED) against today's network; both think on in the same way, no planner on either side
 PLANS["proposals-match"], PLANS["proposals-match-small"] = ({**where, "steps": [proposals_mark(minutes=0)[0], step(
     "duel_planners.py", "--name", "proposals_vs_today", "--new", "none=rule:0.0042", "--old", "none=rule:0.0042", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads",
