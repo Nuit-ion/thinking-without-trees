@@ -68,6 +68,44 @@ def test_from_end_to_end(record, monkeypatch, capsys):                          
     assert len(told) == 3 and [len(t) for t in told] == [len(tl.PRICES)] * 3 and told[0] != told[2] and sum(a == b for a, b in zip(told[0], told[1])) >= len(tl.PRICES) - 2
 
 
+def test_another_network_thinks_about_the_same_moves(record, monkeypatch):                         # noqa: F811
+    (folder, d), before = record, made_up
+
+    def other(tokens, ids, whole=False):
+        """Finds other moves likely: the same numbers the other way round."""
+        w, e, which, best, *lp = before(tokens, ids, True)
+        lp = np.where(np.isfinite(lp[0]), -np.arange(lp[0].shape[1])[::-1] * 0.1, -np.inf)
+        order = np.argsort(-lp, 1, kind="stable")[:, :6]
+        out = (1 - w, e, order, np.take_along_axis(lp, order, 1))
+        return [*out, lp] if whole else list(out)
+    ask = ["think", "--record", folder / "eight", "--judge", "made up", "--think", folder / "rule.json", "--block", 30, "--rounds", 4, "--price", 1]
+    run(monkeypatch, folder, *ask, "--run", "one")
+    monkeypatch.setattr(sys.modules[__name__], "made_up", other)
+    run(monkeypatch, folder, *ask, "--run", "two", "--same-moves")
+    run(monkeypatch, folder, *ask, "--run", "three")
+    one, two, three = (tl.taken(folder / k) for k in ("one", "two", "three"))
+    assert np.array_equal(one["index"], two["index"])
+    assert all(set(a) == set(b) for a, b in zip(one["moves"], two["moves"]))                        # the same moves ...
+    assert not np.array_equal(one["moves"], two["moves"]) and not all(set(a) == set(b) for a, b in zip(one["moves"], three["moves"]))         # ... in its own order, and it would have taken others
+
+
+def test_why_it_still_goes_wrong_after_long_thinking(record, monkeypatch, capsys):               # noqa: F811
+    import check_mistakes as cm
+    folder, d = record
+    run(monkeypatch, folder, "think", "--record", folder / "eight", "--judge", "made up", "--think", folder / "rule.json", "--block", 30, "--rounds", 14, "--price", 0.1, "--run", "long_why")
+    index, chosen, lost, moves, sf = cm.longer_choices(folder / "long_why", folder / "labels", 0.1)
+    x = tl.taken(folder / "long_why")
+    assert np.array_equal(index, x["index"]) and np.array_equal(chosen, x["worth"][-1].argmax(1)) and (lost >= 0).all() and (lost > 0.01).sum() > 4
+    monkeypatch.setattr(sys, "argv", ["check_mistakes.py", "--record", str(folder / "eight"), "--labels", str(folder / "labels"), "--judge", "made up", "--think", str(folder / "rule.json"), "--run", "why_long",
+                                      "--longer", str(folder / "long_why"), "--price", "0.1", "--rounds", "14", "--nodes", "3000", "--workers", "2", "--n", "8", "--least", "0.01", "--deep", "5"])
+    capsys.readouterr()
+    cm.main()
+    said, got = capsys.readouterr().out, json.loads((folder / "why_long/mistakes.json").read_text())
+    assert "differs from the best move in 100%" in said and len(got["mistakes"]) > 1               # it has chosen the same moves again: it thought as long
+    boards = x["boards"][-1][np.isin(x["index"], index[lost > 0.01])]
+    assert float(said.split("of them, ")[1].split(" boards each")[0]) > 0.5 * boards.mean()
+
+
 def test_a_price_stops_it_where_no_thought_is_worth_so_much():
     d = {"left": np.array([[9, 1, 5.0], [3, 0.5, 4], [1, 0.2, 3]]), "boards": np.array([[57] * 3, [105] * 3, [153] * 3]), "asked": 1.0, "group": np.arange(3),
          "worth": np.array([[[1, 0], [0, 1], [1, 0]], [[0, 1], [0, 1], [1, 0]], [[1, 0], [1, 0], [0, 1.0]]])}
@@ -78,3 +116,15 @@ def test_a_price_stops_it_where_no_thought_is_worth_so_much():
     assert "    73 boards" in lines[0] and "gives away 3.333" in lines[0] and "another move in 0.0%" in lines[0]
     assert "   121 boards" in lines[1] and "gives away 3.333; less than with price 5: +0.000" in lines[1] and "another move in 66.7%" in lines[1]
     assert "   153 boards" in lines[2] and "gives away 6.667; less than with price 5: -3.333" in lines[2] and "another move in 100.0%" in lines[2]
+
+
+def test_the_same_moves_in_another_order_keep_their_labels(tmp_path):
+    from try_wider import labelled
+    moves = np.array([[5, 3, 8, 2]] * 98 + [[7, 1, 4, -1], [6, 9, 2, 1]])
+    sf = np.where(moves < 0, np.nan, moves / 10)                                                    # so a value tells its move
+    np.savez(tmp_path / "labels_0.npz", index=np.arange(100)[::-1], moves=moves[::-1], sf=sf[::-1])
+    mine = moves.copy()
+    mine[0], mine[98], mine[99] = (3, 5, 8, 2), (1, 7, 4, -1), (6, 9, 2, 3)                         # two in another order, and one whose last move is another
+    i, v = labelled({"index": np.arange(103), "moves": np.concatenate([mine, mine[:3]])}, np.arange(103), tmp_path)
+    assert list(i) == list(range(99))
+    assert np.allclose(np.where(v == 65535, -0.1, v / 65534), np.where(mine[:99] < 0, -1, mine[:99]) / 10, atol=1e-4)

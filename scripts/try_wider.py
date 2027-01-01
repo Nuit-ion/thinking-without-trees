@@ -36,14 +36,18 @@ MINE = []
 
 
 def labelled(x, i, folder):
-    """The rows i whose candidates scripts/label_candidates.py has valued, and these values, two bytes each."""
+    """The rows i whose candidates scripts/label_candidates.py has valued, and these values, two bytes each. Another machine rounds differently: moves that are about as likely may stand in another order there, and
+    now and then the last one is another move. Such a position is left out."""
     L = [dict(np.load(f)) for f in sorted(Path(folder).glob("labels_*.npz"))]
     index, moves, sf = (np.concatenate([y[k] for y in L]) for k in ("index", "moves", "sf"))
     place = {int(k): j for j, k in enumerate(index)}
     i = i[[int(k) in place for k in x["index"][i]]]
-    j = [place[int(k)] for k in x["index"][i]]
-    assert (moves[j] == x["moves"][i]).all()
-    return i, np.where(np.isnan(sf[j]), 65535, np.rint(np.nan_to_num(sf[j]) * 65534)).astype(np.uint16)
+    j = np.array([place[int(k)] for k in x["index"][i]], int)
+    mine, same = x["moves"][i], x["moves"][i][:, :, None] == moves[j][:, None]
+    known = (same.any(2) | (mine < 0)).all(1)
+    assert (~known).sum() <= max(5, 0.02 * len(known))
+    i, v = i[known], np.where(mine < 0, np.nan, np.take_along_axis(sf[j], same.argmax(2), 1))[known]
+    return i, np.where(np.isnan(v), 65535, np.rint(np.nan_to_num(v) * 65534)).astype(np.uint16)
 
 
 def load(folders, kept_back, part, of, finer="", labels=""):

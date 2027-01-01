@@ -2,6 +2,7 @@
 
     python scripts/check_mistakes.py --record data/runs/thoughts_narrow --judge data/runs/school/school.npz --think configs/think.json
     python scripts/check_mistakes.py --record data/runs/eight_narrow --labels data/runs/eight_labels --judge data/runs/school/school.npz --think configs/second.json         the way of thinking of chessr/wider.py
+    python scripts/check_mistakes.py ... --longer data/runs/longer --price 0.02 --rounds 60          what is left after thinking as long as scripts/think_longer.py did
 
 Takes recorded positions (scripts/record_thoughts.py) in which the rule's choice gives away more than --least, and thinks again there on real boards, so that every board has its moves. Stockfish then looks much
 longer (--nodes) at the best move and at the chosen one. Where the mistake is real, take the move the player judges worse of the two, and follow Stockfish's best play from there, asking the network about every board
@@ -24,6 +25,7 @@ import os
 import sys
 import time
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 
 os.environ["KERAS_BACKEND"] = "jax"
@@ -74,6 +76,17 @@ def wider_choices(folder, labels, rule, rounds) -> tuple:
     return tuple(np.concatenate(o) for o in zip(*out))
 
 
+def longer_choices(folder, labels, price) -> tuple:
+    """The same for a player that has thought for long (scripts/think_longer.py) and stops when no thought is worth `price` times what its rule asks for."""
+    import think_longer as tl
+    from try_wider import labelled
+    d = tl.taken(folder)
+    i, sf = labelled(d, np.arange(len(d["index"])), labels)
+    sf, n = np.where(sf == 65535, np.nan, sf / 65534.0), np.arange(len(i))
+    c = np.where(np.isnan(sf), -np.inf, d["worth"][tl.stopped(d, price)[i], i]).argmax(1)
+    return d["index"][i], c, np.nanmax(sf, 1) - sf[n, c], d["moves"][i], sf
+
+
 def pictured(rec, m) -> list:
     """What the record calls the boards after our answers in these thoughts, position by position (chessr/wider.py, `thinking`)."""
     row, names = np.arange(rec.n)[:, None], np.tile(np.arange(rec.K), (rec.n, 1))
@@ -108,6 +121,9 @@ def main():
     ap.add_argument("--judge", required=True)
     ap.add_argument("--think", required=True)
     ap.add_argument("--labels", default="", help="the record is one of scripts/record_wider.py with all its candidates valued (scripts/label_candidates.py), and the rule one of chessr/wider.py")
+    ap.add_argument("--longer", default="", help="the folder of the long_*.npz of scripts/think_longer.py: what is left after such long thinking by the rule")
+    ap.add_argument("--price", type=float, default=0.02, help="with --longer: a thought has to be worth so many times what the rule asks for")
+    ap.add_argument("--rounds", type=int, default=60, help="with --longer: so many rounds at most")
     ap.add_argument("--run", default="mistakes")
     ap.add_argument("--base", default=str(paths.RUNS / "rl_long/last.keras"))
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
@@ -124,7 +140,11 @@ def main():
 
     def say(*x):
         print(f"[{(time.time() - t0) / 60:.1f} min]", *x, flush=True)
-    index, _, lost, *known = wider_choices(a.record, a.labels, rule, rounds) if a.labels else choices(a.record, rule, rounds)
+    if a.longer:
+        index, _, lost, *known = longer_choices(a.longer, a.labels, a.price)
+        rule, rounds = replace(rule, enough=rule.enough * a.price), a.rounds
+    else:
+        index, _, lost, *known = wider_choices(a.record, a.labels, rule, rounds) if a.labels else choices(a.record, rule, rounds)
     wrong = np.flatnonzero(lost > a.least)
     say(f"{len(lost):,} recorded positions; the thinking player gives away {100 * lost.mean():.3f} per 100 moves, {100 * lost[wrong].sum() / lost.sum():.0f}% of it in the {len(wrong):,} positions where it loses more than {a.least}")
     mine = np.sort(np.random.default_rng(3).permutation(index[wrong])[a.skip:a.skip + a.n])

@@ -8,6 +8,8 @@ think   The player thinks in recorded positions of the openings to try on, on re
 read    What it gives away if it stops as soon as no thought is worth so much any more, for many such prices: one run shows all budgets. (A cheap player would not have thought quite the same: in its last round
         it would have left out the thoughts that are worth less than its price.) --weigh: what was pictured until then is weighed by the numbers of these rules; the more thoughts there are, the more sharply they
         want to be weighed.
+
+With --same-moves another network thinks about the very candidates of the record, in the order in which it finds them likely itself: then both can be compared move by move, and confer.
 """
 from __future__ import annotations
 
@@ -33,14 +35,15 @@ from test_deeper import numbers  # noqa: E402
 PRICES = (1, 0.5, 0.25, 0.12, 0.06, 0.03, 0.01)
 
 
-def recorder(tokens, look, K, room):
-    """The player at these positions, its K likeliest moves glanced at; and what it says of the positions themselves, with the numbers of these moves, -1: none."""
+def recorder(tokens, look, K, room, given=None):
+    """The player at these positions, its K likeliest moves glanced at; and what it says of the positions themselves, with the numbers of these moves, -1: none. given (n, any): only these moves."""
     bs = [enc.decode_board(t) for t in tokens]
     legal = [list(b.legal_moves) for b in bs]
     ids = [numbers(b, ms) for b, ms in zip(bs, legal)]
     (w, e, _, _, lp), tops, logp, number = look(tokens, ids, whole=True), [], np.full((len(bs), K), -np.inf), np.full((len(bs), K), -1, np.int16)
     for j, (ms, k, p) in enumerate(zip(legal, ids, lp)):
-        those = np.argsort(-p[:len(ms)], kind="stable")[:K]
+        those = np.argsort(-p[:len(ms)], kind="stable")
+        those = (those if given is None else those[np.isin(np.asarray(k)[those], given[j])])[:K]
         tops.append([ms[x] for x in those])
         logp[j, :len(those)], number[j, :len(those)] = p[those], [int(k[x]) for x in those]
     return rw.Recorder(bs, tops, logp, look, room), {"root_v": w, "root_d": e, "moves": number, "sf": np.full(logp.shape, np.nan)}
@@ -64,7 +67,8 @@ def think(a):
     asked, rule = rule.enough, replace(rule, enough=rule.enough * a.price)
     with np.load(Path(a.record) / "positions.npz") as z:
         tokens, group = z["tokens"], z["group"]
-    index = np.concatenate([np.load(f)["index"] for f in sorted(Path(a.record).glob("wider_*.npz"))])
+    index, moves = (np.concatenate([np.load(f)[k] for f in sorted(Path(a.record).glob("wider_*.npz"))]) for k in ("index", "moves"))
+    moves = dict(zip(index.tolist(), moves))
     mine = np.random.default_rng(8).permutation(index[group[index] % 5 < 3])[share::shares][:a.n or None]
     look, out, longest = rw.looker(a), paths.RUNS / a.run, 0.0
     out.mkdir(parents=True, exist_ok=True)
@@ -73,7 +77,7 @@ def think(a):
         if s and t - t0 + 1.15 * longest > 60 * a.until:
             print(f"[{(t - t0) / 60:.1f} min] time is over: {s:,} of {len(mine):,} positions", flush=True)
             break
-        r, about = recorder(tokens[i], look, max(rule.candidates, 4), wider.DREAM + rule.each * a.rounds)
+        r, about = recorder(tokens[i], look, max(rule.candidates, 4), wider.DREAM + rule.each * a.rounds, [moves[k] for k in i.tolist()] if a.same_moves else None)
         worth, boards, left = think_on(r, rule, a.rounds)
         most = int((r.x["at"] >= 0).sum(1).max())
         kept = {k: v[:, :most] if k in ("at", "way", "w1", "e1", "q1", "w2", "e2", "p2") else v for k, v in r.x.items()}
@@ -187,6 +191,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["think", "read"])
     ap.add_argument("--record", default="", help="the folder with positions.npz and wider_*.npz: only which positions")
+    ap.add_argument("--same-moves", action="store_true", help="with think: the candidates of the record instead of this network's own likeliest moves")
     ap.add_argument("--labels", default="", help="what scripts/label_candidates.py wrote")
     ap.add_argument("--weigh", default="", help="with read: rules by whose numbers it is weighed again, a.json,b.json")
     ap.add_argument("--workers", type=int, default=2)

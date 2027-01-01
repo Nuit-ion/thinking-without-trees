@@ -142,6 +142,12 @@ PLANS = {
     # is the network worse on the boards that decide its dreams than on those it practises on?
     **{f"decisive-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_decisive.py", "--record", f"{data}/runs/eight_narrow", "--judge", NEW, "--think", f"{root}/configs/second.json",
                                                                          "--n", 800, "--skip", 800 * k, minutes=110)]} for k in range(2)},
+    # two networks that think, each for itself, and then confer: the wide one thinks about the same positions and moves as step 8's in the plans below
+    **{f"wide-thinks-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("think_longer.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", WIDE, "--think", f"{root}/configs/second.json", "--same-moves",
+                                                                            "--run", "wide_thinks", "--price", 1, "--rounds", 12, "--share", f"{k}/4", "--block", 32, "--batch", 64, "--until", 680, minutes=695)]} for k in range(4)},
+    # and what is left after thinking much longer (the plans below, with a thought at a fiftieth of its price)?
+    **{f"longer-why-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--judge", NEW, "--think", f"{root}/configs/second.json",
+                                                                           "--longer", f"{data}/runs/longer", "--price", 0.02, "--rounds", 60, "--n", 300, "--skip", 300 * k, "--run", f"longer_why_{k}", minutes=300)]} for k in range(2)},
     # would it choose better if it thought much longer, up to fifteen times as long as it may today?
     **{f"longer-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("think_longer.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", NEW, "--think", f"{root}/configs/second.json", "--price", 0.02,
                                                                        "--share", f"{k}/4", "--batch", 64, "--until", 680, minutes=695)]} for k in range(4)},
