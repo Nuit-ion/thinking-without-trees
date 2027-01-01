@@ -71,9 +71,9 @@ def kept_apart(roots, check) -> np.ndarray:
     return np.unique(np.concatenate(keys))
 
 
-def read(jobs, made, apart, part: int, share: float, note: str):
+def read(jobs, made, apart, part: int, share: float, note: str, ours: float = 0):
     """A reader: takes files from `jobs`, puts rows into `made`. share: for how many of DeepMind's positions the list of allowed moves is written down
-    too, so that the network can name moves there. note: the list of what was downloaded."""
+    too, so that the network can name moves there; ours: in how many of our own it may do so. note: the list of what was downloaded."""
     lower_priority(5)
     while (job := jobs.get()) is not None:
         kind, path, n = job
@@ -93,6 +93,8 @@ def read(jobs, made, apart, part: int, share: float, note: str):
             elif kind == "families":
                 rows, size = data.without(data.shard_rows(path), apart), os.path.getsize(path)
                 made.put((kind, rows))
+                if k := int(ours * len(rows["tokens"])):
+                    made.put(("roots", {c: rows[c][:k] for c in ("tokens", "legal")}))
             else:
                 size = os.path.getsize(path)
                 made.put((kind, practice_rows(path)))
@@ -150,7 +152,7 @@ class Library:
             self.jobs.put(job)
         for _ in range(a.readers):
             self.jobs.put(None)
-        self.readers = [ctx.Process(target=read, args=(self.jobs, self.made, apart, a.part, a.root_share, str(note)), daemon=True) for _ in range(a.readers)]
+        self.readers = [ctx.Process(target=read, args=(self.jobs, self.made, apart, a.part, a.root_share, str(note), a.own_roots), daemon=True) for _ in range(a.readers)]
         was = os.environ.get("JAX_PLATFORMS")
         os.environ["JAX_PLATFORMS"] = "cpu"                     # a reader must never reach for the devices the lesson runs on
         for p in self.readers:
@@ -622,7 +624,8 @@ def main():
     ap.add_argument("--room", type=int, default=42_000_000, help="families, at most")
     ap.add_argument("--room-new", type=int, default=36_000_000)
     ap.add_argument("--often", type=float, default=2.5, help="how often a new tempting position is shown, on average, at most")
-    ap.add_argument("--root-share", type=float, default=0.06)
+    ap.add_argument("--root-share", type=float, default=0.06, help="in how many of DeepMind's positions the network may name moves that tempt it")
+    ap.add_argument("--own-roots", type=float, default=0, help="the same for our own positions; for a lesson without DeepMind's files")
     ap.add_argument("--name", type=int, default=2_200_000, help="positions in which it names moves at a time")
     ap.add_argument("--name-every", type=float, default=35, help="minutes; sooner if Stockfish would run out of work")
     ap.add_argument("--workers", type=int, default=0, help="processors for Stockfish (0: no new boards)")

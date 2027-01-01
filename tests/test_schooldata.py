@@ -132,6 +132,28 @@ def test_shelf_and_stream():
     assert f.draw(8)["tokens"].tolist() == [2, 3, 4, 5, 6, 7, 8, 9]
 
 
+def test_the_network_may_name_moves_in_our_own_positions():
+    import queue
+    sys.path.insert(0, str(paths.ROOT / "scripts"))
+    from school import read
+    if not SHARD.exists():
+        pytest.skip("our own positions are not here")
+    want = shard_rows(SHARD)
+    for ours, n in ((0, 0), (0.25, len(want["tokens"]) // 4)):
+        jobs, made = queue.Queue(), queue.Queue()
+        for job in (("families", str(SHARD), 0), None):
+            jobs.put(job)
+        read(jobs, made, np.zeros(0, np.uint64), 100, 0.5, "", ours)
+        got = dict(made.queue)
+        assert set(got) == ({"families", "read", "roots"} if ours else {"families", "read"}) and len(got["families"]["tokens"]) == len(want["tokens"])
+        if ours:
+            r = got["roots"]
+            assert len(r["tokens"]) == len(r["legal"]) == n > 10
+            bits = np.unpackbits(r["legal"], axis=1)
+            for i in range(0, n, n // 10):                                                      # which moves are allowed there, python-chess says
+                assert set(np.flatnonzero(bits[i])) == set(enc.legal_move_indices(enc.decode_board(r["tokens"][i])))
+
+
 def test_a_step_is_put_together_from_all_sources_or_from_what_there_is():
     sys.path.insert(0, str(paths.ROOT / "scripts"))
     from school import ROWS, Library

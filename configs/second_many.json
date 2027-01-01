@@ -10,9 +10,10 @@
   "theirs": 2.08,
   "ours": 0.293,
   "share": 0.87,
-  "enough": 1.62e-05,
+  "enough": 2.43e-05,
   "candidates": 8,
   "end": [0.136, 0.011, 0.081, 0.0043, 0.45]
  },
- "rounds": 60
+ "rounds": 60,
+ "note": "configs/second.json, but a thought may be worth as little as three hundredths of what it asks for, and all of it is weighed at the end with a last word of its own (docs/IMAGINATION.md, \"Much longer\"). In the lab, on the openings to try on, 2027-01-01: 0.054 less given away per 100 moves [0.028, 0.079], with 384 boards instead of 180."
 }

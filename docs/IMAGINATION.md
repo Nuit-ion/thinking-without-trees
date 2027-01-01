@@ -1365,6 +1365,18 @@ the wide one. Given away per 100 moves:
   over the files it has written.
 - *Then mark 1 again,* against step 8's network as before.
 
+**The third night** (plan, 2027-01-01, written before the second one has run; plan `wide-third`). The author allowed 50 GB of DeepMind's files, and after the second night they are used up. So the third one fetches nothing. It waits for the second one only because the place in the queue takes 19 to 52 hours
+and has to be taken at once.
+
+- It goes on from the second night's network, for a full night; learning rate up to 0.00012, then to zero with the clock.
+- *Boards:* 69% practice on moves that tempt it, 28% our own positions with Stockfish's values of five moves each, 3% single moves. In every step it glances at four times as many positions as there is room for, as in the second night.
+- *New practice from our own positions.* Until now the network named its tempting moves in DeepMind's positions. Now it does so in our own 99 million (`--own-roots`), and Stockfish answers with 5,000 nodes for every board, as before.
+- How it will be read is written down when the second night's numbers are there.
+
+**Why not Muon.** Muon, another way of turning gradients into steps, needs about half the computing of AdamW when a network learns from the beginning ([Moonlight](https://arxiv.org/html/2502.16982v1)). Ours goes on from what AdamW has taught it, and for that two papers find nothing to gain: with both well tuned,
+changing over ends where staying would have ended (a loss of 2.6580 instead of 2.6592, [The Ephemeral Cost of Switching Optimizers](https://arxiv.org/abs/2610.22650)), and a plain change is even a little worse ([Can Muon Fine-tune Adam-Pretrained Models?](https://arxiv.org/html/2605.10468v1)). The trial
+that was prepared for it (plan `trial-muon`, 2.6 hours of the graphics cards) is not run.
+
 ### Would it pay to think further ahead where it matters? (2026-12-30, a measurement, nothing is trained; written before the numbers are there)
 
 While the network waits for its second night, the graphics cards have ten free hours left that end on Saturday. They go to the question of what comes after the network. Wider dreams bring little: 0.05 less given away with three times
@@ -1867,9 +1879,37 @@ So the rule gets a last word of its own (`Rule.end` in `chessr/wider.py`): the o
 long run: longer thinking does pay, the question is how far. The long run is read twice, as it was thought and with the last word of `configs/second_many.json`, whose numbers are fixed now; the better of the two tables counts, by the rule above, and Saturday's mark on positions that none of this has seen decides
 in any case.
 
+**What the measurement says** (2027-01-01; 10,627 positions of 451 openings, 44 hours on free processors). *Passed: thinking twice as long is worth it.*
+
+| a thought must be worth | boards a move | gives away, weighed as today | with the last word of its own | that is less than today |
+|---|---|---|---|---|
+| what it must today, 12 rounds at most: the rule for the player | 180 | **0.875** | 0.880 | |
+| half of that | 219 | 0.871 | 0.872 | 0.004 [-0.019, 0.026] |
+| a quarter | 256 | 0.859 | 0.854 | 0.021 [-0.002, 0.047] |
+| an eighth | 302 | 0.852 | 0.839 | 0.036 [0.011, 0.062] |
+| a sixteenth | 344 | 0.845 | 0.838 | 0.037 [0.009, 0.065] |
+| **three hundredths** | **384** | 0.835 | **0.821** | **0.054 [0.028, 0.079]** |
+
+- *How it was counted matters here.* The reading I had planned gives a best gain of 0.047 [0.024, 0.070], a hair below the 0.05 asked for. But the run always thought all four thoughts of a round, also those that were not worth their price, and the player leaves them out. So the line "today's price" of that reading
+  is not today's player but one that looks at 222 boards. I noticed it while checking something else, how many boards the player will look at on Saturday. The table above replays from the same recordings what the player would think (`think_longer.py read --replay`); only 0.04 to 0.08 thoughts a position are missing in them.
+- So `configs/second_many.json` goes through the player's own mark as a third version (plan `second-mark-long`), on the 12,000 positions that none of this has seen. It looks at twice as many boards as the other two and has to earn them: it goes into the match instead of the better one of the short rules only
+  if it gives away at least 0.03 less than that one on the same positions, the whole interval above 0. (Written before any of the three marks has run.)
+
+**Why twice the boards bring so little.** Stockfish gives away a fifth to a third less with three times the nodes, this player 6% less with twice the boards.
+
+- *The doubts of single boards add up as they should, but they are not all there is.* Take the two best moves of a position and ask how wrong the distance between them is. The doubts of all their last boards, each by its weight, squared and added up, fall to a ninth: 31.5, 9.1, 6.0, 4.5 and 3.6
+  (ten thousandths) with 55, 154, 222, 297 and 400 boards. The real squared error of the same 10,617 pairs falls by a third only: 50.5, 39.4, 37.5, 35.7, 34.9.
+- *More than half of what is left is the same on all boards of a move.* If a fifth of the squared doubt about the board right after the move is added, a part that no thought removes, then what the player says is what it is, in every group from sure to unsure: 0.9 win chances of 100 said and 0.7 real,
+  2.3 and 2.2, 4.2 and 4.3, 7.2 and 7.9, 11.6 and 12.4.
+- *Sharing the boards out better does not help.* The player asks what the next thought is worth. That is known to be short-sighted: one thought may be worth nothing and five together much ([Frazier and Powell 2010](https://doi.org/10.1287/deca.1100.0190)). Asking for the value of a whole series of thoughts
+  instead gives away 0.011 less at best [-0.002, 0.023].
+- *It still makes the same mistakes* (`scripts/check_mistakes.py --longer`, plans `longer-why-0` and `-1`). 600 positions in which it gives away more than 0.02 after thinking for long, 635 boards each, and Stockfish's word with 1,000,000 nodes: 250 are real mistakes, in 23% of the positions its move is the better one.
+  The line breaks off: 34% of what they cost (33% with 280 boards); one of the fourth to sixth likeliest moves is missing: 18% (22%); the network does not see it even at the end of the line: 24% (21%); a move that is not among the six likeliest: 18% (12%); weighed wrongly: 6% (12%). Where a line breaks off the
+  network was off by 23 win chances of 100 and had expected 13, so nothing told the player to go on there. That takes a better eye.
+
 ### Two minds (2027-01-01, the plan, written before its numbers are there)
 
-**Where the idea comes from.** What one network can see is used up after about 180 boards. On the recordings nothing that only uses the same network helps any more: not twenty other ways of weighing one and the same tree of thoughts, averaged (0.876 given away instead of 0.871); not two trees led by
+**Where the idea comes from.** What one network can see is nearly used up after about 180 boards; twice as many bring 6% ("Much longer", above). On the recordings nothing else that only uses the same network helps: not twenty other ways of weighing one and the same tree of thoughts, averaged (0.876 given away instead of 0.871); not two trees led by
 different rules (0.874 to 0.892); not a fairer question for where to think, what a whole *series* of thoughts could change instead of a single one (0.5917 and 0.5921 with the same boards). Its mistakes show on all the boards of a line alike, so more of them do not cancel out.
 
 Another network makes partly other mistakes. In December I had asked step 8's network and the wide one about the same short dream, and that gained nothing. But if each of them *thinks for itself* and only their verdicts on the candidates are mixed, both together are better than the better one alone. From the
@@ -1884,7 +1924,7 @@ recordings of 31 December (four candidates, 16 thoughts each, by the rule of tha
 
 - The errors of the two agree to 0.92 on a single look, after thinking only to 0.82.
 - *There is no short cut.* If the wide network only looks at the four boards after our candidates, 0.2% of the squared error goes; with its short dream of 53 boards 4.6%; with its own thinking 15.2%. It has to think, too.
-- The wide network costs four times as much a board, so step 8's as a second mind costs a quarter more.
+- It would double the time for a move. The wide network has four times the weights, but most of a dream's time goes into parts that both need and that would be calculated twice (on the graphics cards a dream with the wide network takes only a tenth longer than with step 8's).
 
 These numbers have been looked at for several shares, and the openings kept back had been opened before for another question. So it is measured once more, with today's way of thinking.
 
@@ -1895,3 +1935,42 @@ These numbers have been looked at for several shares, and the openings kept back
 - If both together give away at least 0.02 less than the wide one alone, the whole interval above 0, the player gets two minds as soon as the network of the second wide night is there, and its own mark decides with that one.
 - If not, the wide network alone is the next player's eye.
 - With the same numbers: how much the wide one alone is better than step 8's now that both think in the new way, and how short the second mind's thinking may be.
+- *Added the same day, still before any number (`scripts/two_minds.py` reads it).* Thinking twice as long has passed in the meantime ("Much longer"), and a second mind costs as much. So it is not enough that two are better than one: in the player's mark both together also have to give away less than the wide one alone
+  that thinks for twice as long. This measurement cannot tell, for in it the wide one thinks at today's price only.
+
+### Do these positions tell the truth about games? (2027-01-01, a check)
+
+**Why.** For two days everything has been decided on recorded positions, but the goal is games. In the 400 games against Stockfish with 3,000 nodes (61.1%) I had measured what both sides gave away: Stockfish looks at the position before every move and after it, with 20,000 nodes, and the fall is the loss. Now
+the same measure for 3,000 of the positions kept back, as if they were moves of games:
+
+| who chooses | given away per 100 moves, positions | in the 400 games |
+|---|---|---|
+| the network at one look | 3.05 | |
+| today's best player, 16 thoughts everywhere | 1.70 | 1.44 |
+| **the new way of thinking** (`configs/second.json`, by the recordings) | **1.49** | |
+| Stockfish, 3,000 nodes | 1.92 | 1.60 |
+
+- *They do.* The positions are harder than those of the games for both, and by the same factor: today's player gives away 0.89 [0.81, 0.96] of what Stockfish gives away here, 0.90 there. For the new way of thinking it is 0.77 [0.71, 0.83].
+- *The new way against today's player directly* (so far I had compared it only with the best rule for four candidates): on all 5,708 positions kept back, by 100,000 nodes a move, it gives away 0.910 instead of 1.053, 0.143 less [0.082, 0.205]. Saturday's mark and the match will show whether that is true in the player.
+- *The lesson's positions are no handicap either.* They come from games of people, the marks from our own games. At the end of the first wide night the error between the candidates was 0.0507 to 0.0513 on fresh practice from people's games and 0.0513 on positions of our own.
+
+### Points instead of win chances (2027-01-01, an idea that did not survive its check)
+
+**The idea.** In those 400 games a win chance between 0.7 and 0.8 brought 0.74 to 0.80 points with many pieces on the board and only 0.58 with eight or fewer; between 0.2 and 0.3 it brought 0.20 to 0.27, and 0.39 with eight or fewer. If an advantage is worth less in a small endgame, then the player should
+choose for points: keep the pieces when it stands better, exchange them when it stands worse. Stockfish's own [model of wins, draws and losses](https://github.com/official-stockfish/WDL_model) depends on the pieces, too. By the curve fitted to the games it promised 0.01 to 0.04 points a game without one more board.
+
+**The check** (`scripts/check_points.py`; five matches, 3,200 games, 138,379 boards valued by Stockfish). Points = logistic(steepness x log odds of the win chance + the lead of the better player). The steeper, the more an advantage is worth:
+
+| | 2,000 games between our own players | 800 against Stockfish, 3,000 nodes | 400 against Stockfish, 10,000 nodes |
+|---|---|---|---|
+| all boards with at most 20 pieces | 1.09 | 0.66 | 1.13 |
+| all boards with at most 6 | 1.04 | 0.50 | 1.08 |
+| **the moment a game gets down to 20 pieces** | 1.13 [1.04, 1.26] | 0.99 [0.87, 1.15] | 1.35 [0.92, 1.88] |
+| **the moment it gets down to 6** | 1.21 [1.12, 1.39] | 0.76 [0.69, 0.84] | 1.25 [1.03, 1.70] |
+| the last pawn is gone | 1.67 [1.37, 2.55] | 0.63 [0.56, 0.75] | 1.08 [0.88, 1.65] |
+| 30 or more half-moves without a capture or a pawn's move | 0.53 | 0.22 | 0.74 |
+
+- *I had counted the draws many times over.* A drawn endgame goes on for a hundred half-moves, a won one is soon over, so the boards of the draws outvote all others. A choice is made only once, at the moment the game enters the endgame. Counted like that, an advantage is worth as much with six pieces as with
+  twenty in our own games and against 10,000 nodes. Only against 3,000 nodes something is left.
+- *What an advantage loses its worth by is time in which nothing happens.* But that is rare: 12 of the 400 games were drawn although the player stood clearly better at the end (win chance above 0.7), and 12 others although it stood clearly worse.
+- So the idea is dropped, before any game was played for it.

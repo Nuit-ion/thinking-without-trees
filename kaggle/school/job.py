@@ -68,6 +68,8 @@ def made_by(job):
 
 AGAIN = ["--run", "wide_more", "--wide", "--start", WIDE, "--earlier", f"{made_by('chessr-school-lesson')}:back,{made_by('chessr-school-wins')}", "--often", 1]
 SATURDAY, HOURS_LEFT = 1798848000, 2.7
+# its third night: nothing more is fetched from DeepMind's files. The network names the moves that tempt it in our own positions, and there is more practice instead of single moves
+THIRD = ["--run", "wide_third", "--wide", "--earlier", ",".join(map(made_by, ("chessr-school-wide-more", "chessr-school-wins", "chessr-school-lesson"))), "--often", 4, "--gigabytes", 0, "--own-roots", 1, "--pool", 4, "--glance", 2]
 
 
 def taught_by(teacher):
@@ -81,6 +83,7 @@ LATER = {"name": "wide", "new": WIDE, "best": NEW, "planner": f"{data}/runs/scho
 AFTER = ["--new", f"wide={WIDE}", "--today", NEW, "--planner", LATER["planner"], "--run", "wide_mark", "--practice", given]
 SECOND = ["--new", f"wide_more={MORE}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark", "--practice", given, "--think", f"{root}/configs/think.json"]          # with today's dream, and with one that thinks on
 SECOND_THOUGHTS = ["--think", f"{root}/configs/second.json", "--today-thinks", f"{root}/configs/think.json", "--least", 0, "--today", NEW, "--planner", LATER["planner"], "--run", "second_mark", "--practice", given, "--plain"]
+LONGER = [x.replace("second.json", "second_many.json").replace("second_mark", "second_mark_long") if isinstance(x, str) else x for x in SECOND_THOUGHTS]
 PROPOSED = "optimist"                                                                           # the copy that proposes best (scripts/try_proposals.py read)
 PROPOSALS = f"{data}/runs/school_{PROPOSED}/school.npz"                                         # step 8's network with it
 
@@ -100,6 +103,10 @@ PLANS = {
                                                         "--pool", 4, "--glance", 3, "--often", 4, "--film", "--lr", 1.5e-4, "--warmup", 2000, minutes=528, again=True)]},
     "wide-more-small": {**FOUR, "steps": [learn(*AGAIN, "--steps", 16, "--at-once", 2, *LITTLE, "--until", "45,80", "--shortest", 1, "--n-earlier", 3, "--name", 128, "--n-files", 1,
                                                  "--name-every", 5, "--shape", "2,2,4", "--portions", "2,1", "--calls", 3, "--pool", 4, "--glance", 3, "--often", 4, "--film", minutes=95, again=True)]},
+    "wide-third": {"needs": "TpuDevice", "steps": [learn(*THIRD, "--start", MORE, "--precision", "mixed_bfloat16", "--until", 516, "--room-old", 64_000_000, "--workers", max(CORES - 64, 1), "--shape", "32,24,16",
+                                                         "--portions", "8,4,1", "--lr", 1.2e-4, "--warmup", 2000, minutes=528, again=True)]},
+    "wide-third-small": {**FOUR, "steps": [learn(*THIRD, *LITTLE, "--start", WIDE, "--steps", 16, "--at-once", 2, "--until", 80, "--n-earlier", 3, "--name", 128, "--name-every", 5, "--shape", "2,2,2", "--portions", "2,1",
+                                                  "--calls", 3, "--own-roots", 0.02, minutes=95, again=True)]},
     "tests-doubt": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_schoollearn.py", "tests/test_schooldata.py", "-k", "doubt or put_together or portions or grades", minutes=60)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose
@@ -165,6 +172,10 @@ PLANS = {
     # the same with four candidates instead of eight: the one of the two that gives away less goes into the match
     "second-mark-four": {"needs": "Cuda", "steps": [step("test_school.py", *(x.replace("second.json", "second_four.json").replace("second_mark", "second_mark_four") if isinstance(x, str) else x for x in SECOND_THOUGHTS),
                                                          "--precision", "mixed_float16", "--n-held-out", 10000, minutes=110)]},
+    # the same as `second-mark`, but it thinks on as long as a thought is worth three hundredths of that, with twice the boards: for the match it has to be clearly better than the better one of the two
+    "second-mark-long": {"needs": "Cuda", "steps": [step("test_school.py", *LONGER, "--precision", "mixed_float16", "--n-held-out", 10000, "--batch", 64, minutes=170)]},
+    "second-long-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
+        step("test_school.py", *LONGER, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
     "second-small": {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}, "steps": [
         step("test_school.py", *SECOND_THOUGHTS, "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=100)]},
     # can the network learn to propose the moves it misses? Only copies of its last layer learn; then Stockfish says, on a free processor, what the moves are worth that they propose

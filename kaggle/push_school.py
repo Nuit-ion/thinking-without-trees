@@ -44,6 +44,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{p: ("cpu", 110, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins"]}) for p in ("tests", "tests-dreams", "tests-pictures", "tests-uneven", "tests-eight", "tests-doubt")},
     "wide-more": ("tpu", 535, MORE),
     "wide-more-small": ("cpu", 110, MORE),
+    "wide-third": ("tpu", 535, {**MORE, "from": [*MORE["from"], ME + "wide-more"]}),
+    "wide-third-small": ("cpu", 110, MORE),
     "wide-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wins"]}),
     **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}) for p, m, limit in (("deeper", "gpu", 270), ("deeper-small", "cpu", 110), ("thoughts", "gpu", 245), ("thoughts-small", "cpu", 90), ("drift", "cpu", 110))},
     **{f"lab-{k}": ("cpu", 80, {"sets": [OLD], "from": [ME + "thoughts"]}) for k in range(4)}, **{f"second-lab-{k}": ("cpu", 110, {"sets": [OLD], "from": [ME + "wider-narrow"]}) for k in range(4)},
@@ -52,7 +54,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "more-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),                    # the same after the second night
     "more-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),
     **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards"]}) for p, m, limit in (("think-mark", "gpu", 160), ("think-match", "gpu", 240), ("think-stockfish", "gpu", 120), ("think-small", "cpu", 120),
-                                                                                                                                ("second-mark", "gpu", 120), ("second-mark-four", "gpu", 120), ("second-small", "cpu", 110), ("second-match", "gpu", 240), ("second-match-small", "cpu", 120),
+                                                                                                                                ("second-mark", "gpu", 120), ("second-mark-four", "gpu", 120), ("second-mark-long", "gpu", 180), ("second-small", "cpu", 110), ("second-long-small", "cpu", 110), ("second-match", "gpu", 240), ("second-match-small", "cpu", 120),
                                                                                                                                 ("second-stockfish", "gpu", 180), ("second-stockfish-small", "cpu", 120),
                                                                                                                                 ("think-plain", "gpu", 240), ("think-plain-small", "cpu", 110), ("think-plain-0", "gpu", 140), ("think-plain-1", "gpu", 140))},
     **{p: ("cpu", 110, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}) for p in ("mistakes", "mistakes-400", "mistakes-800")},

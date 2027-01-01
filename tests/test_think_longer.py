@@ -14,6 +14,7 @@ import think_longer as tl  # noqa: E402
 from chessr import paths, wider  # noqa: E402
 from test_check_mistakes import RULE, record  # noqa: E402, F401
 from test_record_wider import made_up  # noqa: E402
+from try_wider import labelled  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not Path(paths.stockfish_path()).exists(), reason="no Stockfish here")
 
@@ -66,6 +67,27 @@ def test_from_end_to_end(record, monkeypatch, capsys):                          
     run(monkeypatch, folder, "read", "--labels", folder / "labels", "--weigh", f"{folder / 'rule.json'},{folder / 'other.json'}")
     told = [[x.split(";")[0] for x in t.splitlines()[1:]] for t in capsys.readouterr().out.split("weighed ")[1:]]
     assert len(told) == 3 and [len(t) for t in told] == [len(tl.PRICES)] * 3 and told[0] != told[2] and sum(a == b for a, b in zip(told[0], told[1])) >= len(tl.PRICES) - 2
+    # replayed: what somebody has thought who only takes the thoughts that are worth their price, in every round
+    ways, files = [(replace(RULE, enough=RULE.enough * p), 14) for p in (1, 0.25, 0.1)], sorted((folder / "longer").glob("long_*.npz"))
+    got = [tl.replayed((f, folder / "labels", ways, [other])) for f in files]
+    assert sum(g[3] for g in got)[2] == 0                                                            # at the run's own price nothing is missing in its record
+    index, moves = (np.concatenate([np.load(f)[k] for f in files]) for k in ("index", "moves"))
+    order, all_of_it = np.argsort(index), tl.taken(folder / "longer")
+    for j, (rule, rounds) in enumerate(ways):
+        r, _ = tl.recorder(d["tokens"][tried], made_up, 8, wider.DREAM + 4 * 14)
+        *_, (s, b, m) = wider.loops(r.rec, rule, rounds)
+        lost, boards = (np.concatenate([g[k][j] for g in got], -1)[..., order] for k in (1, 2))
+        i, sf = labelled({"index": index[order], "moves": moves[order]}, np.arange(len(index)), folder / "labels")
+        same, sf = boards == b, np.where(sf == 65535, np.nan, sf / 65534.0)
+        assert (index[order] == tried).all() and len(i) == len(tried) and (same.all() if j == 2 else same.mean() > 0.4)          # as many boards as live
+        for k, w in enumerate((rule, other)):
+            y = np.where(np.isnan(sf), -np.inf, wider.choice(m, wider.settle(m, w), r.x["logp"], w))
+            assert (np.abs(lost[k] - 100 * (np.nanmax(sf, 1) - sf[np.arange(len(sf)), y.argmax(1)])) > 1e-6)[same].sum() <= 1    # and the same choice
+        if not j:                                                                                    # fewer than the run had looked at by then
+            assert boards.mean() < all_of_it["boards"][tl.stopped(all_of_it, 1), np.arange(len(tried))].mean()
+    run(monkeypatch, folder, "read", "--labels", folder / "labels", "--weigh", folder / "other.json", "--replay", folder / "rule.json", "--rounds", 14, "--workers", 1)
+    said = capsys.readouterr().out
+    assert said.count("price") == 2 * (len(tl.PRICES) - 1) and f"{len(tried)} positions" in said and "today's" in said
 
 
 def test_another_network_thinks_about_the_same_moves(record, monkeypatch):                         # noqa: F811
@@ -119,7 +141,6 @@ def test_a_price_stops_it_where_no_thought_is_worth_so_much():
 
 
 def test_the_same_moves_in_another_order_keep_their_labels(tmp_path):
-    from try_wider import labelled
     moves = np.array([[5, 3, 8, 2]] * 98 + [[7, 1, 4, -1], [6, 9, 2, 1]])
     sf = np.where(moves < 0, np.nan, moves / 10)                                                    # so a value tells its move
     np.savez(tmp_path / "labels_0.npz", index=np.arange(100)[::-1], moves=moves[::-1], sf=sf[::-1])

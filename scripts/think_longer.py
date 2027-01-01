@@ -2,12 +2,14 @@
 
     python scripts/think_longer.py think --record data/runs/eight_narrow --judge data/runs/school/school.npz --think configs/second.json --share 0/4
     python scripts/think_longer.py read --labels data/runs/eight_labels --weigh configs/second.json,configs/second_many.json
+    python scripts/think_longer.py read --labels data/runs/eight_labels --weigh configs/second_many.json --replay configs/second.json
 
 think   The player thinks in recorded positions of the openings to try on, on real boards, by the rule of --think, only that a thought has to be worth no more than --price times what it asks for. After every round
         is written down what the candidates are worth, how many boards it has looked at, and what the best thought that is left would be worth. All that it pictured is kept too, as scripts/record_wider.py keeps it.
-read    What it gives away if it stops as soon as no thought is worth so much any more, for many such prices: one run shows all budgets. (A cheap player would not have thought quite the same: in its last round
-        it would have left out the thoughts that are worth less than its price.) --weigh: what was pictured until then is weighed by the numbers of these rules; the more thoughts there are, the more sharply they
-        want to be weighed.
+read    What it gives away if it stops as soon as no thought is worth so much any more, for many such prices: one run shows all budgets. --weigh: what was pictured until then is weighed by the numbers of these rules;
+        the more thoughts there are, the more sharply they want to be weighed.
+        That counts too many boards: the run always took all the thoughts of a round, the player leaves out those that are not worth their price. --replay: what the player would have thought by this rule, at each price,
+        from the same recordings (ten times as long; this is the table that counts).
 
 With --same-moves another network thinks about the very candidates of the record, in the order in which it finds them likely itself: then both can be compared move by move, and confer.
 """
@@ -187,6 +189,49 @@ def read(a):
             print(f"weighed by the numbers of {name}\n{table(d, sf, worth=W[:, j], first=first)[0]}", flush=True)
 
 
+def replayed(job):
+    """One file of `think`, as the player would have thought, by several (rule, rounds), each weighed at the end by its own numbers and by those of `words`. -> openings, given away (rules, 1 + words, n), boards (rules, n),
+    thoughts that it wanted and nobody has recorded (rules,)."""
+    from try_wider import labelled
+    file, labels, ways, words = job
+    with np.load(file) as z:
+        x = wider.unpacked({k: z[k] for k in z.files if k not in ("worth", "boards", "left", "asked")})
+    i, sf = labelled(x, np.arange(len(x["index"])), labels)
+    x, sf, missed = {k: v[i] for k, v in x.items()}, np.where(sf == 65535, np.nan, sf / 65534.0), []
+    lost, boards = np.zeros((len(ways), 1 + len(words), len(i))), np.zeros((len(ways), len(i)), int)
+    for j, (rule, rounds) in enumerate(ways):
+        rec = wider.Record(x)
+        rec.missed = 0
+        for rows, s, b, m in wider.thinking(rec, rule, rounds):                                        # who leaves has chosen
+            boards[j, rows] = b
+            for k, r in enumerate((rule, *words)):
+                y = wider.choice(m, wider.settle(m, r.last_word()) if k or r.end else s, x["logp"][rows], r)
+                y = np.where(np.isnan(sf[rows]), -np.inf, y)
+                lost[j, k, rows] = 100 * (np.nanmax(sf[rows], 1) - sf[rows, y.argmax(1)])
+        missed.append(rec.missed)
+    return x["group"], lost, boards, np.array(missed)
+
+
+def replay(a):
+    from multiprocessing import get_context
+
+    from try_thinking import interval
+    rule, rounds = wider.read_rule(a.replay)
+    names = [f for f in a.weigh.split(",") if f]
+    ways = [(rule, rounds)] + [(replace(rule, enough=rule.enough * p), a.rounds) for p in PRICES[1:-1]]
+    jobs = [(f, a.labels, ways, [wider.read_rule(f)[0] for f in names]) for f in sorted((paths.RUNS / a.run).glob("long_*.npz"))]
+    with get_context("spawn").Pool(a.workers) as pool:
+        group, lost, boards, missed = zip(*pool.imap(replayed, jobs))
+    group, lost, boards, missed = np.concatenate(group), np.concatenate(lost, 2), np.concatenate(boards, 1), sum(missed)
+    print(f"{len(group):,} positions of {len(np.unique(group)):,} openings, as the player would have thought")
+    for k, name in enumerate(["its own numbers", *names]):
+        print(f"weighed by {name}")
+        for j, p in enumerate(("today's", *PRICES[1:-1])):
+            x = interval(lost[0, 0] - lost[j, k], group)
+            print(f"  price {p!s:>7}, {ways[j][1]} rounds: {boards[j].mean():6.0f} boards (a tenth more than {np.quantile(boards[j], 0.9):5.0f}), {missed[j] / len(group):.2f} thoughts not recorded, gives away {lost[j, k].mean():.3f}; "
+                  f"less than today: {x[0]:+.3f} [{x[1]:+.3f}, {x[2]:+.3f}]", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["think", "read"])
@@ -194,6 +239,7 @@ def main():
     ap.add_argument("--same-moves", action="store_true", help="with think: the candidates of the record instead of this network's own likeliest moves")
     ap.add_argument("--labels", default="", help="what scripts/label_candidates.py wrote")
     ap.add_argument("--weigh", default="", help="with read: rules by whose numbers it is weighed again, a.json,b.json")
+    ap.add_argument("--replay", default="", help="with read: the player's rule, a.json; what it would have thought at each price, instead of how the run stood then")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--judge", default="")
     ap.add_argument("--think", default="")
@@ -209,7 +255,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--precision", default="float32")
     a = ap.parse_args()
-    {"think": think, "read": read}[a.what](a)
+    {"think": think, "read": replay if a.replay else read}[a.what](a)
 
 
 if __name__ == "__main__":
