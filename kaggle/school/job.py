@@ -142,6 +142,9 @@ PLANS = {
     # is the network worse on the boards that decide its dreams than on those it practises on?
     **{f"decisive-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_decisive.py", "--record", f"{data}/runs/eight_narrow", "--judge", NEW, "--think", f"{root}/configs/second.json",
                                                                          "--n", 800, "--skip", 800 * k, minutes=110)]} for k in range(2)},
+    # would it choose better if it thought much longer, up to fifteen times as long as it may today?
+    **{f"longer-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("think_longer.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", NEW, "--think", f"{root}/configs/second.json", "--price", 0.02,
+                                                                       "--share", f"{k}/4", "--batch", 64, "--until", 680, minutes=695)]} for k in range(4)},
     "eight-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [
         step("record_wider.py", "--judge", NEW, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--candidates", 8, "--run", "eight_narrow", "--share", "0/800", "--workers", 2, "--batch", 64, "--block", 8, minutes=45),
         step("label_candidates.py", f"{data}/runs/eight_narrow", "--run", "eight_labels", minutes=55)]},

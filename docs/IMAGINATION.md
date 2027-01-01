@@ -1813,3 +1813,28 @@ decides in the end are boards it is surer about. If it is right to be sure there
 
 **How it will be read.** If its error on the decisive boards is at least a tenth larger than on practice boards of the same depth, or if it is a tenth larger than its doubt there while on the practice boards it is not, then a lesson with such boards is worth a trial on the graphics cards. If the network is as good
 there as where it practises, the practice is the right one and it simply needs more of it, and a larger network.
+
+**What the measurement says** (2027-01-01; 1,600 positions, 34,905 boards, an hour on each of two free processors). *The practice is the right one.* No lesson with such boards is tried; about six hours of the graphics cards stay free for something else.
+
+| boards | the network is off by (win chances of 100, root mean square) | its own doubt there | half-moves from the position |
+|---|---|---|---|
+| *practice*: what the lesson would have taken | 7.87 [7.50, 8.22] | 7.71 | 1.9 |
+| ***decisive*: those that count most in the finished dream** | **6.92 [6.46, 7.32]** | 6.63 | 3.9 |
+| *any*: other last boards of the same dream | 8.13 [7.76, 8.46] | 7.98 | 3.9 |
+
+- *At the same depth it is better there, not worse.* Three half-moves from the position it is off by 5.62 on the boards that decide, by 7.13 on any last board and by 8.21 on practice boards. So thinking does what it is for: what decides in the end are boards that it can judge.
+- *It is honest everywhere.* Error divided by doubt lies between 0.94 and 1.08 for every kind of board and at every depth, also nine half-moves from the position, where it is off by 11 and says so.
+- *It leans hardly at all.* The boards that decide look 0.4 too good for us; 0.3 for the move that is played, 0.5 for its best rival. So whoever picks the best does pick its own mistakes as well, but not many, and on both sides.
+- So what it needs is more of the same practice, and a larger network: the second night on the TPU, and everything that makes a night teach more.
+
+### Much longer (2027-01-01, a measurement, nothing is trained; written before its numbers are there)
+
+**Why.** Most of what the player still loses it would not lose if it had looked in the right place (the checks with the deeper Stockfish below); only where the truth does not show even at the end of a long line is the network itself blind. So looking further has to help in the end, as it helps Stockfish: every time
+it gets three times as many nodes it gives away a fifth to a third less. What the recordings say about us is much less: with a thought at a hundredth of its price, 310 boards instead of 177, it is 0.019 less of 0.87 [0.002, 0.036]. But the recordings end after 48 thoughts. At that price the rule asked for eight thoughts in
+every position that nobody had recorded, and they are missing just where there is most to decide.
+
+**The measurement** (`scripts/think_longer.py`, plans `longer-0` to `-3`, four free processors, eleven hours). In the positions of the openings to try on the player thinks on real boards by the rule of `configs/second.json`, only that a thought has to be worth no more than a fiftieth of what the rule asks for, and there
+may be 240 of them (2,900 boards) instead of 48. After every round is written down what the eight candidates are worth, how many boards it has looked at, and what the best thought left would be worth. So one run shows what it gives away at every price, by Stockfish's values with 100,000 nodes.
+
+**How it will be read.** If at some price it gives away at least 0.05 less than at today's, the whole interval above 0, the player may think that long: the highest price that still brings four fifths of the largest gain goes through the player's own mark as a third version beside the two that wait for it, on positions
+that none of this has seen. If not, longer thinking is not worth its time with this network, the rule stays as it is, and only a better eye helps.
