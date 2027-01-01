@@ -99,30 +99,31 @@ def looker(a):
 
 
 class Recorder:
-    """Dreams about real boards, kept as chessr/wider.py wants them. tops: the candidates of each position, logp (n, K) their log chances."""
+    """Dreams about real boards, kept as chessr/wider.py wants them. tops: the candidates of each position, logp (n, K) their log chances. see: another function of this kind, one that keeps more."""
 
-    def __init__(self, bs, tops, logp, look, room):
+    def __init__(self, bs, tops, logp, look, room, see=see):
         n, K = logp.shape
-        self.bs, self.look, self.K = bs, look, K
+        self.bs, self.look, self.K, self.see, self.ours = bs, look, K, see, {}                       # ours: (position, thought, reply) -> how to get there
         shapes = {"w1": (3,), "e1": (3,), "q1": (3, SIX), "w2": (3, 3), "e2": (3, 3), "p2": (3, 3, SIX)}
         self.x = {"v0": np.full((n, K), np.nan), "d0": np.full((n, K), np.nan), "p0": np.full((n, K, SIX), np.nan), "logp": logp, "at": np.full((n, room), -1), "way": np.zeros((n, room), int)}
         self.x |= {k: np.full((n, room, *s), np.nan) for k, s in shapes.items()}
         todo = [(i, (m,)) for i, moves in enumerate(tops) for m in moves]
         i, c = np.array([(i, c) for i, moves in enumerate(tops) for c in range(len(moves))]).T
-        self.x["v0"][i, c], self.x["d0"][i, c], self.x["p0"][i, c], first = see(bs, todo, False, look)
+        self.x["v0"][i, c], self.x["d0"][i, c], self.x["p0"][i, c], first = self.see(bs, todo, False, look)
         self.last = {(a, b): (path, f) for a, b, (_, path), f in zip(i.tolist(), c.tolist(), todo, first)}              # (position, board) -> how to get there, its likeliest moves
         self.rec = Record(self.x, self.more)
 
     def more(self, rows, slots, boards, ways):
         x, nodes = self.x, [(i, k, w, *self.last[i, b]) for i, k, b, w in zip(rows.tolist(), slots.tolist(), boards.tolist(), ways.tolist())]
         todo = [(i, k, r, (*path, m), w) for i, k, w, path, first in nodes for r, m in enumerate(first[3 * (w == 1):][:3])]
-        v, d, q, first = see(self.bs, [(t[0], t[3]) for t in todo], True, self.look)
+        v, d, q, first = self.see(self.bs, [(t[0], t[3]) for t in todo], True, self.look)
+        self.ours |= {t[:3]: t[3] for t in todo}
         at = tuple(np.array([t[:3] for t in todo]).T)
         x["w1"][at], x["e1"][at], x["q1"][at] = v, d, q
         todo = [(i, k, r, a, (*path, m)) for (i, k, r, path, w), f in zip(todo, first) for a, m in enumerate(f[3 * (w == 2):][:3])]
         if not todo:
             return
-        v, d, p, first = see(self.bs, [(t[0], t[4]) for t in todo], False, self.look)
+        v, d, p, first = self.see(self.bs, [(t[0], t[4]) for t in todo], False, self.look)
         at = tuple(np.array([t[:4] for t in todo]).T)
         x["w2"][at], x["e2"][at], x["p2"][at] = v, d, p
         self.last |= {(i, self.K + NINE * k + 3 * r + a): (path, f) for (i, k, r, a, path), f in zip(todo, first)}

@@ -1980,3 +1980,26 @@ choose for points: keep the pieces when it stands better, exchange them when it 
   twenty in our own games and against 10,000 nodes. Only against 3,000 nodes something is left.
 - *What an advantage loses its worth by is time in which nothing happens.* But that is rare: 12 of the 400 games were drawn although the player stood clearly better at the end (win chance above 0.7), and 12 others although it stood clearly worse.
 - So the idea is dropped, before any game was played for it.
+
+### Echoes (2027-01-01, a measurement, nothing is trained; written before its numbers are there)
+
+**The question.** Every pictured board names its likeliest moves by itself. If a reply of the opponent's turns out to be strong after one of our moves, the boards of the other lines do not hear of it. A third of what the player still loses, it loses to moves that were never looked at: in 22% of it
+one of the fourth to sixth likeliest moves was missing, in 12% one that is not even among those. Has the player seen such a move do well somewhere else in the same dream?
+
+Others use this. Chess programs look first at moves that have just refuted something else (killer moves, the history heuristic). KataGo corrects its network's value in one part of the search by what it has found out about similar places in another and reports 30 to 60 Elo in Go
+([KataGo's methods](https://github.com/lightvector/KataGo/blob/master/docs/KataGoMethods.md)); [a fork of Lc0](https://gh.r-mj.com/daniel-monroe/lc0) reports 8 Elo for the same in chess. Stockfish corrects its evaluation by how far off it was in positions with the same pawns
+([the first version](https://m.nextchessmove.com/dev-builds/b4d995d0d910044cf4ea2ad3ee30fd1d21070cd8)). All of them look at thousands of positions a move; this player looks at 180.
+
+**The measurement** (`scripts/echoes.py`, plan `echoes`): the player thinks again, by the rule of `configs/second.json`, on real boards, and the sixteen likeliest moves of every board are kept; first in the positions of the real mistakes found before (`eight-why-0` and `-1`), then in others drawn by lot. An *echo* of a move at
+a board is how the same move (same side, same squares) has done on the other boards of the same dream.
+
+1. *The missing moves:* have they done well elsewhere more often than the other likely moves that nobody had looked at on the same board?
+2. *All boards with six moves pictured:* does the echo tell which of the six is best, beyond the network's own chances? Learned on half of the openings, tested on the other half.
+3. *Values:* is the network off by the same way on boards to which the same move has led?
+
+**How it will be read.**
+
+- The echo goes into the player's rule if it gives the best of six moves a log chance at least 0.02 higher on the openings it has not learned from, the whole interval above 0, *and* missing moves have done well elsewhere at least twice as often as the others. Then the rule gets one more number, the lab decides as before (at least
+  0.03 less given away with the same boards, on openings kept back), and then the player's mark.
+- Values are corrected in the same way only if that takes at least 3% of the squared error away, the whole interval above 0.
+- If neither, a dream's lines have nothing to tell each other that this network does not know already, and this is closed.

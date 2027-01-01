@@ -135,6 +135,11 @@ PLANS = {
                                                                           "--workers", 1, "--batch", 64, "--block", 16, "--until", 420, minutes=450)]} for k in range(5)},
     **{f"wider-{name}": {"needs": "Cuda", "steps": [step("record_wider.py", "--judge", judge, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--run", f"wider_{name}", "--precision", "mixed_float16",
                                                          "--until", u, minutes=u + 20)]} for name, judge, u in (("narrow", NEW, 45), ("wide", WIDE, 60))},
+    # does the player carry over what it finds out in one line of a dream to the others? Its dreams once more, this time with the moves: first where it made real mistakes, then anywhere
+    **{f"echoes{small}": {**where, "steps": [step("echoes.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", NEW, "--think", f"{root}/configs/second.json", "--mistakes", f"{data}/runs/eight_why_0,{data}/runs/eight_why_1",
+                                                  "--also", 20000, "--run", "echoes", *more, minutes=minutes)]} for small, where, more, minutes in (
+        ("", {"needs": "Cuda"}, ["--precision", "mixed_float16", "--processes", 4, "--batch", 256, "--block", 48, "--until", 4.3], 12),
+        ("-slow", {"env": {"JAX_PLATFORMS": "cpu"}}, ["--until", 100], 110))},
     # eight candidates instead of four, with rules that stop where a thought is not worth it; then, on a free processor, Stockfish says what all eight are worth, with 100,000 nodes each
     "eight": {"needs": "Cuda", "steps": [step("record_wider.py", "--judge", NEW, "--positions", f"{data}/runs/thoughts_narrow/positions.npz", "--candidates", 8, "--run", "eight_narrow",
                                               "--precision", "mixed_float16", "--block", 512, "--until", 22, minutes=34)]},

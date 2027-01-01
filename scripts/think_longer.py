@@ -37,7 +37,7 @@ from test_deeper import numbers  # noqa: E402
 PRICES = (1, 0.5, 0.25, 0.12, 0.06, 0.03, 0.01)
 
 
-def recorder(tokens, look, K, room, given=None):
+def recorder(tokens, look, K, room, given=None, **more):
     """The player at these positions, its K likeliest moves glanced at; and what it says of the positions themselves, with the numbers of these moves, -1: none. given (n, any): only these moves."""
     bs = [enc.decode_board(t) for t in tokens]
     legal = [list(b.legal_moves) for b in bs]
@@ -48,7 +48,7 @@ def recorder(tokens, look, K, room, given=None):
         those = (those if given is None else those[np.isin(np.asarray(k)[those], given[j])])[:K]
         tops.append([ms[x] for x in those])
         logp[j, :len(those)], number[j, :len(those)] = p[those], [int(k[x]) for x in those]
-    return rw.Recorder(bs, tops, logp, look, room), {"root_v": w, "root_d": e, "moves": number, "sf": np.full(logp.shape, np.nan)}
+    return rw.Recorder(bs, tops, logp, look, room, **more), {"root_v": w, "root_d": e, "moves": number, "sf": np.full(logp.shape, np.nan)}
 
 
 def think_on(r, rule, rounds):

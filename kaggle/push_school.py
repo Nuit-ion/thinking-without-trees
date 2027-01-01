@@ -72,6 +72,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "eight": ("gpu", 40, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}), "eight-small": ("cpu", 60, {"sets": [OLD], "from": [ME + "lesson", ME + "thoughts"]}),
     **{f"eight-labels-{k}": ("cpu", 170, {"sets": [OLD], "from": [ME + "eight"]}) for k in range(2)},
     **{f"eight-why-{k}": ("cpu", 110, {"sets": [OLD], "from": [ME + x for x in ("lesson", "eight", "eight-labels-0", "eight-labels-1")]}) for k in range(2)},
+    **{p: (m, limit, {"sets": [OLD], "from": [ME + x for x in ("lesson", "eight", "eight-why-0", "eight-why-1")]}) for p, m, limit in (("echoes", "gpu", 15), ("echoes-slow", "cpu", 120))},
     **{f"decisive-{k}": ("cpu", 120, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}) for k in range(2)},
     **{f"longer-{k}": ("cpu", 710, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}) for k in range(4)},
     **{f"wide-thinks-{k}": ("cpu", 710, {"sets": [OLD], "from": [ME + "wins", ME + "eight"]}) for k in range(4)},                     # "wins": the job that the first wide night ran in
