@@ -13,7 +13,7 @@ at each of the first four candidates. Only arithmetic on win chances (all ours; 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -46,7 +46,9 @@ class Rule:
     theirs, ours: if the best move at a board is one of the next three, it is better than those pictured by about the doubt about that board times this; 0: they are never looked at.
     share: 0, the next three moves only add to what the first three say; 1, all six are treated alike, so that three bad moves more make their side look worse.
     enough: too small a gain for a thought. Close to 0, every position gets as many thoughts as there may be; higher, the player thinks long where the choice is open and moves at once where it is clear.
-    candidates: so many of the likeliest moves are looked at. The dream is about the first four; the others are boards that nobody has thought about yet, until a thought there is worth it."""
+    candidates: so many of the likeliest moves are looked at. The dream is about the first four; the others are boards that nobody has thought about yet, until a thought there is worth it.
+    end: own, soft, prior, trust and share once more, for the last word, when the thinking is over; (): the same. The more was pictured, the more sharply it wants to be weighed, but where to think next is better
+    decided by the softer numbers."""
     own: float = 0.124
     soft: float = 0.0175
     prior: float = 0.114
@@ -59,6 +61,14 @@ class Rule:
     share: float = 0.0
     enough: float = 1e-7
     candidates: int = 4
+    end: tuple = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "end", tuple(self.end))                            # a file says it as a list
+        assert len(self.end) in (0, 5)
+
+    def last_word(self) -> Rule:
+        return replace(self, end=(), **dict(zip(("own", "soft", "prior", "trust", "share"), self.end))) if self.end else self
 
 
 def read_rule(path) -> tuple:
@@ -153,6 +163,11 @@ def settle(m: Mind, rule: Rule, xp=np) -> Settled:
     return Settled(last, xp.where(xp.isnan(m.v), 0, weight), who, inner, ours[..., :3], xp.stack([others >= 0, more >= 0], -1), begun)
 
 
+def in_the_end(m: Mind, s: Settled, rule: Rule, xp=np) -> Settled:
+    """How things stand when the thinking is over. s: how they stood while it went on."""
+    return settle(m, rule.last_word(), xp) if rule.end else s
+
+
 def score(s: Settled, logp, rule: Rule, xp=np):
     """What we choose by (n, K); -inf: no such candidate."""
     worth, there = s.last[:, :logp.shape[1]], xp.isfinite(logp)
@@ -160,9 +175,9 @@ def score(s: Settled, logp, rule: Rule, xp=np):
 
 
 def choice(m: Mind, s: Settled, logp, rule: Rule, xp=np):
-    """The same for the choice itself: only a candidate that was thought about, or after which the game is over, may be played."""
+    """The same for the choice itself (s: `in_the_end`): only a candidate that was thought about, or after which the game is over, may be played."""
     K = logp.shape[1]
-    return xp.where(s.begun[:, :K] | (m.d[:, :K] == 0), score(s, logp, rule, xp), -xp.inf)
+    return xp.where(s.begun[:, :K] | (m.d[:, :K] == 0), score(s, logp, rule.last_word(), xp), -xp.inf)
 
 
 def gains(m: Mind, s: Settled, logp, rule: Rule, xp=np):
@@ -220,7 +235,7 @@ def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
     import jax
     import jax.numpy as jnp
     if not rounds:
-        return settle(dream, rule, jnp), dream
+        return settle(dream, rule.last_word(), jnp), dream
     n, G = logp.shape[0], rule.each
     if rule.enough > 1e-6:
         return share_out(dream, logp, z, moves, see, rule, rounds, max(G, round(WIDTH * n)))
@@ -240,7 +255,7 @@ def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
         m = Mind(put(m.v, v2, NINE), put(m.d, d2, NINE), put(m.p, p2, NINE), put(m.at, at, 1), put(m.way, way, 1), put(m.v1, v1, 1), put(m.d1, d1, 1), put(m.q, q, 1))
         return (m, jax.tree.map(lambda x, y: put(x, y, NINE), z, z2), put(moves, m2, NINE)), None
     (m, _, _), _ = jax.lax.scan(once, start, jnp.arange(rounds))
-    return settle(m, rule, jnp), m
+    return settle(m, rule.last_word(), jnp), m
 
 
 def _room(dream: Mind, z, moves, logp, T: int):
@@ -306,7 +321,7 @@ def share_out(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int, width: 
     boards = _room(dream, z, moves, logp, T)
     turn = jnp.where(jnp.isnan(logp[:, 0]), 0, 0)                                                        # nobody has thought yet; as varied as the rest (see _room)
     (m, _, _), _, (s, *_) = jax.lax.while_loop(lambda state: (state[2][1] >= 0).any(), lap, (boards, turn, wish(boards[0], turn)))
-    return s, m
+    return in_the_end(m, s, rule, jnp), m
 
 
 # ------------------------------------------------------------------ trying rules on recorded dreams

@@ -68,7 +68,7 @@ def wider_choices(folder, labels, rule, rounds) -> tuple:
             y = wider.fewer(wider.unpacked({k: v[i[s]] for k, v in x.items()} | {"sf": sf[s]}), rule.candidates)
             c, lost = np.zeros(len(s), int), np.zeros(len(s))
             for rows, st, _, m in wider.thinking(wider.Record(y), rule, rounds):
-                c[rows] = np.where(np.isnan(y["sf"][rows]), -np.inf, wider.choice(m, st, y["logp"][rows], rule)).argmax(1)
+                c[rows] = np.where(np.isnan(y["sf"][rows]), -np.inf, wider.choice(m, wider.in_the_end(m, st, rule), y["logp"][rows], rule)).argmax(1)
             lost = np.nanmax(y["sf"], 1) - y["sf"][np.arange(len(s)), c]
             out.append((y["index"], c, lost, y["moves"][:, :rule.candidates], y["sf"][:, :rule.candidates]))
     return tuple(np.concatenate(o) for o in zip(*out))
@@ -151,6 +151,7 @@ def main():
     if a.labels:
         r = rw.Recorder(bs, tops, logp, look, wider.DREAM + rule.each * rounds)
         *_, (s, boards, m) = wider.loops(r.rec, rule, rounds)
+        s = wider.in_the_end(m, s, rule)
         worth, chosen = s.last[:, :K], np.where(np.isnan(sf), -np.inf, wider.choice(m, s, logp, rule)).argmax(1)
     else:
         r = rt.Recorder(bs, tops, logp, look)

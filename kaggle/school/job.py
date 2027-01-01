@@ -249,8 +249,14 @@ PLANS["think-plain"], PLANS["think-plain-small"] = ({**where, "steps": [step(
 for part in (0, 1):                                                        # the same in two halves, for what is left of a week's hours: it counts when both are there (scripts/join_match.py)
     PLANS[f"think-plain-{part}"] = {"needs": "Cuda", "steps": [{**x, "args": [*x["args"], "--part", f"{part}/2"], "minutes": 130} for x in PLANS["think-plain"]["steps"]]}
 # the new way of thinking (configs/second.json) by its rule alone, because the planner has learned with the short dream, against today's best player, planner and all
-with open(f"{root}/configs/second.json") as f:
-    BY_RULE = f"none=rule:{json.load(f)['rule']['trust']}"
+def by_rule(name):
+    """No planner, only the rule of this file, with the trust in the first impression that it has in its last word."""
+    with open(f"{root}/configs/{name}.json") as f:
+        rule = json.load(f)["rule"]
+    return f"none=rule:{rule['end'][3] if rule.get('end') else rule['trust']}"
+
+
+BY_RULE = by_rule("second")
 PLANS["second-match"], PLANS["second-match-small"] = ({**where, "steps": [step(
     "duel_planners.py", "--name", "second_vs_think", "--new", BY_RULE, "--old", f"none={LATER['planner']}", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads", "--new-judge", NEW,
     "--think", f"{root}/configs/second.json", "--old-think", f"{root}/configs/think.json", *DREAM, "--precision", precision, *match, minutes=minutes)]} for where, precision, match, minutes in (

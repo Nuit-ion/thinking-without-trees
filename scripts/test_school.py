@@ -84,6 +84,10 @@ def main():
     planner.build()
     p = jax.device_put([np.asarray(z[f"a{i}"], np.float32) for i in range(len(planner.trainable_variables))], m.same)
 
+    def trust(think):
+        """How much the first impression counts in the last word."""
+        return think[0].last_word().trust if getattr(think[0], "end", ()) else think[0].trust
+
     def chooser(m, trust=0.02):
         def choose(p, tv, fz, tokens, legal, twice):
             """The rule's move, the planner's move, the four candidates, how many boards were pictured."""
@@ -98,11 +102,11 @@ def main():
         z = m.net(fz, "step", [jnp.repeat(m.net(fz, "encode", tokens.astype(jnp.int32)), 4, 0), jnp.maximum(moves, 0).reshape(-1)])
         v = m.net(fz, "valuer", [z, jnp.zeros((z.shape[0], enc.N_MOVES), jnp.float32)])["value"]
         return 1 - m.wp(v.astype(jnp.float32)).reshape(-1, 4)
-    glance, plain = m.split(glance, 1), chooser(m, now[0].trust if now else 0.02)
+    glance, plain = m.split(glance, 1), chooser(m, trust(now) if now else 0.02)
     sets, got, seen = positions(a.check, a.practice, a.n, a.n_held_out), {}, {}
     players = {"today": (m.fz, plain), **{k: (m.other(f, True), plain) for k, f in files.items()}}
     if goes_on:
-        thinking = chooser(goes_on, think[0].trust)
+        thinking = chooser(goes_on, trust(think))
         players |= {"today, thinking": (goes_on.fz, thinking), **{f"{k}, thinking": (goes_on.other(f, True), thinking) for k, f in files.items()}}
     t, mv = sets["fresh"][1][0], candidates(a.check, a.n)
     for who, (fz, choose) in players.items():

@@ -26,7 +26,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chessr.wider import Record, Rule, choice, fewer, read_rule, thinking, unpacked  # noqa: E402
+from chessr.wider import Record, Rule, choice, fewer, in_the_end, read_rule, thinking, unpacked  # noqa: E402
 from try_thinking import interval  # noqa: E402
 
 ROUNDS, CHUNK, TODAY = 4, 512, Rule()                               # 16 thoughts
@@ -84,7 +84,7 @@ def judge(rule, every=0, rounds=ROUNDS):
         rec.missed = 0
         best, lost, boards, ways = np.nanmax(sf, 1), np.zeros((rounds + 1, rec.n)), np.zeros((rounds + 1, rec.n), int), np.zeros((rec.n, 3), int)
         for r, (rows, s, b, m) in enumerate(thinking(rec, rule, rounds)):
-            y = np.where(np.isnan(sf[rows]), -np.inf, choice(m, s, x["logp"][rows], rule))
+            y = np.where(np.isnan(sf[rows]), -np.inf, choice(m, in_the_end(m, s, rule), x["logp"][rows], rule))
             lost[r:, rows], boards[r:, rows] = 100 * (best[rows] - sf[rows, y.argmax(1)]), b                      # who leaves has chosen
             ways[rows] = np.stack([((m.at >= 0) & (m.way == k)).sum(1) for k in range(3)], 1)
         out.append((lost, boards, np.stack([x["group"], x["net"]]), np.array([rec.missed, *ways.sum(0)])))

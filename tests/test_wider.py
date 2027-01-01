@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from chessr import thinking
-from chessr.wider import DREAM, NINE, Mind, Record, Rule, choice, gains, go_on, loops, packed, pick, score, settle, share_out, unpacked
+from chessr.wider import DREAM, NINE, Mind, Record, Rule, choice, gains, go_on, in_the_end, loops, packed, pick, score, settle, share_out, unpacked
 from chessr.wider import thinking as while_it_pays
 
 N = 24
@@ -323,6 +323,29 @@ def test_thoughts_are_shared_out_and_nobody_notices(rule, width, K):
     np.testing.assert_allclose(again.last, got.last, atol=1e-6)
 
 
+@pytest.mark.parametrize("enough", [1e-7, 0.002])
+def test_the_last_word_is_weighed_anew(enough):
+    """Where to think is decided as ever; only when the thinking is over, other numbers say what it has shown. Recorded or compiled, in both loops."""
+    jnp = pytest.importorskip("jax.numpy")
+    rule, end = replace(WIDE, enough=enough), dict(own=0.3, soft=0.01, prior=0.2, trust=0.05, share=0.9)
+    both = replace(rule, end=list(end.values()))
+    assert both.last_word() == replace(rule, **end) and rule.last_word() is rule and hash(both) != hash(rule)
+    g, _, s, boards, m = thought(rule, 6, K=6)
+    _, _, t, cost, k = thought(both, 6, K=6)
+    np.testing.assert_array_equal(m.at, k.at)
+    np.testing.assert_array_equal(s.last, t.last)                                                   # so far nothing else
+    want = in_the_end(k, t, both)
+    np.testing.assert_array_equal(want.last, settle(m, replace(rule, **end)).last)
+    assert in_the_end(m, s, rule) is s and not np.allclose(want.last[:, :6], s.last[:, :6], atol=1e-3, equal_nan=True)
+    there = np.isfinite(y := choice(k, want, g.logp, both))
+    np.testing.assert_allclose(y[there], (want.last[:, :6] + 0.05 * np.where(np.isfinite(g.logp), g.logp, 0))[there])
+    first, z, moves = beginning(g, m, 6)
+    got, pictured = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), lambda z, mv, k: scrambled(jnp, z, mv), both, 6)
+    assert np.isclose(got.last[:, :6], want.last[:, :6], atol=1e-4, equal_nan=True).all(1).mean() > 0.9 and (np.asarray(pictured.at) == m.at).all(1).mean() > 0.85
+    none, _ = go_on(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), None, both, 0)
+    np.testing.assert_allclose(none.last, settle(Mind(*map(np.asarray, first)), both.last_word()).last, atol=1e-5)
+
+
 def beginning(g, m, K):
     """What the compiled loop begins with: the dream of these positions, what is needed to go on from its boards."""
     jnp = pytest.importorskip("jax.numpy")
@@ -376,5 +399,7 @@ def test_a_file_says_which_way_to_think(tmp_path):
     f = tmp_path / "rule.json"
     f.write_text('{"rule": {"own": 0.2, "theirs": 0.7, "ours": 0.4, "share": 0.1}, "rounds": 6}')
     assert thinking.read_rule(f) == (Rule(own=0.2, theirs=0.7, ours=0.4, share=0.1), 6)
+    f.write_text('{"rule": {"own": 0.2, "theirs": 0.7, "end": [0.1, 0.01, 0.2, 0.004, 0.5]}, "rounds": 60}')
+    assert thinking.read_rule(f) == (Rule(own=0.2, theirs=0.7, end=(0.1, 0.01, 0.2, 0.004, 0.5)), 60) and thinking.read_rule(f)[0].last_word() == Rule(own=0.1, soft=0.01, prior=0.2, trust=0.004, share=0.5, theirs=0.7)
     f.write_text('{"rule": {"own": 0.2, "look": "doubt"}, "rounds": 4}')
     assert thinking.read_rule(f) == (thinking.Rule(own=0.2, look="doubt"), 4)

@@ -132,6 +132,7 @@ def main():
         logp[j, :len(those)] = p[those]
     r = rw.Recorder(bs, tops, logp, look, wider.DREAM + rule.each * rounds)
     *_, (s, boards, m) = wider.loops(r.rec, rule, rounds)
+    s = wider.in_the_end(m, s, rule)
     print(f"[{(time.time() - t0) / 60:.1f} min] thought in {len(bs)} positions, {boards.mean():.0f} boards each", flush=True)
     rows = chosen_boards(r, s, m, logp, rule, rng)
     with mp.get_context("spawn").Pool(a.workers, make_practice._start, (a.nodes, 32)) as pool:

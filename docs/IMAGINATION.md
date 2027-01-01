@@ -1747,6 +1747,26 @@ the section before this one are played with everything together: thinking longer
 - *So the player itself decides.* Both rules go through the mark, each against today's 16 thoughts everywhere, on the same 12,000 positions that no rule was made with (plans `second-mark` and `second-mark-four`). The one that gives away less there goes into the match, if it passes.
 - Where the eight-candidate player still loses, 99.6% of the loss are moves that it did think about and judged wrongly. From here on the network's eye is the limit, no longer the choice of what to think about.
 
+### What the new way of thinking still does wrong (2027-01-01, a check, nothing is trained)
+
+**The check** (`scripts/check_mistakes.py`, plans `eight-why-0` and `-1`). In 1,342 of the 10,676 positions of the openings to try on, the player with eight candidates gives away more than 0.02; they hold 79% of its loss. In 600 of them it thinks again, 280 boards each. Then Stockfish says with 1,000,000 nodes
+what its move and the best one are really worth, and plays on from there as well as it can, until it comes to a board that the player has not pictured.
+
+*Half of what the ruler calls a loss is none.* By its values (100,000 nodes) each of these choices costs 0.053, in truth 0.027; in 24% of them the player's move is even the better one. 255 are real mistakes:
+
+| what was missing | share of what they cost | share of the mistakes |
+|---|---|---|
+| the line breaks off: no thought went on from a board that matters | 33% | 29% |
+| one of the fourth to sixth likeliest moves there; no second look came back for it | 22% | 20% |
+| nothing: even at the end of the line the network does not see it | 21% | 29% |
+| a move that is not among the six likeliest | 12% | 13% |
+| nothing: it was all pictured and weighed wrongly | 12% | 9% |
+
+- *Two thirds of the loss are boards that were never pictured,* and not because they are far-fetched: where the line breaks off, it is after four half-moves in two cases out of three, and what is missing is the opponent's likeliest reply in 71%.
+- *Its doubt is honest there.* Where the line broke off, the network was off by one to three of its own doubts; more than three make up 4% of the loss. It did not trust itself too much, there were just too many other boards as doubtful as this one.
+- *What does not help, by the same recordings:* telling the network who attacks what. Thirteen such facts, counted by hand, explain none of its errors on other openings. Nor knowing that a board has been there before within the dream: 0.008 [-0.007, +0.024], another move in 0.7% of the positions.
+- So there are two ways on. To think longer, which the last section of this page measures. And a better eye, so that fewer boards are doubtful.
+
 ### The pupil has caught up with its teacher (2027-01-01, a measurement, and a plan written before its numbers are there)
 
 **The measurement.** The network has learned what a board is worth from Stockfish's answers, and more than half of its lesson, the boards that tempt it, was answered with 5,000 nodes. In step 8 that was the right choice: such answers were far better than the network's own, and there were 3.6 times as
@@ -1829,7 +1849,7 @@ there as where it practises, the practice is the right one and it simply needs m
 
 ### Much longer (2027-01-01, a measurement, nothing is trained; written before its numbers are there)
 
-**Why.** Most of what the player still loses it would not lose if it had looked in the right place (the checks with the deeper Stockfish below); only where the truth does not show even at the end of a long line is the network itself blind. So looking further has to help in the end, as it helps Stockfish: every time
+**Why.** Most of what the player still loses it would not lose if it had looked in the right place ("What the new way of thinking still does wrong", above); only where the truth does not show even at the end of a long line is the network itself blind. So looking further has to help in the end, as it helps Stockfish: every time
 it gets three times as many nodes it gives away a fifth to a third less. What the recordings say about us is much less: with a thought at a hundredth of its price, 310 boards instead of 177, it is 0.019 less of 0.87 [0.002, 0.036]. But the recordings end after 48 thoughts. At that price the rule asked for eight thoughts in
 every position that nobody had recorded, and they are missing just where there is most to decide.
 
@@ -1838,3 +1858,11 @@ may be 240 of them (2,900 boards) instead of 48. After every round is written do
 
 **How it will be read.** If at some price it gives away at least 0.05 less than at today's, the whole interval above 0, the player may think that long: the highest price that still brings four fifths of the largest gain goes through the player's own mark as a third version beside the two that wait for it, on positions
 that none of this has seen. If not, longer thinking is not worth its time with this network, the rule stays as it is, and only a better eye helps.
+
+**An addition, still before its numbers are there.** The more there is, the more sharply it wants to be weighed. If all that was recorded is taken at once, 390 boards a position instead of 177, today's numbers give away 0.846 on the openings to try on. Five other numbers, found in a search of seven minutes, give
+away 0.828: a board's own word counts as before, but moves that are worse than the best one count less, and their chances, the next three moves and the first impression as well. On the openings kept back it is 0.868 and 0.828, 0.040 less [0.012, 0.068]; three neighbours of these numbers, tried there too, are
+better than today's as well. With 177 boards the new numbers bring nothing, and for deciding where to think next they are worse than the old ones.
+
+So the rule gets a last word of its own (`Rule.end` in `chessr/wider.py`): the old numbers say where to think, the new ones weigh all of it when the thinking is over. Twice the boards and the last word together are worth 0.043 on the openings to try on and 0.082 on those kept back. That much is clear before the
+long run: longer thinking does pay, the question is how far. The long run is read twice, as it was thought and with the last word of `configs/second_many.json`, whose numbers are fixed now; the better of the two tables counts, by the rule above, and Saturday's mark on positions that none of this has seen decides
+in any case.

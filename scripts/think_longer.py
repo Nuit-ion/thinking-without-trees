@@ -1,12 +1,13 @@
 """Does it pay to think much longer? (docs/IMAGINATION.md, "Much longer") A measurement; nothing is trained.
 
     python scripts/think_longer.py think --record data/runs/eight_narrow --judge data/runs/school/school.npz --think configs/second.json --share 0/4
-    python scripts/think_longer.py read --record data/runs/eight_narrow --labels data/runs/eight_labels
+    python scripts/think_longer.py read --labels data/runs/eight_labels --weigh configs/second.json,configs/second_many.json
 
 think   The player thinks in recorded positions of the openings to try on, on real boards, by the rule of --think, only that a thought has to be worth no more than --price times what it asks for. After every round
         is written down what the candidates are worth, how many boards it has looked at, and what the best thought that is left would be worth. All that it pictured is kept too, as scripts/record_wider.py keeps it.
 read    What it gives away if it stops as soon as no thought is worth so much any more, for many such prices: one run shows all budgets. (A cheap player would not have thought quite the same: in its last round
-        it would have left out the thoughts that are worth less than its price.)
+        it would have left out the thoughts that are worth less than its price.) --weigh: what was pictured until then is weighed by the numbers of these rules; the more thoughts there are, the more sharply they
+        want to be weighed.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import argparse
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -49,7 +51,7 @@ def think_on(r, rule, rounds):
     worth, boards, left = [], [], []
     for s, b, m in wider.loops(r.rec, rule, rounds):
         logp = r.x["logp"]
-        worth.append(wider.choice(m, s, logp, rule))
+        worth.append(wider.choice(m, wider.in_the_end(m, s, rule), logp, rule))
         boards.append(b)
         left.append(wider.wishes(m, s, logp, rule)[2])
         if (left[-1] <= rule.enough).all():
@@ -82,6 +84,59 @@ def think(a):
               f"{(boards[-1].sum() / (time.time() - t)):.0f} a second", flush=True)
 
 
+def in_rounds(x, boards, each):
+    """The thoughts of a record side by side with the others of their round again, as chessr/wider.py wants them (`settle`). boards (rounds + 1, n): looked at until the end of each round. -> Mind, and the round of each place."""
+    (n, J), K, row = x["at"].shape, x["v0"].shape[1], np.arange(len(x["at"]))[:, None]
+    there = x["at"] >= 0
+    many = np.where(there, np.isfinite(x["w1"]).sum(-1) + np.isfinite(x["w2"]).sum((-2, -1)), 0)
+    so_far = 1 + np.isfinite(x["v0"]).sum(1)[:, None] + np.cumsum(many, 1)
+    assert (so_far[:, -1] == boards[-1]).all() and (many[there] > 0).all()
+    when = (boards[:, :, None] < so_far).sum(0)                                          # the round of each thought
+    nth = np.arange(J) - ((when[:, None, :] < when[:, :, None]) & there[:, None, :]).sum(-1)
+    place = np.where(when == 0, x["at"], wider.DREAM + each * (when - 1) + nth)
+    T = wider.DREAM + each * (len(boards) - 1)
+    assert (nth[there & (when > 0)] < each).all() and (x["at"][there & (when == 0)] < wider.DREAM).all()
+    old = np.maximum(x["at"] - K, 0)
+    at = np.where(x["at"] < K, x["at"], K + wider.NINE * place[row, old // wider.NINE] + old % wider.NINE)
+    who, j = np.nonzero(there)
+
+    def put(y, nothing):
+        new = np.full((n, T, *y.shape[2:]), nothing, y.dtype)
+        new[who, place[who, j]] = y[who, j]
+        return new
+    w2, e2, p2 = (put(x[k], np.nan) for k in ("w2", "e2", "p2"))
+    return wider.Mind(np.concatenate([x["v0"], w2.reshape(n, -1)], 1), np.concatenate([x["d0"], e2.reshape(n, -1)], 1), np.concatenate([x["p0"], p2.reshape(n, -1, 6)], 1),
+                      put(at, -1), put(x["way"], 0), *(put(x[k], np.nan) for k in ("w1", "e1", "q1"))), np.r_[np.zeros(wider.DREAM, int), 1 + np.arange(T - wider.DREAM) // each]
+
+
+def until(m, rounds, stop):
+    """Only what was thought until the round `stop` of each position."""
+    gone = rounds[None] > stop[:, None]
+    T, K = m.at.shape[1], m.v.shape[1] - wider.NINE * m.at.shape[1]
+    last = int(stop.max()) if len(stop) else 0
+    keep = np.flatnonzero(rounds <= last)
+    b = np.r_[np.arange(K), (K + wider.NINE * keep[:, None] + np.arange(wider.NINE)).ravel()]
+    off = np.concatenate([np.zeros((len(gone), K), bool), np.repeat(gone[:, keep], wider.NINE, 1)], 1)
+
+    def without(y, off):
+        return np.where(off.reshape(*off.shape, *[1] * (y.ndim - 2)), np.nan, y)
+    return wider.Mind(without(m.v[:, b], off), without(m.d[:, b], off), without(m.p[:, b], off), np.where(gone[:, keep], -1, m.at[:, keep]), m.way[:, keep],
+                      *(without(y[:, keep], gone[:, keep]) for y in (m.v1, m.d1, m.q)))
+
+
+def weighed(file, rules, prices, each):
+    """One file of `think`: for every price what the candidates are worth if it stops there, weighed by each of the rules (prices, rules, n, K)."""
+    with np.load(file) as z:
+        boards, left, asked = z["boards"], z["left"], float(z["asked"])
+        x = wider.unpacked({k: z[k] for k in z.files if k not in ("worth", "boards", "left", "asked", "index", "group")})
+    m, rounds = in_rounds(x, boards, each)
+    out = []
+    for p in prices:
+        some = until(m, rounds, stopped({"left": left, "asked": asked}, p))
+        out.append([wider.choice(some, wider.settle(some, r.last_word()), x["logp"], r) for r in rules])
+    return np.array(out)
+
+
 def taken(folder) -> dict:
     """All that was thought, the shorter ones filled up with how things stood at their end."""
     P = [dict((k, z[k]) for k in ("worth", "boards", "left", "index", "group", "moves", "asked")) for z in map(np.load, sorted(Path(folder).glob("long_*.npz")))]
@@ -97,27 +152,35 @@ def stopped(d, price) -> np.ndarray:
     return np.where(over.any(0), over.argmax(0), len(over) - 1)
 
 
-def table(d, sf, prices=PRICES) -> str:
-    """sf (n, K): what the candidates are worth in truth, NaN: none. Every price against the first one."""
+def table(d, sf, prices=PRICES, worth=None, first=None):
+    """sf (n, K): what the candidates are worth in truth, NaN: none. Every price against the first one. worth (prices, n, K): if it is to be weighed otherwise than in the run. first: to compare with another table's."""
     from try_thinking import interval
-    n, best, rows, first = np.arange(len(sf)), np.nanmax(sf, 1), [], None
-    for p in prices:
+    n, best, rows = np.arange(len(sf)), np.nanmax(sf, 1), []
+    for j, p in enumerate(prices):
         r = stopped(d, p)
-        y = np.where(np.isnan(sf), -np.inf, d["worth"][r, n])
+        y = np.where(np.isnan(sf), -np.inf, d["worth"][r, n] if worth is None else worth[j])
         lost, boards = 100 * (best - sf[n, y.argmax(1)]), d["boards"][r, n]
         first = (lost, boards, y.argmax(1)) if first is None else first
         x = interval(first[0] - lost, d["group"])
         rows.append(f"  price {p:5}: {boards.mean():6.0f} boards (a tenth more than {np.quantile(boards, 0.9):5.0f}), gives away {lost.mean():.3f}; less than with price {prices[0]}: {x[0]:+.3f} [{x[1]:+.3f}, {x[2]:+.3f}]; "
                     f"another move in {100 * (y.argmax(1) != first[2]).mean():.1f}%, still thinking at the end {100 * (d['left'][-1] > p * d['asked'] * (1 + 1e-6)).mean():.1f}%")
-    return "\n".join(rows)
+    return "\n".join(rows), first
 
 
 def read(a):
     from try_wider import labelled
     d = taken(paths.RUNS / a.run)
     i, sf = labelled({"index": d["index"], "moves": d["moves"]}, np.arange(len(d["index"])), a.labels)
-    d = {k: v[:, i] if k in ("worth", "boards", "left") else v[i] if np.ndim(v) else v for k, v in d.items()}
-    print(f"{len(i):,} positions of {len(np.unique(d['group'])):,} openings\n{table(d, np.where(sf == 65535, np.nan, sf / 65534.0))}")
+    d, sf = {k: v[:, i] if k in ("worth", "boards", "left") else v[i] if np.ndim(v) else v for k, v in d.items()}, np.where(sf == 65535, np.nan, sf / 65534.0)
+    said, first = table(d, sf)
+    print(f"{len(i):,} positions of {len(np.unique(d['group'])):,} openings, weighed as in the run\n{said}", flush=True)
+    names = [f for f in a.weigh.split(",") if f]
+    if names:
+        rules, files = [wider.read_rule(f)[0] for f in names], sorted((paths.RUNS / a.run).glob("long_*.npz"))
+        with ThreadPoolExecutor(a.workers) as pool:
+            W = np.concatenate(list(pool.map(lambda f: weighed(f, rules, PRICES, rules[0].each), files)), 2)[:, :, i]
+        for j, name in enumerate(names):
+            print(f"weighed by the numbers of {name}\n{table(d, sf, worth=W[:, j], first=first)[0]}", flush=True)
 
 
 def main():
@@ -125,6 +188,8 @@ def main():
     ap.add_argument("what", choices=["think", "read"])
     ap.add_argument("--record", default="", help="the folder with positions.npz and wider_*.npz: only which positions")
     ap.add_argument("--labels", default="", help="what scripts/label_candidates.py wrote")
+    ap.add_argument("--weigh", default="", help="with read: rules by whose numbers it is weighed again, a.json,b.json")
+    ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--judge", default="")
     ap.add_argument("--think", default="")
     ap.add_argument("--run", default="longer")
