@@ -11,6 +11,8 @@ with the first four, and the rules are those of UNEVEN, which stop where a thoug
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
 import time
 from dataclasses import replace
@@ -169,6 +171,18 @@ def part(a, out):
         np.savez(out / f"part_{a.part}_{s:05d}.npz", **packed(x))
         n, boards = len(x["at"]), sum(np.isfinite(x[k]).sum() for k in ("v0", "w1", "w2"))
         say(f"{s + n:,} positions; {boards / n:.0f} boards each, {boards / (time.time() - t):.0f} a second; thoughts after each rule {[round(float(y), 1) for y in said]}; ways {np.bincount(x['way'][x['at'] >= 0], minlength=3)}")
+
+
+def by_several(processes):
+    """This very command once more by several processes, each with its --share of the positions, those among the graphics cards."""
+    try:
+        cards = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("GPU ")
+    except OSError:
+        cards = 0
+    each = -(-processes // max(cards, 1))
+    run = [subprocess.Popen([sys.executable, "-u", *sys.argv, "--processes", "1", "--share", f"{k}/{processes}"], stdin=subprocess.DEVNULL, env={
+        **os.environ, "XLA_PYTHON_CLIENT_MEM_FRACTION": f"{0.9 / each:.2f}", **({"CUDA_VISIBLE_DEVICES": str(k % cards)} if cards else {})}) for k in range(processes)]
+    sys.exit(any([p.wait() for p in run]))
 
 
 def together(out):

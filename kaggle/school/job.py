@@ -157,6 +157,11 @@ PLANS = {
     # two networks that think, each for itself, and then confer: the wide one thinks about the same positions and moves as step 8's in the plans below
     **{f"wide-thinks-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("think_longer.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", WIDE, "--think", f"{root}/configs/second.json", "--same-moves",
                                                                             "--run", "wide_thinks", "--price", 1, "--rounds", 12, "--share", f"{k}/4", "--block", 32, "--batch", 64, "--until", 680, minutes=695)]} for k in range(4)},
+    # two minds cost as much as one that thinks twice as long: the wide one alone, as long as step 8's network in the plans below, on the cards; and the same with the network after the second wide night
+    **{f"{name}-longer{small}": {**where, "steps": [step("think_longer.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", judge, "--think", f"{root}/configs/second.json", "--same-moves", "--run", f"{name}_longer",
+                                                         *more, minutes=minutes)]} for name, judge in (("wide", WIDE), ("more", MORE)) for small, where, more, minutes in (
+        ("", {"needs": "Cuda"}, ["--price", 0.02, "--processes", 4, "--precision", "mixed_float16", "--batch", 256, "--until", 50], 60),
+        ("-small", {"env": {"JAX_PLATFORMS": "cpu"}}, ["--price", 0.1, "--processes", 2, "--n", 12, "--block", 6, "--rounds", 20], 80))},
     # and what is left after thinking much longer (the plans below, with a thought at a fiftieth of its price)?
     **{f"longer-why-{k}": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("check_mistakes.py", "--record", f"{data}/runs/eight_narrow", "--labels", f"{data}/runs/eight_labels", "--judge", NEW, "--think", f"{root}/configs/second.json",
                                                                            "--longer", f"{data}/runs/longer", "--price", 0.02, "--rounds", 60, "--n", 300, "--skip", 300 * k, "--run", f"longer_why_{k}", minutes=300)]} for k in range(2)},

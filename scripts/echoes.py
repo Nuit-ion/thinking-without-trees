@@ -111,18 +111,6 @@ def think(a):
         print(f"[{(time.time() - t0) / 60:.1f} min] {s + len(i):,} of {len(mine):,} positions, {boards.mean():.0f} boards each; {boards.sum() / (time.time() - t):.0f} a second", flush=True)
 
 
-def together(a):
-    """The same by several processes, those among the graphics cards."""
-    try:
-        cards = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("GPU ")
-    except OSError:
-        cards = 0
-    each = -(-a.processes // max(cards, 1))
-    run = [subprocess.Popen([sys.executable, "-u", __file__, *sys.argv[1:], "--processes", "1", "--share", f"{k}/{a.processes}"], stdin=subprocess.DEVNULL, env={
-        **os.environ, "XLA_PYTHON_CLIENT_MEM_FRACTION": f"{0.9 / each:.2f}", **({"CUDA_VISIBLE_DEVICES": str(k % cards)} if cards else {})}) for k in range(a.processes)]
-    sys.exit(any([p.wait() for p in run]))
-
-
 class Board:
     """One pictured board: our win chance as the network sees it at once (own) and after all the thinking (last), its doubt; its likeliest moves and their log chances; the boards after the moves pictured there, by their numbers."""
     __slots__ = ("ours", "own", "last", "doubt", "moves", "logs", "next")
@@ -341,7 +329,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--precision", default="float32")
     a = ap.parse_args()
-    {"think": think if a.processes == 1 else together, "read": read}[a.what](a)
+    {"think": think if a.processes == 1 else lambda a: rw.by_several(a.processes), "read": read}[a.what](a)
 
 
 if __name__ == "__main__":

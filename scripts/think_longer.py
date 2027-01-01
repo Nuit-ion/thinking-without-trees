@@ -247,6 +247,7 @@ def main():
     ap.add_argument("--price", type=float, default=0.01)
     ap.add_argument("--rounds", type=int, default=60)
     ap.add_argument("--share", default="0/1", help="k/n: of the positions, in an order drawn by lot, every n-th from the k-th on")
+    ap.add_argument("--processes", type=int, default=1, help="with think: so many at once, each with its share, on all graphics cards")
     ap.add_argument("--n", type=int, default=0, help="so many of them at most")
     ap.add_argument("--block", type=int, default=128, help="positions at a time")
     ap.add_argument("--batch", type=int, default=128)
@@ -255,7 +256,7 @@ def main():
     ap.add_argument("--imagination", default=str(paths.RUNS / "imagine_gpu/winner"))
     ap.add_argument("--precision", default="float32")
     a = ap.parse_args()
-    {"think": think, "read": replay if a.replay else read}[a.what](a)
+    {"think": think if a.processes == 1 else lambda a: rw.by_several(a.processes), "read": replay if a.replay else read}[a.what](a)
 
 
 if __name__ == "__main__":

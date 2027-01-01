@@ -76,6 +76,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{f"decisive-{k}": ("cpu", 120, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}) for k in range(2)},
     **{f"longer-{k}": ("cpu", 710, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}) for k in range(4)},
     **{f"wide-thinks-{k}": ("cpu", 710, {"sets": [OLD], "from": [ME + "wins", ME + "eight"]}) for k in range(4)},                     # "wins": the job that the first wide night ran in
+    **{p: (m, limit, {"sets": [OLD], "from": [ME + net, ME + "eight"]}) for p, net, m, limit in (("wide-longer", "wins", "gpu", 65), ("wide-longer-small", "wins", "cpu", 90),
+                                                                                                ("more-longer", "wide-more", "gpu", 65), ("more-longer-small", "wide-more", "cpu", 90))},
     **{f"longer-why-{k}": ("cpu", 310, {"sets": [OLD], "from": [ME + x for x in ("lesson", "eight", "eight-labels-0", "eight-labels-1", "longer-2", "longer-3")]}) for k in range(2)},          # two quarters are enough
     **{f"eight-lab-{k}": ("cpu", 80, {"sets": [OLD], "from": [ME + x for x in ("eight", "eight-labels-0", "eight-labels-1", "uneven-lab-0", "uneven-lab-1")]}) for k in range(4)},
     "wide-later-small": ("cpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-small"]}),

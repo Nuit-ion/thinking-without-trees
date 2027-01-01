@@ -1,5 +1,7 @@
 """Two networks think about the same moves and confer (scripts/two_minds.py)."""
+import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +49,7 @@ def test_both_are_put_side_by_side_move_by_move(record, monkeypatch, capsys):   
     run(monkeypatch, folder, *ask, "--price", 0.1, "--run", "one")
     monkeypatch.setattr(sys.modules["test_think_longer"], "made_up", other)
     run(monkeypatch, folder, *ask, "--price", 1, "--run", "two", "--same-moves")
+    run(monkeypatch, folder, *ask, "--price", 0.1, "--run", "far", "--same-moves")
     one, two = tm.gathered(folder / "one", [(RULE, 12), (RULE, 0)], 1), tm.gathered(folder / "two", [(RULE, 12)], 1)
     x = tl.taken(folder / "two")
     assert np.allclose(np.where(two["begun"][0], two["said"][0], -np.inf), x["worth"][-1], atol=3e-3) and np.array_equal(two["boards"][0], x["boards"][-1])      # as the run itself has written it down
@@ -63,3 +66,18 @@ def test_both_are_put_side_by_side_move_by_move(record, monkeypatch, capsys):   
     tm.main()
     said = capsys.readouterr().out
     assert said.count("both together") == len(tm.PRICES) and said.count("PASSED") + said.count("MISSED") == 1 and f"{len(sf)} positions" in said
+    absent = [[float(x) for x in t.split("a position: ")[1].split(", ")] for t in said.splitlines() if "not recorded" in t]
+    assert [len(x) for x in absent] == [len(tm.PRICES), 1] and absent[1] == [0] and max(absent[0]) < 1                                              # (nearly) all that they wanted to think was there
+    # beside the second one alone that thinks longer: it needs recordings that go on so far
+    longer = dict(asdict(RULE), enough=RULE.enough * 0.2, soft=RULE.soft / 2)
+    (folder / "long.json").write_text(json.dumps({"rule": longer, "rounds": 12}))
+    monkeypatch.setattr(sys, "argv", [*sys.argv[:4], str(folder / "far"), *sys.argv[5:], "--long", str(folder / "long.json")])
+    tm.main()
+    more = capsys.readouterr().out
+    alone = tm.given_away(*(x["said"][0] for x in [tm.side_by_side(one, tm.gathered(folder / "far", [wider.read_rule(folder / "long.json")], 1), folder / "labels")[1]]), *(x["begun"][0] for x in [tm.side_by_side(one, tm.gathered(
+        folder / "far", [wider.read_rule(folder / "long.json")], 1), folder / "labels")[1]]), sf)
+    assert more.count("both together") == len(tm.PRICES) + 2 and more.count("PASSED") + more.count("MISSED") == 2 and f"gives away {alone.mean():.3f}, less than by rule.json" in more
+    boards = [int(t.split("long.json: ")[1].split(" boards")[0]) for t in more.splitlines() if t.startswith("the second one alone by")]
+    assert boards[0] > two["boards"][0].mean() + 5
+    first = [t for t in said.splitlines() if "the first one thinks" in t], [t for t in more.splitlines() if "the first one thinks" in t]
+    assert [t.split("; the second")[0] for t in first[0]] == [t.split("; the second")[0] for t in first[1]]

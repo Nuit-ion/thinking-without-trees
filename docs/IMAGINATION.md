@@ -1945,6 +1945,12 @@ These numbers have been looked at for several shares, and the openings kept back
 - With the same numbers: how much the wide one alone is better than step 8's now that both think in the new way, and how short the second mind's thinking may be.
 - *Added the same day, still before any number (`scripts/two_minds.py` reads it).* Thinking twice as long has passed in the meantime ("Much longer"), and a second mind costs as much. So it is not enough that two are better than one: in the player's mark both together also have to give away less than the wide one alone
   that thinks for twice as long. This measurement cannot tell, for in it the wide one thinks at today's price only.
+- *Added in the afternoon, still before any number.* That comparison needs neither games nor a mark in the player. On Saturday the wide network thinks for as long as step 8's did in "Much longer", about the same moves in the same positions (plan `wide-longer`, about half an hour on the two graphics cards;
+  `scripts/two_minds.py --long configs/second_many.json`).
+  - *Two minds* get into the player only if both together, each at today's price, give away at least 0.02 less than the wide one alone by `configs/second_many.json`, which looks at about as many boards, the whole interval above 0. Otherwise the idea is closed, and the boards go to the better network.
+  - *My guess:* they will miss it. In December's recordings a second mind brought 4 to 5%, twice as many boards bring step 8's network 6%.
+  - The same recording tells how much the wide one gains from thinking twice as long. Its player may do so if that is at least 0.03 less, the whole interval above 0, as it was asked of step 8's.
+  - *A check of the reading,* with step 8's network in both roles: conferring with itself brings nothing (0.000; with a shorter thinking of its own between 0.007 more and 0.002 less), and thinking twice as long comes out as before, 0.054 less [0.028, 0.079].
 
 ### Do these positions tell the truth about games? (2027-01-01, a check)
 
