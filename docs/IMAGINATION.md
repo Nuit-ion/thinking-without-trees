@@ -1917,6 +1917,9 @@ in any case.
   network was off by 23 win chances of 100 and had expected 13, so nothing told the player to go on there. That takes a better eye.
 - *A third look would bring little.* Of the moves that are not among the six likeliest, two thirds stand in the seventh to ninth place. They cost 8% of the real loss with 280 boards and 12% with 635, but their chance is only 2% on average, a third of that of the fourth to sixth (6 to 7%), of which second looks
   have recovered about half. So three more moves would have to be pictured at very many boards to find one of them. Not built.
+- *Three more ways to decide where to think bring nothing* (the same evening, replayed on these recordings; as many boards as today's rule looks at, 180, with which it gives away 0.875). More doubt about a board that surprises, because the network sees us standing much better there than one move before: 0.884 to 0.889.
+  A board's weight or its doubt counted more or less sharply, deeper boards counted for more or for less: 0.875 to 0.895. And a forecast: a small network has learned from 290,000 recorded thoughts how much a thought is going to change a board's worth. On openings it has not seen it knows that much better than the
+  doubt does, and it is honest in every group from sure to unsure. Still the player gives away 0.011 to 0.021 more by it. What counts is all that may still be wrong about a board, not what the next thought alone would change.
 
 ### Two minds (2027-01-01, the plan, written before its numbers are there)
 
@@ -1957,6 +1960,23 @@ These numbers have been looked at for several shares, and the openings kept back
 - *One more question for the same recording* (added in the evening, before any number): does the wide network want other numbers in its rule? Those of `configs/second.json` were found with step 8's. It is less often wrong, so its own word might count more and the dream behind it less. The five numbers with which a
   board is settled are searched for once more on two thirds of the openings and tested on the others. If they give away at least 0.02 less there, the whole interval above 0, the wide network gets numbers of its own, looked for again when the second night's network has thought (`more-longer`). If not, it keeps step 8's. My
   guess: it keeps them, for with step 8's network itself 381 other settings brought nothing that held.
+
+**What came of it** (the same evening; 10,627 positions of 451 openings, by Stockfish's values with 100,000 nodes). *Missed: two networks that confer are no better than the better one alone. The idea is closed.*
+
+| who thinks | boards a move | gives away per 100 moves |
+|---|---|---|
+| step 8's network | 180 | 0.875 |
+| the wide one after its first night | 158 | 0.853 |
+| **both** | 338 | **0.853** |
+
+- Both together give away 0.000 less than the wide one alone [-0.016, 0.016]; I had asked for 0.02. However much the wide one's word counts, from a tenth to nine tenths, they stay between 0.846 and 0.874. The gain in December's recordings (0.024 [0.003, 0.049]) has not come back.
+- *Where they agree they are wrong together.* In 85% of the positions both choose the same move, and there lie two thirds of all that is given away. Their errors agree to 0.92 on a single look and to 0.87 after thinking. That is not simply what their teacher got wrong: with the errors of Stockfish with 5,000 nodes theirs
+  agree to 0.55 only.
+- *The wide network is better, but by less than in the short dream.* It is less often in doubt, so it stops earlier. With as many boards, 158 each, it gives away 0.038 less than step 8's [0.000, 0.076]; at the same price 0.022 [-0.017, 0.059]. On a single look its squared error between the candidates is 14% smaller (41.6 against
+  48.2 ten thousandths), after thinking 7% (22.0 against 23.6), and about 7 of each of these numbers belong to the ruler. Thinking makes up for a part of what the weaker eye misses.
+- *Both choose better than their teacher.* Stockfish with 5,000 nodes gives away 1.017 in the same positions, 0.142 more than step 8's network [0.089, 0.197] and 0.164 more than the wide one [0.102, 0.221].
+- *The wide network keeps step 8's numbers in its rule.* Two searches, 225 rules each: on the openings they had not seen the best ones give away 0.012 [-0.013, 0.040] and 0.003 [-0.025, 0.034] less, and 0.02 was asked for.
+- So the wide network alone is the next player's eye, after its second night. The half hour on Saturday in which it was to think twice as long (`wide-longer`) is called off, for it was to decide about two minds. The network of the second night gets the same question (`more-longer`).
 
 ### Do these positions tell the truth about games? (2027-01-01, a check)
 
