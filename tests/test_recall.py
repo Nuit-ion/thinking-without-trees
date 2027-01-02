@@ -493,3 +493,14 @@ def test_what_the_player_remembers_is_handed_along_every_line(nets, tmp_path, ke
                     assert mind["v"][i, b] == pytest.approx(1 - boards[b][2], abs=5e-4), (i, t, r, o)
                     seen += 1
     assert seen > 9 * 4 * n                                                                       # more than the dream itself
+
+
+def test_the_library_is_told_all_it_asks_for():
+    """scripts/learn_recall.py borrows the big lesson's Library; a setting that one asks for and this one does not give ends the lesson in its first minute (found by a rehearsal on 2 January 2027)."""
+    import ast
+    root = Path(__file__).resolve().parent.parent / "scripts"
+    shelf = next(x for x in ast.parse((root / "school.py").read_text(encoding="utf-8")).body if isinstance(x, ast.ClassDef) and x.name == "Library")
+    asks = {x.attr for x in ast.walk(shelf) if isinstance(x, ast.Attribute) and isinstance(x.value, ast.Name) and x.value.id == "a"}
+    calls = [x for x in ast.walk(ast.parse((root / "learn_recall.py").read_text(encoding="utf-8"))) if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "SimpleNamespace"]
+    gives = {k.arg for x in calls for k in x.keywords}
+    assert len(asks) > 15 and asks <= gives, f"not given: {sorted(asks - gives)}"

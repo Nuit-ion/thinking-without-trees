@@ -37,7 +37,7 @@ def library(a) -> Library:
     folder = Path(a.folder)
     folder.mkdir(parents=True, exist_ok=True)
     return Library(SimpleNamespace(practice=a.practice, earlier=a.earlier, only_earlier=True, n_earlier=a.n_earlier, shape="1,0,0", shards="none", shard_files="none", n_shards=0, gigabytes=0,
-                                   largest=0, n_files=0, room=1, room_old=a.room, room_new=1, often=1, ahead=1, folder=folder, readers=a.readers, part=1, root_share=0, own_roots=0),
+                                   largest=0, n_files=0, room=1, room_old=a.room, room_new=1, often=1, ahead=1, folder=folder, readers=a.readers, part=1, root_share=0, own_roots=0, workers=0),
                    np.zeros(0, np.uint64))
 
 
