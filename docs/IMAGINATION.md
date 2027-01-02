@@ -2504,3 +2504,17 @@ more than 0.0561, a teacher at most 0.0502, and for the 256-wide one at most 0.0
 - *One look of it is better than Stockfish with 1,000 nodes* at telling the moves of a position apart: 9.1% less wrong [3.5, 14.6], and the move that looks best to it gives away 0.82 instead of 1.13 [0.12, 0.50 less]. So much can be seen without calculating anything. (That is not playing strength: the exam gives the moves, and Stockfish with 1,000 nodes spends them on one board here.)
 - *More blocks pay at least as well as more width.* Twice as deep, for twice the work: 6.5% less wrong [3.3, 9.5]. Four times as wide, for sixteen times the work: 17.7%, which is 4.7% for every doubling of the work [3.7, 5.9]. The difference between the two is not certain [−1.8, 5.1]. But more blocks are also the
   easier way to grow: new ones that add nothing at first leave everything as it was, and for the player a board costs twice as much with twice as many, four times as much with twice the width.
+
+**The curve** (19:48, before Leela's numbers). How wrong a used-up network of each size is, from DeepMind's three; how the rest wears off with the boards it has seen, from our two nights; 40 hours on a card that teaches our wide network 15,000 boards a second, after the third night. Eighteen sets of assumptions (how fast the rest wears off,
+how many more boards a larger network needs, how much the third night brings); the range is over these, and it is an estimate, not a measurement:
+
+| ours, grown to | a board costs | boards in 40 hours | ends at | less wrong than after the third night | less wrong than if it stays as it is |
+|---|---|---|---|---|---|
+| 512 wide, 10 blocks (as it is) | 1 | 2.2 billion | 0.0571 | 2.3% (1.8 to 2.8) | |
+| **512 wide, 15 blocks** | 1.5 | 1.4 billion | 0.0555 | 5.1% (4.5 to 5.8) | 2.9% (1.9 to 3.8) |
+| 512 wide, 20 blocks | 2 | 1.1 billion | 0.0555 | 5.2% (3.9 to 6.3) | 3.0% (1.2 to 4.4) |
+| 768 wide, 10 blocks | 2.2 | 1.0 billion | 0.0559 | 4.4% (3.0 to 5.6) | 2.1% (0.3 to 3.8) |
+| 1,024 wide, 10 blocks | 4 | 0.5 billion | 0.0566 | 3.2% (1.4 to 5.6) | 0.9% (−1.4 to 3.8) |
+
+- *Five more blocks are the best bet, just at the line of 3% that was asked for.* Ten more bring no more in this time and cost the player more; a wider network would not get far enough. Leela's 512-wide one, which has just these 15 blocks, can still tip it either way.
+- *Forty hours are no miracle:* some 5% less wrong, which by our rules of thumb is about 25 Elo for the player at the same number of boards.
