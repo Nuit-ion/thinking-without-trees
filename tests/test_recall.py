@@ -14,7 +14,7 @@ import pytest
 from chessr import encoding as enc, paths
 from chessr.baselearn import BOARDS
 from chessr.imagine import MIRROR, build_read, build_rules, build_step, judge_arrays, save_judge, split
-from chessr.recall import KINDS, LESSONS, LINE, MARKS, RecallLearner, Recall, build_short, drift, first_weights, parts_of, way_in
+from chessr.recall import KINDS, LESSONS, LINE, MARKS, Recall, RecallLearner, build_short, drift, first_weights, parts_of, passed, way_in
 
 sys.path.insert(0, str(paths.ROOT / "scripts") if hasattr(paths, "ROOT") else "scripts")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -58,7 +58,7 @@ def learner(nets, **more):
     return RecallLearner(nets["base"], nets["imagination"], nets["judge"], nets["rules"], blocks=2, **more)
 
 
-def test_the_same_position_with_the_other_side_to_move(nets):
+def test_the_same_position_with_the_other_side_to_move():
     from test_baselearn import somewhere
     rng, boards = np.random.default_rng(0), [chess.Board("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 98 1"), chess.Board("r3k3/8/8/8/8/8/8/R3K2R b Kq - 100 1")]
     boards += [b for b in (somewhere(rng, int(rng.integers(2, 90))) for _ in range(60)) if not b.is_check()]
@@ -67,7 +67,7 @@ def test_the_same_position_with_the_other_side_to_move(nets):
         b.push(chess.Move.null())
         other.append(enc.encode_board(b))
         b.pop()
-    got = np.asarray(learner(nets)._passed(np.stack([enc.encode_board(b) for b in boards]).astype(np.int32)))
+    got = np.asarray(passed(np.stack([enc.encode_board(b) for b in boards]).astype(np.int32)))
     want = np.stack(other)
     want[:, 65] = 0                                                                               # nobody has just moved a pawn two squares
     assert np.array_equal(got, want) and len(boards) > 40
@@ -153,7 +153,7 @@ def test_it_goes_along_the_line_as_in_play(nets):
         return np.asarray(net(fz, "step", [z, np.int32([m])]))
 
     def table(t):
-        z, other = (np.asarray(net(fz, "encode", np.int32(x))) for x in (t, L._passed(np.int32(t))))
+        z, other = (np.asarray(net(fz, "encode", np.int32(x))) for x in (t, passed(np.int32(t))))
         f, g = (np.asarray(judge.stateless_call(whole, [], [x, np.ones((1, enc.N_MOVES), np.float32)])[0]["feat"]) for x in (z, other))
         return z, np.concatenate([f, g[:, MIRROR]], -1)
     got = L.grade(b, 6)
@@ -307,3 +307,103 @@ def test_the_whole_lesson_in_miniature(nets, tmp_path):
     assert "held out, 24 positions" in r.stdout                                                   # those of other openings teach, and are not among them
     with np.load(run / "both.npz") as z:
         assert int(z["blocks"]) == 2 and all(np.isfinite(z[k]).all() for k in z.files)
+
+
+# ------------------------------------------------------------------ in the player
+def player(nets, think=None, recall=None):
+    from chessr.dreamlearn import DreamLearner
+    from chessr.imagine import room_for
+    return DreamLearner(nets["base"], nets["imagination"], valuer=str(nets["judge"]), replies=3, answers=3, rules=nets["rules"], lead=True, think=think, eyes=False, recall=recall, **room_for(nets["judge"]))
+
+
+def table(rng, n: int):
+    """Positions of a batch as the player gets them: tokens, allowed moves, hashes of boards seen twice (none)."""
+    from test_baselearn import somewhere
+    boards = []
+    while len(boards) < n:
+        b = somewhere(rng, int(rng.integers(6, 50)))
+        if b.legal_moves.count() > 9:
+            boards.append(b)
+    legal = np.full((n, 218), -1, np.int16)
+    for i, b in enumerate(boards):
+        m = enc.legal_move_indices(b)
+        legal[i, :len(m)] = m
+    return np.stack([enc.encode_board(b) for b in boards]), legal, np.zeros((n, 8, 2), np.uint32)
+
+
+def test_a_player_whose_short_judge_is_the_whole_one_plays_as_before(nets, tmp_path):
+    import jax
+
+    from chessr.wider import Rule
+    rng, think = np.random.default_rng(11), (Rule(theirs=1.0, ours=1.0, share=1.0, enough=1e-4, candidates=8), 3)
+    plain = player(nets, think)
+    short, arrays = build_short(plain.valuer_net, 5), judge_arrays(plain.valuer_net, nets["judge"])
+    way = [np.zeros((32, 32)), rng.normal(size=(64, 32)) * 0, np.zeros((2 * MARKS, 32)), np.zeros((68, 32))]
+    way[0][:] = np.eye(32)
+    np.savez(tmp_path / "whole.npz", blocks=5, **{f"a{i}": x for i, x in enumerate(first_weights(short, plain.valuer_net, arrays, way))})
+    remembers, batch = player(nets, think, tmp_path / "whole.npz"), table(rng, 4)
+    one, other = (jax.device_get(jax.jit(lambda *x, m=m: m.tree(m.tv, m.fz, *x, count=True))(*batch)) for m in (plain, remembers))
+    assert set(one) == set(other) and (one["boards"] > 53).all()
+    for k in one:
+        np.testing.assert_allclose(other[k], one[k], atol=5e-4, err_msg=k)
+
+
+def test_what_the_player_remembers_is_handed_along_every_line(nets, tmp_path):
+    """Everything that a dream and its thoughts picture, once more, slowly: one board after the other, each from what was understood on the two boards before it."""
+    import jax
+    import jax.numpy as jnp
+
+    from chessr import wider
+    L, rng = learner(nets, kinds=("both",)), np.random.default_rng(12)
+    L.begin([rows(rng, 16) for _ in range(3)])
+    L.save(tmp_path)
+    think, kept = (wider.Rule(theirs=1.0, ours=1.0, share=1.0, enough=1e-4, candidates=8), 3), {}
+    m, (tokens, legal, twice), n = player(nets, think, tmp_path / "both.npz"), table(rng, 3), 3
+
+    def see(z, move, memory, last):
+        """One board: its picture, what is remembered there, win chance of the side to move, its six likeliest moves, is it over."""
+        z, mv = net("step", [z[None], jnp.int32([move])]), jnp.int32([[move, last]])
+        allowed = (net("read", z)["legal"] + net("rules", z)["legal"] > 0)
+        r = net("short", [z, memory[None], mv, allowed.astype("float32")])
+        order = np.argsort(-np.where(np.asarray(allowed[0]), np.asarray(r["policy"][0]), -np.inf), kind="stable")[:6]
+        return z[0], jnp.concatenate([r["feat"][0], memory[MIRROR][:, :32]], -1), float(m.wp(r["value"])[0]), order, not bool(allowed.any())
+    fast = jax.jit(lambda name, x: m.net(m.fz, name, x), static_argnums=0)
+
+    def net(name, x):
+        return fast(name, x)
+    go_on = wider.go_on
+
+    def listen(*x):
+        settled, pictured = go_on(*x)
+        kept.update(pictured._asdict())
+        return settled, pictured
+    wider.go_on = listen
+    try:
+        out = jax.device_get(jax.jit(lambda *x: (m.tree(m.tv, m.fz, *x, count=True), dict(kept)))(tokens, legal, twice))
+    finally:
+        wider.go_on = go_on
+    x, mind = out
+    seen = 0
+    for i in range(n):
+        z = net("encode", jnp.int32(tokens[i:i + 1]))
+        whole = [net("valuer", [y, jnp.ones((1, enc.N_MOVES), "float32")])["feat"][0] for y in (z, net("encode", passed(jnp.int32(tokens[i:i + 1]))))]
+        memory, boards = jnp.concatenate([whole[0], whole[1][MIRROR]], -1), {}
+        for c, move in enumerate(x["move"][i]):
+            boards[c] = (*see(z[0], int(move), memory, -1), int(move))
+            assert mind["v"][i, c] == pytest.approx(1 - boards[c][2], abs=5e-4)
+        for t in range(mind["at"].shape[1]):
+            a, w = int(mind["at"][i, t]), int(mind["way"][i, t])
+            if a < 0:
+                continue
+            z1, mem1, _, six, over, last = boards[a]
+            assert not over
+            for r in range(3):
+                reply = int(six[r + 3 * (w == 1)])
+                z2, mem2, v, mine, over, _ = (*see(z1, reply, mem1, last), reply)
+                assert mind["v1"][i, t, r] == pytest.approx(v, abs=5e-4), (i, t, r)
+                for o in range(3):
+                    answer, b = int(mine[o + 3 * (w == 2)]), 8 + 9 * t + 3 * r + o
+                    boards[b] = (*see(z2, answer, mem2, reply), answer)
+                    assert mind["v"][i, b] == pytest.approx(1 - boards[b][2], abs=5e-4), (i, t, r, o)
+                    seen += 1
+    assert seen > 9 * 4 * n                                                                       # more than the dream itself

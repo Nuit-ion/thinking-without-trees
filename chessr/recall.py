@@ -120,6 +120,37 @@ def way_in(xx, xy, yy: float, use, ridge: float = 1e-3) -> tuple[np.ndarray, flo
     return w, float((w * (xx @ w)).sum() - 2 * (w * xy).sum() + yy)
 
 
+def load_short(path, judge: keras.Model) -> keras.Model:
+    """A short judge from its file (RecallLearner.save), for the whole judge it belongs to. What its kind is not given it does not look at: those weights are zero."""
+    with np.load(path) as z:
+        short = build_short(judge, int(z["blocks"]))
+        arrays = [z[f"a{i}"] for i in range(sum(k[0] == "a" for k in z.files))]
+    assert [tuple(v.shape) for v in short.variables] == [x.shape for x in arrays], f"{path}: not a short judge for this whole one"
+    for v, x in zip(short.variables, arrays):
+        v.assign(x)
+    return short
+
+
+def passed(t):
+    """Positions as tokens (n, 68), int32 -> the same with the other side to move, as that side sees them: as if the side to move had passed."""
+    import jax.numpy as jnp
+    x, castling = t[:, MIRROR[:64]], t[:, 64]
+    return jnp.concatenate([jnp.where(x > 0, (x + 5) % 12 + 1, 0),
+                            jnp.stack([(castling & 3) << 2 | castling >> 2, jnp.zeros_like(castling), jnp.minimum(t[:, 66] + 1, enc.HALFMOVE_CAP), t[:, 67] ^ 1], 1)], 1)
+
+
+def at_the_table(here, other):
+    """What is remembered on the table (n, 68, 2 w): the whole judge's last states there and on the same position with the other side to move."""
+    import jax.numpy as jnp
+    return jnp.concatenate([here, other[:, MIRROR]], -1)
+
+
+def handed_on(feat, memory):
+    """What is remembered one half-move later. feat: the short judge's last state on the new board; memory: what was remembered on the board before."""
+    import jax.numpy as jnp
+    return jnp.concatenate([feat, memory[:, MIRROR, :feat.shape[-1]].astype(feat.dtype)], -1)
+
+
 class RecallLearner:
     """A batch is a dict of rows as chessr/schooldata.py keeps them for the practice: tokens (n, 68), moves (n, 12), value (n, 11), over (n, 11), best (n, 11), flip (n,).
     kinds: the short judges that learn from the same rows, side by side (KINDS). What one is not given is zero."""
@@ -159,12 +190,6 @@ class RecallLearner:
             x = x.at[:, 65].set(jnp.where(x[:, 65] > 0, 9 - x[:, 65], 0))
             return jnp.where(flip[:, None], x, t)
 
-        def passed(t):
-            """The same position with the other side to move, as that side sees it."""
-            x = t[:, MIRROR[:64]]
-            x, castling = jnp.where(x > 0, (x + 5) % 12 + 1, 0), t[:, 64]
-            return jnp.concatenate([x, jnp.stack([(castling & 3) << 2 | castling >> 2, jnp.zeros_like(castling), jnp.minimum(t[:, 66] + 1, enc.HALFMOVE_CAP), t[:, 67] ^ 1], 1)], 1)
-
         def total(x):
             return jax.lax.psum(x, "b") if m.n_dev > 1 else x
 
@@ -185,15 +210,11 @@ class RecallLearner:
             return jnp.repeat(z, k, 0)
 
         def start(whole, fz, tokens, z):
-            """What is remembered on the table: the whole judge's last states there and on the same position with the other side to move. z: the picture of the position. And what it says there."""
+            """What is remembered on the table, and what the whole judge says there. z: the picture of the position."""
             n = tokens.shape[0]
             there = net(fz, "encode", passed(tokens.astype(jnp.int32)))
             r = judge_(whole, jnp.concatenate([z, there]), jnp.concatenate([allowed(fz, z), jnp.ones((n, enc.N_MOVES), bool)]))
-            return jnp.concatenate([r["feat"][:n], r["feat"][n:][:, MIRROR]], -1), {c: v[:n] for c, v in r.items()}
-
-        def on(feat, memory):
-            """What is remembered one half-move later. feat: the last state on the new board; memory: what was remembered on the board before."""
-            return jnp.concatenate([feat, memory[:, MIRROR, :w]], -1)
+            return at_the_table(r["feat"][:n], r["feat"][n:]), {c: v[:n] for c, v in r.items()}
 
         def pictures(fz, b):
             """The position and its ten boards as the dream pictures them, what seems allowed there, the moves that led to the ten, and which of these there are."""
@@ -221,7 +242,7 @@ class RecallLearner:
                 r = ask(z[:, a + 1:e + 1].reshape(-1, *z.shape[2:]), several(memory, k), jnp.stack([go[:, a:e].reshape(-1), several(last, k)], 1), may[:, a + 1:e + 1].reshape(n * k, -1), slice(a, e))
                 out.append({c: v.reshape(n, k, *v.shape[1:]) for c, v in r.items()})
                 if i < 2:
-                    memory, last = on(out[-1]["feat"][row, which[:, i]], memory), go[row, a + which[:, i]]
+                    memory, last = handed_on(out[-1]["feat"][row, which[:, i]], memory), go[row, a + which[:, i]]
             return {c: jnp.concatenate([o[c] for o in out], 1) for c in out[0]}
 
         def rivals(x, there):
@@ -347,7 +368,7 @@ class RecallLearner:
                 for q, kind, old in zip(p, self.kinds, memory):
                     s = short_(q, kind, z3, several(old, 3), moves, may3)
                     wins.append(m.wp(s["value"].astype(jnp.float32)))
-                    now.append(on(s["feat"][at], old))
+                    now.append(handed_on(s["feat"][at], old))
                 there &= may3.any(-1).reshape(n, 3)
                 new = (z3[at], jnp.where(may3, r["policy"].astype(jnp.float32), -jnp.inf)[at], now, mv.reshape(-1)[at], there.reshape(-1)[at])
                 return new, (jnp.stack([x.reshape(n, 3) for x in wins], 1), there)
@@ -371,7 +392,7 @@ class RecallLearner:
                           "short": pictured(lambda q, whole, z, memory, moves, may: short_(q, self.kinds[0], z, memory, moves, may))}
         self._train, self._sums = jax.jit(train), jax.jit(m.mapped(sums, 2, 1, whole=True) if m.n_dev > 1 else sums)
         self._pull = jax.jit(lambda p, weights, fz, whole, b: length(jax.tree.map(lambda x: x.astype(jnp.float32) / 1024, taught(p, jnp.float32(1024), weights, fz, whole, b)[0])))
-        self._grade, self._line, self._pictures, self._passed = m.split(grade, 3), m.split(line, 3), pictures, passed
+        self._grade, self._line, self._pictures = m.split(grade, 3), m.split(line, 3), pictures
         self._agree, self.updates = first_copy(m.mapped) if m.n_dev > 1 else None, 0
 
     # ------------------------------------------------------------------ beginning
