@@ -49,7 +49,7 @@ move, 42.5% against 3,000, 12.5% against 10,000. Then *thinking on*: the dream g
 "Loops that doubt" in docs/IMAGINATION.md.
 
 *Added on 2027-01-02:* a new way of thinking: eight moves to choose from instead of four, the question what else could be played there, and longer thinking where it matters; 352 pictured boards a move. Again nothing was trained for it: **+222 [+206, +239]** against the player of the day before, and +658 on our ladder
-[+641, +677]: 78.5% against Stockfish 19 with 3,000 nodes a move, 41.0% against 10,000. Details: "The new way of thinking wins its match" in docs/IMAGINATION.md.
+[+641, +677]: 78.5% against Stockfish 19 with 3,000 nodes a move, 41.0% against 10,000. The planner that had learned from wins is out: with it on top the new player is 77 Elo weaker [-98, -57]. Details: "The new way of thinking wins its match" in docs/IMAGINATION.md.
 
 ## Checks made for this review
 

@@ -2143,6 +2143,14 @@ the rule alone. That is not the last word, because it has learned from wins and 
 30,000 nodes. In the last lesson from wins most of what was learned came early: its practice rating rose from about 745 to 850 in the first 18 of 42 rounds and to 865 by the end, so five hours may be enough although games with the new way of thinking take longer. Right after it, in the same job, 1,000 games of the new
 planner against today's, both thinking in the new way. Whole interval above 0: the new one plays. Otherwise today's stays.
 
+**What the first half says (2027-01-02): with the planner on top the player is 77 Elo weaker [-98, -57]. The match is over, the rule plays alone.** It won 70 games, drew 251 and lost 179, 39.1%; over the two games of an opening it was ahead in 36 of 250 and behind in 121. Every move is legal and all games are different. The
+side without the planner is the player that won in the morning: where the same position came up in both matches it chose the same move 6,074 times out of 6,112.
+
+- *The mark had foretold it.* 0.75 given away with the planner and 0.70 without are -54 Elo by the rule of the ratio. It is the third match that this rule gets about right.
+- *So a part of this morning's +222 is no merit of the new way of thinking.* The old player carried this planner along, and it must have cost that one something like 50 Elo as well. What is left for the new way is about +170. I had meant to ask this question on 1 January and put it behind other matches; it would have been worth asking first.
+- *Why does it do harm now?* My explanation, not tested: it has learned to correct a dream that broke off early, where the numbers were too hopeful. Thinking on puts the same places right by looking at them, and then the correction is added once too often.
+- By the rule above there is no lesson from wins with the new way of thinking (`second-wins`), and its nine hours on the cards go to the network.
+
 ### What the cards do with their time (2027-01-01, the plan of a measurement, written before its numbers are there)
 
 **Why.** The wide network has four times as many weights, and a dream with it takes only a tenth longer (40 instead of 44 positions a second on two T4). So where does the time go? If most of it went into something useless, games could be several times as fast, and every mark and match would cost a fraction of the free hours.
