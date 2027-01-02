@@ -2172,7 +2172,23 @@ does not survive this. What could be gained by hand is about a third, by this es
 - *The network as it was written for the TPU is no faster here* (0.83 times the speed of the Keras one; 1.3 times was asked for). It stays on the TPU.
 - *The steps are full enough.* A card pictures the thoughts of many positions at once. Replayed from the recordings, 86% of the places in a step are taken. With half as many places it would be 91%, a gain of 5%.
 - *What takes the time inside the judge the account does not say:* XLA sends its kernels to the card in bundles, and the profiler sees only the bundles. One more look without the bundles (plan `kernels`, ten minutes, in an hour in which a card place is free anyway). If it shows nothing that could make a match a
-  fifth faster, the question is closed.
+  fifth faster, this question is closed.
+
+**Inside the judge** (2027-01-02, plan `kernels`, 4 minutes). The same without bundles, 3,072 boards at once; the wide judge, of which the list is complete:
+
+| what the kernels do | microseconds a board and card | share |
+|---|---|---|
+| matrix products | 235 | 43% |
+| softmax of the attention | 87 | 16% |
+| other layouts of the same numbers, small things | 71 | 13% |
+| filling up 68 tokens to 72, which the products want | 62 | 11% |
+| the bend in the forward layers (GELU) | 36 | 7% |
+| adding the three parts of the attention: token to token, and two with the relations between squares | 28 | 5% |
+| norms | 23 | 4% |
+
+- *The products run as fast as can be expected:* the large ones at about 30 of the 65 trillion operations a second that the card has on paper.
+- *The rest is traffic between chip and memory,* most of it because every step of the attention is a kernel of its own. XLA can melt such steps into one, but [only on cards from the Ampere generation on](https://github.com/openxla/xla/blob/main/xla/backends/gpu/codegen/triton/support.cc); the T4 is older.
+- *By hand about a tenth of the judge could be saved:* 72 tokens from the beginning (7%, because four more tokens cost something, too) and a softmax that does not look for the largest number first (3%). That is less than a tenth of a match, and a fifth was asked for. **The question is closed.** On newer cards it would have to be asked again.
 
 **A match wastes a third of the time** (2027-01-02). The match of the player that thinks on took 7,368 seconds. At the speed of its full batches the 132,000 positions would have taken 4,700. The cards got 128 positions at once, about half of them with either player to move. Each half was calculated as a batch of 80
 places, and only 51 of them were taken on average: not all positions were there in time, the halves are never equal, and with 256 games at once the places of finished games stay empty for a long time at the end, when there is no new game to begin.
