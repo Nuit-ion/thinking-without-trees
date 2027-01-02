@@ -2398,6 +2398,20 @@ many rows as these three hours on two graphics cards. So the three hours are a s
 The fourth gets no picture, only what was understood on the two boards before and the move. With a short judge the picture itself (playing the move, and seeing what is allowed then) becomes more than half of the work. Three quarters of the boards are last boards of a line, and most of them are never looked at again. If a
 judge can say what they are worth without seeing them, a thought would take a third of today's time, with either network. This learner decides nothing; it says whether that is worth a plan of its own.
 
+*What came of it* (18:35, 38 minutes). More wrong than the whole judge about how rivals compare, on 4,096 positions held out, the better of the weights and their average:
+
+| positions learned from | 54,400 | 99,600 | 150,700 | 201,600, the steps fallen to nothing |
+|---|---|---|---|---|
+| both boards, steps of 2 ten-thousandths | +56% | +50% | +47% | +45% |
+| both boards, 5 | +51% | +46% | +42% | +40% |
+| both boards, 12 | +48% | +42% | +40% | **+36%** |
+| no picture, 5 | +63% | +57% | +55% | +53% |
+
+- The largest steps are ahead at every check, so the lesson takes those.
+- *It learns too slowly.* Twice as much of the lesson takes away 13 to 15% of what is missing. Three hours are about ten times as much as the trial: that would leave 20 to 23%, and two hours on the TPU after that 11 to 13%. Asked for are at most 12% and at most 4%. So I expect the lesson to miss both, and my guess of 6% was far too hopeful.
+  It runs all the same. Its hours on the graphics cards are gone on Saturday if nobody uses them, nobody else needs them, and this is a forecast from a tenth of the way, not a result. But nothing more is prepared for it until it has spoken.
+- A judge that does not see the board learns more slowly still. That is not worth a plan of its own.
+
 **In the player** (plan `recall-mark`, an hour on the two cards; written before anything was learned). On the same 12,000 positions as Saturday's marks the player that remembers thinks on by the rule of today's best player, at three prices: a thought has to be worth as much as today (`configs/remember.json`), a sixteenth of that
 (`remember_long.json`) or a 128th (`remember_longer.json`). That should be about 350, 500 and 630 boards a move. Each says how long a position takes on the cards. The one that counts is the one that looks at the most boards among those that take at most a twentieth longer than today's player; if it gives away less than today's, the whole
 interval above 0, it plays 1,000 games against it.
@@ -2413,18 +2427,23 @@ stops thinking a little early. Without a memory the player does exactly what it 
 **The exam** (`scripts/exam.py`). The board after each of the 7,765 moves of step 3d's 2,000 fresh positions, one look at each, against Stockfish's values: how wrong is the comparison between the moves of a position, and what does the move that looks best give away (of 100 points)? No network of ours has learned from these positions. Any
 program that speaks the chess programs' usual language (UCI) can take it. Who has taken it so far:
 
-| one look at the board after each move | weights | has learned from | error between the moves | gives away |
-|---|---|---|---|---|
-| step 8's network | 9.6 million | 1.2 billion boards | 0.0597 | 1.39 |
-| DeepMind's | 9 million | 41 billion | 0.0577 | 1.37 |
-| our wide one after its first night | 36 million | 1.8 billion | 0.0556 | 1.14 |
-| *Stockfish 19 told to look at one board (it looks at about 50 before it stops)* | | | 0.0860 | 1.83 |
-| *Stockfish 19 with 1,000 nodes* | | | 0.0469 | 1.08 |
+| one look at the board after each move | weights | has learned from | error between the moves, by 60,000 nodes | by 1,000,000 nodes | gives away, by 1,000,000 |
+|---|---|---|---|---|---|
+| step 8's network | 9.6 million | 1.2 billion boards | 0.0596 | 0.0630 | 1.31 |
+| DeepMind's | 9 million | 41 billion | 0.0577 | 0.0612 | 1.24 |
+| our wide one after its first night | 36 million | 1.8 billion | 0.0556 | 0.0598 | 1.08 |
+| our wide one after its second night | 36 million | 2.3 billion | 0.0551 | **0.0591** | 1.05 |
+| *Stockfish 19 told to look at one board (it looks at about 50 before it stops)* | | | 0.0860 | 0.0902 | 1.87 |
+| *Stockfish 19 with 1,000 nodes* | | | 0.0469 | 0.0518 | 1.13 |
 
 - *A network with nine million weights is probably nearly used up.* DeepMind's saw 34 times as many boards as ours, five doublings, and is 3% less wrong. By our own rule of thumb (4 to 5% for every doubling) it should have been a fifth. (Theirs was another lesson, every move of human games instead of the tempting ones, so this is a hint and
   no proof.)
 - *Two eyes from different schools are not worth their price.* The mistakes of DeepMind's network and of our wide one are alike to 84%. Their average is 2.2% less wrong than the wide one alone [0.3, 4.1], for the work of a second network. Most of what one of them does not see at one look the other does not see either:
   87% of the wide one's squared error they have in common.
+- *The finer ruler (added at 18:45) makes everybody look worse, and I had that the wrong way round.* I had expected that the ruler's own error had been counted against the networks, nearly a fifth of it. The two rulers do differ by as much as expected, 0.024 between the moves of a position. But what Stockfish finds when it looks 17 times as long is
+  news to everybody: of the way from the old value to the new one the networks know 12 to 17%, and Stockfish with 1,000 nodes no more. So the old ruler had not added to their error, it had hidden some of it. By the new one all are 6 to 8% more wrong, the order stays the same, and the differences are a little smaller.
+- *One night is too small a step for this exam.* The wide network after the second night is 1.2% less wrong than after the first [−1.0, 3.5]; on the 12,288 positions of its own lesson it was 3.6%. Two thousand positions tell 5% from nothing, not 1% from 3%. That is enough for what the exam is there for.
+- *Our networks judge the picture better than the real board*, by 1 to 3%: they have learned from nothing but pictures. The table has the pictures, which are all the player ever sees.
 
 **Leela's networks.** The Leela project ([lczero.org](https://lczero.org/play/networks/bestnets)) publishes networks of several sizes, built like ours ([Monroe and Chalmers 2024](https://arxiv.org/abs/2409.12272)), that learned from billions of positions of games Leela played against itself. Four of them take the exam on a free processor: 256 wide with 10 blocks,
 just as large as step 8's; 512 wide with 15 blocks, as wide as our wide one and half as deep again; 768 and 1,024 wide. That makes a curve: what does one look see at each size when it has learned for as long as anybody cares to teach it? Our wide network after its second night takes the exam with them.
@@ -2439,6 +2458,7 @@ just as large as step 8's; 512 wide with 15 blocks, as wide as our wide one and 
 - *Leela learned how her own games end, not what Stockfish says.* That may count against her here. So everybody's answers are bent to Stockfish's scale first, hers also with a second number, how likely she thinks a draw is, and the better one of the two counts.
 
 - *A finer ruler.* The values above came from Stockfish with 60,000 nodes a board, and by what was found on New Year's Eve that is off by about 0.027 itself: nearly a fifth of our wide network's squared error would be the ruler's own. So Stockfish looks at the 7,765 boards once more, with 1,000,000 nodes. That is the ruler for the numbers above.
+  (It has looked: see the second error column of the table, and what it says.)
 
 The author said yes to the download the same evening: four networks with 720 MB in all, and Leela's program with the libraries and tools it is built with (plan `leela`, `scripts/leela.py`), all of it on Kaggle's machine.
 
