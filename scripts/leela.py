@@ -50,7 +50,8 @@ def build(place: Path) -> Path:
     off = " ".join(f"-D{x}=false" for x in ("gtest", "plain_cuda", "cudnn", "opencl", "dx", "onnx", "ispc", "python_bindings"))
     sh(f"cd {src} && (test -f build/build.ninja || {sys.executable} -m mesonbuild.mesonmain setup build --buildtype release {off})")
     sh(f"cd {src} && {sys.executable} -m ninja -C build lc0")
-    say("built:", sh(f"{out} --version 2>&1 | tail -3").strip().replace("\n", " | "), "on", sh("g++ --version | head -1").strip())
+    known = sh(f"printf 'uci\\nquit\\n' | timeout 60 {out} 2>/dev/null | grep -E '^id name|^option name (WeightsFile|Backend|Threads|UCI_ShowWDL) '").strip()
+    say("built with", sh("g++ --version | head -1").strip(), "| it says:", known.replace("\n", " | ")[:900])
     return out
 
 

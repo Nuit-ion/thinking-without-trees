@@ -2418,12 +2418,13 @@ program that speaks the chess programs' usual language (UCI) can take it. Who ha
 | step 8's network | 9.6 million | 1.2 billion boards | 0.0597 | 1.39 |
 | DeepMind's | 9 million | 41 billion | 0.0577 | 1.37 |
 | our wide one after its first night | 36 million | 1.8 billion | 0.0556 | 1.14 |
-| *Stockfish 19 with 1 node* | | | 0.0860 | 1.83 |
+| *Stockfish 19 told to look at one board (it looks at about 50 before it stops)* | | | 0.0860 | 1.83 |
 | *Stockfish 19 with 1,000 nodes* | | | 0.0469 | 1.08 |
 
 - *A network with nine million weights is probably nearly used up.* DeepMind's saw 34 times as many boards as ours, five doublings, and is 3% less wrong. By our own rule of thumb (4 to 5% for every doubling) it should have been a fifth. (Theirs was another lesson, every move of human games instead of the tempting ones, so this is a hint and
   no proof.)
-- *Two eyes from different schools are not worth their price.* The mistakes of DeepMind's network and of our wide one are alike to 84%. Their average is 2.2% less wrong than the wide one alone [0.3, 4.1], for the work of a second network. Most of what one of them does not see at one look the other does not see either.
+- *Two eyes from different schools are not worth their price.* The mistakes of DeepMind's network and of our wide one are alike to 84%. Their average is 2.2% less wrong than the wide one alone [0.3, 4.1], for the work of a second network. Most of what one of them does not see at one look the other does not see either:
+  87% of the wide one's squared error they have in common.
 
 **Leela's networks.** The Leela project ([lczero.org](https://lczero.org/play/networks/bestnets)) publishes networks of several sizes, built like ours ([Monroe and Chalmers 2024](https://arxiv.org/abs/2409.12272)), that learned from billions of positions of games Leela played against itself. Four of them take the exam on a free processor: 256 wide with 10 blocks,
 just as large as step 8's; 512 wide with 15 blocks, as wide as our wide one and half as deep again; 768 and 1,024 wide. That makes a curve: what does one look see at each size when it has learned for as long as anybody cares to teach it? Our wide network after its second night takes the exam with them.
@@ -2433,5 +2434,8 @@ just as large as step 8's; 512 wide with 15 blocks, as wide as our wide one and 
 - *512 wide:* if Leela's is at least 10% less wrong than ours after the second night, ours has room, and the large card's hours go on with it. If it is less than 5%, that width is nearly used up too, and the hours go to a larger network that grows out of ours. In between, it is asked whether five more blocks would do.
 - *256 wide:* if Leela's is at least 10% less wrong than step 8's, then not only size and hours matter but also what they learned from, and ours gets a trial lesson from Leela's public games. I do not expect it, after what DeepMind's shows.
 - *768 and 1,024* say what a larger network could see at best. The player pays for every board; with a judge that remembers (above) the large network would read only the position on the table.
+- *A teacher?* If the best of them is at least 15% less wrong than our wide one, it gets a trial as its teacher. What Stockfish says about a board holds also what nobody sees at one look. To the pupil that is noise, and most of what it still gets wrong is of this kind (the 87% above). The answer of a network that sees more holds only what can
+  be seen at one look, and it says something about every allowed move. So the pupil should need fewer boards for the same step. Whether it does would be tried side by side before any long lesson. And it would be for the author to say whether our network may learn from Leela at all.
+- *Leela learned how her own games end, not what Stockfish says.* That may count against her here. So everybody's answers are bent to Stockfish's scale first, hers also with a second number, how likely she thinks a draw is, and the better one of the two counts.
 
-It waits for the author's yes, because of the download: four networks with 720 MB in all, and Leela's program.
+It waits for the author's yes, because of the download: four networks with 720 MB in all, and Leela's program with the libraries and tools it is built with (plan `leela`, `scripts/leela.py`).

@@ -77,10 +77,11 @@ def ask(engine, options, nodes, part, until) -> list:
                 break
             r = over(b)
             if r is not None:
-                out.append((i, j, r, math.nan))
+                out.append((i, j, r, math.nan, 0))
                 continue
-            w, d = chance(e.analyse(b, chess.engine.Limit(nodes=nodes), game=object()))
-            out.append((i, j, 1 - w, d))
+            info = e.analyse(b, chess.engine.Limit(nodes=nodes), game=object())
+            w, d = chance(info)
+            out.append((i, j, 1 - w, d, info.get("nodes", 0)))
     return out
 
 
@@ -99,8 +100,10 @@ def take(a):
     options = {"UCI_ShowWDL": True, **dict(x.split("=", 1) for x in a.option)}
     with ThreadPoolExecutor(a.processes) as pool:                         # the work is done by the programs, these threads only wait for them
         got = [x for part in pool.map(lambda k: ask(a.engine, options, a.nodes, rows[k::a.processes], t + 60 * a.minutes), range(a.processes)) for x in part]
-    value = save(a.out, a.name, 1 + max(i for i, _, _ in rows), got, nodes=a.nodes)
-    print(f"{a.name}: {np.isfinite(value).sum():,} of {len(rows):,} boards with {a.nodes} node{'s' * (a.nodes > 1)} each in {time.time() - t:.0f}s, mean chance {np.nanmean(value):.3f}", flush=True)
+    looked = [x[4] for x in got]                                          # a program may look at a few more than it was told to
+    value = save(a.out, a.name, 1 + max(i for i, _, _ in rows), [x[:4] for x in got], nodes=a.nodes, looked=np.mean(looked))
+    print(f"{a.name}: {np.isfinite(value).sum():,} of {len(rows):,} boards with {a.nodes} node{'s' * (a.nodes > 1)} each (by its own count {np.mean(looked):.2f}, at most {max(looked)}) in {time.time() - t:.0f}s, "
+          f"mean chance {np.nanmean(value):.3f}", flush=True)
 
 
 def ours(a):
