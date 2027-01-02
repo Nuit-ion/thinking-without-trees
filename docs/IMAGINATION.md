@@ -2257,6 +2257,19 @@ So a mark should be read as a ratio from now on. For the wide network it says le
 **Next.** The planner on top, in two halves (above). And the measuring stick, because this is the largest step since step 6: 400 games against Stockfish 19 with 3,000 nodes a move and 400 with 10,000 (plan `second-stockfish-long`). My forecast, before any of them: the old player stood at +509, and against Stockfish a player has gained
 about seven tenths of what it gains against itself; that makes about +665 on our ladder, 79% against 3,000 nodes and 42% against 10,000.
 
+**Against Stockfish 19 (the same afternoon): +658 on our ladder [+641, +677].** 800 games, the same 200 openings as on 28 December and 1 January with both colours, an hour and three quarters on two T4 (`scripts/standing.py`).
+
+| Stockfish 19 with | won | drawn | lost | score | so the player stands at |
+|---|---|---|---|---|---|
+| 3,000 nodes a move | 245 | 138 | 17 | 78.5% [75.6%, 81.4%] | +655 |
+| 10,000 nodes a move | 64 | 200 | 136 | 41.0% [37.9%, 44.4%] | +661 |
+
+- *As foretold.* And two thirds of the gain show against a stranger again: +149 of +222; the last time it was +131 of +191.
+- Both levels say the same, so the rungs of our ladder fit together. The player is about as strong as a Stockfish 19 that looks at 7,600 positions a move; it pictures 352 itself. 66 Elo are missing to be level with 10,000.
+- Five days ago the same networks, with their short dream, scored 12.5% against 10,000 nodes. Only the way of thinking has changed since.
+- *Hardly any gifts this time.* After the 261 draws by repetition the last board was level 250 times, better or won for the player 11 times and never lost. In three draws by the fifty-move rule Stockfish with 3,000 nodes could not mate a bare king; in six others the player was winning and did not get on.
+- *Checked* by the second program: 800 different games, every move allowed, every result right.
+
 ### A judge that remembers the boards before (2027-01-02, the plan, written before any number)
 
 **Why.** Seven tenths of the time goes into the judge, and the judge does the same work again and again. It reads every pictured board from the beginning, with all of its ten blocks, although it has just read the board before it, and the two differ by one move. People do not think like that. They read a position once, and then look

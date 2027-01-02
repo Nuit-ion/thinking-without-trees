@@ -35,6 +35,7 @@ scripts/
   check_gate0.py        the Phase 0 gate
   review_numbers.py     how well our judges tell the moves of one position apart (docs/REVIEW.md)
   check_search.py       tree search with our own network, as a measuring stick only (docs/REVIEW.md)
+  standing.py           where a player stands on our ladder, from its games against several levels of Stockfish
   school.py             steps 8 and 9: the network, then one twice as wide, learns from about a billion boards (docs/IMAGINATION.md; on Kaggle: kaggle/push_school.py)
   run_tests.py          the tests on another machine, where there is room for the networks
 configs/                smoke.json (CPU test), baseline_10m.json (the real baseline)
@@ -104,17 +105,18 @@ result to a private Kaggle dataset. See [cloud/README.md](cloud/README.md).
 
 ## Where the project stands
 
-The player never calls a search program. It looks at the board once and names four moves. Then it pictures inside itself what may follow (no board is set up for that; it has learned the rules too), judges its own pictures, and thinks on at the places where it is least sure and where that could change its
-mind: at most 243 pictured boards a move.
+The player never calls a search program. It looks at the board once and names eight moves. Then it pictures inside itself what may follow (no board is set up for that; it has learned the rules too), judges its own pictures, asks what else could be played there, and thinks on at the places where it is least
+sure and where that could change its mind: 352 pictured boards a move on average, half of the time between 149 and 441.
 
 | Player | Elo (Stockfish 19 with 1,000 nodes a move = 0) |
 |---|---|
 | The network alone, one look, after the first training | -416 |
 | The best player of December 2026, a short dream | +343 [+321, +363], from 1,200 games against Stockfish 19 |
-| **1 January 2027: the same player, thinking on** | **+509 [+481, +536]**, from 400 games against Stockfish 19 with 3,000 nodes a move: 163 won, 163 drawn, 74 lost, 61% |
+| 1 January 2027: the same networks, thinking on | +509 [+481, +536], from 400 games against Stockfish 19 with 3,000 nodes a move: 61% |
+| **2 January 2027: the same networks, a new way of thinking** | **+658 [+641, +677]**, from 800 games: 78.5% against 3,000 nodes a move (245 won, 138 drawn, 17 lost), 41.0% against 10,000 (64 won, 200 drawn, 136 lost) |
 | Stockfish 19 with 3,000 / 10,000 / 30,000 / 100,000 nodes a move | +430 / +724 / +943 / +1107 |
 
-In 1,000 games between the two, the player that thinks on won by +191 Elo [+174, +209]; against Stockfish with 3,000 nodes a move it gained 131. Stockfish at full strength, which looks at millions of boards a move, is still far away.
+Each of the last two beat the one before it in 1,000 games, by +191 Elo [+174, +209] and by +222 [+206, +239]; against Stockfish two thirds of that show. Today's player is about as strong as a Stockfish 19 that may look at 7,600 positions a move. Stockfish at full strength, which looks at millions, is still far away.
 
 [docs/REVIEW.md](docs/REVIEW.md) is the shortest summary: what worked, what did not, why, and what comes next (2026-12-22, with what has happened since).
 [docs/IMAGINATION.md](docs/IMAGINATION.md) has the plan, marks and result of every step of the dreaming player.

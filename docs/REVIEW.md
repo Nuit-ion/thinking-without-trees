@@ -48,6 +48,9 @@ move, 42.5% against 3,000, 12.5% against 10,000. Then *thinking on*: the dream g
 3,000 nodes a move (+79 [+51, +106]). Loops like those of step 5, made fair, save less than half as much on our positions. Details:
 "Loops that doubt" in docs/IMAGINATION.md.
 
+*Added on 2027-01-02:* a new way of thinking: eight moves to choose from instead of four, the question what else could be played there, and longer thinking where it matters; 352 pictured boards a move. Again nothing was trained for it: **+222 [+206, +239]** against the player of the day before, and +658 on our ladder
+[+641, +677]: 78.5% against Stockfish 19 with 3,000 nodes a move, 41.0% against 10,000. Details: "The new way of thinking wins its match" in docs/IMAGINATION.md.
+
 ## Checks made for this review
 
 All on the 2,000 positions of step 3d: one own move from each of 2,000 games, with Stockfish's value of the 4 candidate moves.
