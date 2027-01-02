@@ -2472,3 +2472,6 @@ So they say what size alone brings, and since they learned from Stockfish's valu
   less than 5%, and it is nearly used up. If the two say different things, the less wrong one counts: one network that sees more is proof that it can be seen, one that does not proves nothing.
 - *What is the best use of the hours, then?* With three sizes of one school, and our own two at different numbers of boards, a curve can be laid through error, size and boards. The hours go to the size that by this curve is least wrong at their end, counting that a board costs four times as much when the network is twice as wide. That is an estimate. It
   decides only if it sees at least 3% between two sizes; otherwise the smaller one is taken, which costs the player less.
+
+*The author said yes to both* (18:52). *Which of our numbers counts* (19:25, written before any foreign number has been read): in all these rules "ours after the second night" is 0.0591 and "step 8's" is 0.0630, on the picture, because that is what the player reads, and by 1,000,000 nodes. So "10% less wrong" means at most 0.0532, "less than 5%"
+more than 0.0561, a teacher at most 0.0502, and for the 256-wide one at most 0.0567. The foreign networks read the real board; ours would stand at 0.0599 there.
