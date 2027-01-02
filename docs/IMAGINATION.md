@@ -2438,4 +2438,6 @@ just as large as step 8's; 512 wide with 15 blocks, as wide as our wide one and 
   be seen at one look, and it says something about every allowed move. So the pupil should need fewer boards for the same step. Whether it does would be tried side by side before any long lesson. And it would be for the author to say whether our network may learn from Leela at all.
 - *Leela learned how her own games end, not what Stockfish says.* That may count against her here. So everybody's answers are bent to Stockfish's scale first, hers also with a second number, how likely she thinks a draw is, and the better one of the two counts.
 
-It waits for the author's yes, because of the download: four networks with 720 MB in all, and Leela's program with the libraries and tools it is built with (plan `leela`, `scripts/leela.py`).
+- *A finer ruler.* The values above came from Stockfish with 60,000 nodes a board, and by what was found on New Year's Eve that is off by about 0.027 itself: nearly a fifth of our wide network's squared error would be the ruler's own. So Stockfish looks at the 7,765 boards once more, with 1,000,000 nodes. That is the ruler for the numbers above.
+
+The author said yes to the download the same evening: four networks with 720 MB in all, and Leela's program with the libraries and tools it is built with (plan `leela`, `scripts/leela.py`), all of it on Kaggle's machine.
