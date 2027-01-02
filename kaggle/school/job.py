@@ -94,6 +94,12 @@ LONGER = [x.replace("second.json", "second_many.json").replace("second_mark", "s
 BOTH = [x.replace("second_many.json", "second_both.json").replace("second_mark_long", "second_mark_both") if isinstance(x, str) else x for x in LONGER]
 # a short judge that remembers the boards before learns from step 8's network (chessr/recall.py), on the new boards of the first wide night, which that network has never learned from
 RECALL = ["--judge", NEW, "--practice", given, "--earlier", made_by("chessr-school-wins")]
+# three sizes of step, and a judge that never sees the board, side by side for half an hour; then three hours with the best size. The lesson may be handed in while the trial still waits for its place
+# (push_school.py early): what the trial has found it then takes from the code that it fetches when it starts (TRIED), and if that is not there yet it makes the trial itself
+RATES = step("learn_recall.py", *RECALL, "--run", "recall_rates", "--n-earlier", 40, "--precision", "mixed_float16", "--kinds", "both,both*2.5,both*6,blind*2.5", "--n-valid", 4096, "--checks", 4, "--lines", 0, "--until", 38,
+             minutes=45)
+TRIED = f"{root}/configs/recall_rates.json"
+LATER_BY = 0 if os.path.exists(TRIED) else 40
 TWO = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}
 # then it plays: today's best player with it, as many boards as today, and with two rules that think longer. The one that takes as long as today's player is the one that counts
 REMEMBERS = ["--today-thinks", f"{root}/configs/second_many.json", "--recall-thinks", ",".join(f"{root}/configs/{n}.json" for n in ("remember", "remember_long", "remember_longer")), "--least", 0, "--today", NEW,
@@ -252,10 +258,9 @@ PLANS = {
     **{f"teacher-{k}": {"steps": [step("relabel.py", made_by("chessr-school-wins"), "--nodes", 20000, "--share", f"{k}/5", "--until", 690, minutes=705)]} for k in range(5)},
     **{f"pupil-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--start", NEW, "--run", f"pupil_{name}", *PUPIL, "--earlier", taught_by(name), "--steps", 20000, "--until", 170, minutes=180, again=True)]}
        for name in ("short", "long")},
-    # four sizes of step side by side for half an hour, then three hours with the best of them
-    "recall-rates": {"needs": "Cuda", "steps": [step("learn_recall.py", *RECALL, "--run", "recall_rates", "--n-earlier", 40, "--precision", "mixed_float16", "--kinds", "both,both*2.5,both*6,blind*2.5", "--n-valid", 4096, "--checks", 4,
-                                                     "--lines", 0, "--until", 38, minutes=45)]},
-    "recall": {"needs": "Cuda", "steps": [step("learn_recall.py", *RECALL, "--n-earlier", 150, "--precision", "mixed_float16", "--rates-from", f"{data}/runs/recall_rates/lesson.json", "--until", 187, minutes=200)]},
+    "recall-rates": {"needs": "Cuda", "steps": [RATES]},
+    "recall": {"needs": "Cuda", "steps": [*[RATES] * bool(LATER_BY), step("learn_recall.py", *RECALL, "--n-earlier", 150, "--precision", "mixed_float16", "--rates-from", f"{data}/runs/recall_rates/lesson.json" if LATER_BY else TRIED,
+                                                                         "--until", 187 + LATER_BY, minutes=200 + LATER_BY)]},
     # which of the two boards before is worth remembering, before anything is learned; then the lesson in miniature
     "recall-small": {**TWO, "steps": [step("learn_recall.py", *RECALL, "--run", "recall_begin", "--kinds", "both,before,own,forgets", "--steps", 0, "--n-earlier", 2, "--rows", 4, "--look", 16, "--fit", 2048, "--n-valid", 2048, minutes=75),
                                       step("learn_recall.py", *RECALL, "--run", "recall_small", "--precision", "mixed_bfloat16", "--steps", 12, "--checks", 2, "--warmup", 4, "--n-earlier", 1, "--rows", 2, "--look", 8, "--fit", 64, "--n-valid", 64,

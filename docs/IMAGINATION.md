@@ -2335,7 +2335,7 @@ from there on. More wrong than the whole judge, before anything is learned:
 | 5 | +113% | +89% | +93% | +92% | +90% |
 
 More memory meets the inner state better (with three blocks 19% missed instead of 24%), but the verdicts do not get better by it, and not by more blocks either. What is missing at the beginning is neither memory nor depth; it is that nobody has learned yet what a move changes. So the simplest stays: three blocks, and the
-last state is handed on. The wide network's own short judge begins just as far away (24% missed, +92%; plan `recall-wide-small`), and on a processor its pictures are 2.6 times as fast as with all ten blocks.
+last state is handed on. (The same with twice as many positions, plan `what-to-remember`, differs by 2.3 points at most.) The wide network's own short judge begins just as far away (24% missed, +92%; plan `recall-wide-small`), and on a processor its pictures are 2.6 times as fast as with all ten blocks.
 
 **The reading rule, made exact** (the same afternoon, after these numbers and before anything was learned; whoever reads this should know that I had seen how far away it begins). "Between 4% and 8%, and still falling: one longer lesson" was vague, and there is a better question to ask. One hour on the TPU machine teaches from about nine times as
 many rows as these three hours on two graphics cards. So the three hours are a sample, and two hours on the TPU would be the same lesson doubled four times. What would be left of the error then?
