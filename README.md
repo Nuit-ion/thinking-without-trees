@@ -37,6 +37,8 @@ scripts/
   check_search.py       tree search with our own network, as a measuring stick only (docs/REVIEW.md)
   standing.py           where a player stands on our ladder, from its games against several levels of Stockfish
   school.py             steps 8 and 9: the network, then one twice as wide, learns from about a billion boards (docs/IMAGINATION.md; on Kaggle: kaggle/push_school.py)
+  exam.py               what does a network see at one look? For ours and for any program that speaks UCI (docs/IMAGINATION.md, "Who sees better?")
+  leela.py              the same exam for the public networks of the Leela project, on a machine of Kaggle's
   run_tests.py          the tests on another machine, where there is room for the networks
 configs/                smoke.json (CPU test), baseline_10m.json (the real baseline)
 tests/                  pytest suite (encoding, labels, model save/load, Elo)

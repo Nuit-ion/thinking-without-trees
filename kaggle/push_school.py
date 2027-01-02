@@ -55,6 +55,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "wide-more-small": ("cpu", 110, MORE),
     "wide-third": ("tpu", 535, {**MORE, "from": [*MORE["from"], ME + "wide-more"]}),
     "wide-third-small": ("cpu", 110, MORE),
+    "exam": ("cpu", 110, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins", ME + "wide-more"]}), "leela": ("cpu", 240, {"sets": [OLD], "from": []}),
     "own-first": ("own", 60, {**MORE, "from": [*MORE["from"], ME + "wide-more"]}),
     "own-small": ("own", 70, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wide-more"]}),
     "wide-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wins"]}),
