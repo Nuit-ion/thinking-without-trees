@@ -128,6 +128,11 @@ PLANS = {
                                                          "--film", "--lr", 1.3e-4, "--hold", 0.8, "--warmup", 2000, "--averages", "0.1,0.05", minutes=528, again=True)]},
     "wide-third-small": {**FOUR, "steps": [learn(*THIRD, *LITTLE, "--start", WIDE, "--steps", 16, "--at-once", 2, "--until", 80, "--n-earlier", 3, "--name", 128, "--name-every", 5, "--shape", "2,2,2", "--portions", "2,1",
                                                   "--calls", 3, "--own-roots", 0.02, "--averages", "0.1,0.05", "--hold", 0.5, minutes=95, again=True)]},                       # level steps at first, in case the second night asks for them
+    # a machine of our own with one large card (kaggle/elsewhere.py): first of all, in how many portions does the card take the step of a wide night fastest, and what does it do meanwhile? Nothing is kept of what is learned
+    "own-first": {"needs": "RocmDevice", "steps": [learn(*THIRD, "--run", "own_first", "--start", MORE, "--precision", "mixed_bfloat16", "--until", 40, "--n-shards", 16, "--n-earlier", 60, "--room-old", 16_000_000, "--readers", 12, "--workers", 0,
+                                                         "--shape", "256,192,128", "--portions", "8,4,2,1", "--calls", 8, "--film", "--lr", 1e-5, "--warmup", 200, "--checks", 1, "--n-valid", 2048, minutes=50)]},
+    "own-small": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [learn(*THIRD, *LITTLE, "--run", "own_small", "--start", MORE, "--steps", 8, "--at-once", 2, "--until", 50, "--n-earlier", 2, "--workers", 0, "--shape", "2,2,2", "--portions", "2,1", "--calls", 2,
+                                                                    minutes=60)]},
     "tests-doubt": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_schoollearn.py", "tests/test_schooldata.py", "-k", "doubt or put_together or portions or grades", minutes=60)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},
     "wide-small-again": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, "--crash-at", 8, minutes=100, again=True)]},                                # with a crash on purpose

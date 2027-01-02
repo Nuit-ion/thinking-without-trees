@@ -1406,6 +1406,15 @@ went through, had a quarter of the boards in a step (1,024 instead of 4,096), gl
 changing over ends where staying would have ended (a loss of 2.6580 instead of 2.6592, [The Ephemeral Cost of Switching Optimizers](https://arxiv.org/abs/2610.22650)), and a plain change is even a little worse ([Can Muon Fine-tune Adam-Pretrained Models?](https://arxiv.org/html/2605.10468v1)). The trial
 that was prepared for it (plan `trial-muon`, 2.6 hours of the graphics cards) is not run.
 
+**A machine of our own for two days** (2027-01-02, prepared before there is one). Kaggle's TPU machine is free, but it comes once in two or three days and stays for nine hours. Some fifty hours in one piece on a rented machine with one large card, AMD's MI300X with 192 GB, would be five or six nights without a queue. A rented
+machine costs as much while it waits as while it works, so everything that can be got ready without it is got ready now.
+
+- *The same job runs there.* `kaggle/links.py` lists a job's input with the links that Kaggle signs for our own files, so that no key goes to that machine. There `kaggle/elsewhere.py fetch` puts everything where Kaggle would have put it, and `kaggle/elsewhere.py run` starts the job with the public code.
+- *First of all, forty minutes: how fast is the card?* (Plan `own-first`: a step of the wide night with 4,096 boards, in 8, 4, 2 and 1 portions, and a film of it.) At best the card does 1,307 trillion calculations a second with our 16-bit numbers and the TPU machine 1,576, of which our lesson gets 18%. In AMD's own example its card
+  reaches 38%. So I expect between 17,000 and 36,000 boards a second; the TPU machine does 20,800.
+- *How it will be read.* From 15,000 boards a second on, the hours go into the wide network's lesson: 45 hours would be at least 2.4 billion boards, more than its first three nights together (1.6 billion). Below that the film says where the time goes, and at most three hours go into a repair. If it stays below 5,000, the card takes over what
+  waits for graphics cards instead, and the lesson stays on the TPU.
+
 ### Would it pay to think further ahead where it matters? (2026-12-30, a measurement, nothing is trained; written before the numbers are there)
 
 While the network waits for its second night, the graphics cards have ten free hours left that end on Saturday. They go to the question of what comes after the network. Wider dreams bring little: 0.05 less given away with three times

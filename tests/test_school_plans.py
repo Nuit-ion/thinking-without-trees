@@ -15,7 +15,7 @@ def test_every_step_has_its_time(name):
     machine, limit, given = push_school.PLANS[name]
     ends = [s["minutes"] for s in job.PLANS[name]["steps"]]
     assert ends == sorted(ends) and ends[-1] < limit, (ends, limit)
-    assert machine in ("cpu", "gpu", "tpu") and all((ROOT / "scripts" / s["script"]).exists() for s in job.PLANS[name]["steps"])
+    assert machine in ("cpu", "gpu", "tpu", "own") and all((ROOT / "scripts" / s["script"]).exists() for s in job.PLANS[name]["steps"])
 
 
 def test_every_plan_has_a_machine():
