@@ -73,6 +73,7 @@ def main():
     ap.add_argument("--think", help="with --new-judge: the new side's dreams go on where it matters, by the rule in this file (step 10, chessr/thinking.py)")
     ap.add_argument("--old-thinks", action="store_true", help="with --think: the old side's dreams do so too")
     ap.add_argument("--old-think", help="with --think: the old side's dreams go on by the rule in this other file")
+    ap.add_argument("--recall", help="with --new-judge: on the new side this short judge, which remembers the boards before, judges every pictured board (chessr/recall.py)")
     ap.add_argument("--dream", help="replies and answers of ours in the new side's dreams, for example 3,3 (step 6)")
     ap.add_argument("--rules", help="the new side's closer look at what is allowed on a pictured board (step 6b)")
     ap.add_argument("--same-dream", action="store_true", help="the old side has the new side's dream, second judge and closer look too")
@@ -94,14 +95,15 @@ def main():
     shape, sides = dict(zip(("replies", "answers"), map(int, a.dream.split(",")))) if a.dream else {}, []
     assert a.valuer and a.same_dream or not a.new_judge
     assert (a.new_judge or not a.think) and (a.think or not a.old_thinks and not a.old_think) and not (a.old_thinks and a.old_think)
+    assert a.new_judge or not a.recall
     if a.dream and not a.same_dream:                                  # two shapes of dream: each side has its own
         sides = [(PlanLearner(a.base, a.imagination, {"new": arms["new"]}, a.precision, valuer=a.valuer, rules=a.rules, **shape), 0, None),
                  (PlanLearner(a.base, a.imagination, {"old": arms["old"]}, a.precision), 0, None)]
-    elif a.old_thinks and a.old_leads and a.new_judge == a.valuer:    # one and the same dream, and both think on in it: only the planners differ
+    elif a.old_thinks and a.old_leads and a.new_judge == a.valuer and not a.recall:    # one and the same dream, and both think on in it: only the planners differ
         L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, lead=True, think=read_rule(a.think), **shape)
         sides = [(L, 0, None), (L, 1, None)]
-    elif a.new_judge and (a.think or is_wide(a.new_judge) != is_wide(a.valuer)):      # the same shape of dream, but not of network, or only one goes on
-        sides = [(PlanLearner(a.base, a.imagination, {n: arms[n]}, a.precision, valuer=judge, rules=a.rules, lead=lead, think=think, **shape), 0, None)
+    elif a.new_judge and (a.think or a.recall or is_wide(a.new_judge) != is_wide(a.valuer)):      # the same shape of dream, but not of network, or only one goes on
+        sides = [(PlanLearner(a.base, a.imagination, {n: arms[n]}, a.precision, valuer=judge, rules=a.rules, lead=lead, think=think, recall=a.recall if n == "new" else None, **shape), 0, None)
                  for n, judge, lead, think in (("new", a.new_judge, True, read_rule(a.think) if a.think else None),
                                                ("old", a.valuer, a.old_leads, read_rule(a.old_think or a.think) if a.old_think or a.old_thinks else None))]
     elif a.new_judge:                                                 # the same dream with other weights for each side

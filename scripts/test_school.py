@@ -45,6 +45,8 @@ def main():
     ap.add_argument("--new", default="", help="name=weights, several: a=...,b=...")
     ap.add_argument("--think", help="a rule for thinking on (chessr/thinking.py): every network also with a dream that goes on, `today` too")
     ap.add_argument("--today-thinks", help="with --think: the rule by which `today` thinks on already")
+    ap.add_argument("--recall", help="a short judge that remembers the boards before (chessr/recall.py): today's network with it, too")
+    ap.add_argument("--recall-thinks", help="with --recall: the rule by which that one thinks on; without it, as today's does")
     ap.add_argument("--plain", action="store_true", help="only the plain rule on every side, no planner: a fifth faster")
     ap.add_argument("--today", default=str(paths.RUNS / "practised/winner.npz"))
     ap.add_argument("--run", default="school", help="where the result goes")
@@ -73,11 +75,14 @@ def main():
     out, files = paths.RUNS / a.run, dict(x.split("=", 1) for x in a.new.split(",") if x)
     out.mkdir(parents=True, exist_ok=True)
 
-    def dreamer(think=None):
-        return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, eyes=not a.plain, **room_for(a.today, *files.values()))
+    def dreamer(think=None, **more):
+        return DreamLearner(a.base, a.imagination, a.precision, valuer=a.today, replies=3, answers=3, rules=a.rules, lead=True, think=think, eyes=not a.plain, **room_for(a.today, *files.values()), **more)
     think = read_rule(a.think) if a.think else None
     now = read_rule(a.today_thinks) if a.today_thinks else None
     m, goes_on = dreamer(now), dreamer(think) if think else None
+    assert a.plain or not a.recall
+    by_heart = read_rule(a.recall_thinks) if a.recall_thinks else now
+    remembers = dreamer(by_heart, recall=a.recall) if a.recall else None
     if a.precision != "float32":                                             # only the dream
         keras.config.set_dtype_policy("float32")
     planner, z = Plan(0, replies=3, answers=3), np.load(a.planner)
@@ -108,18 +113,23 @@ def main():
     if goes_on:
         thinking = chooser(goes_on, trust(think))
         players |= {"today, thinking": (goes_on.fz, thinking), **{f"{k}, thinking": (goes_on.other(f, True), thinking) for k, f in files.items()}}
+    if remembers:
+        players["today, remembering"] = (remembers.fz, chooser(remembers, trust(by_heart) if by_heart else 0.02))
     t, mv = sets["fresh"][1][0], candidates(a.check, a.n)
     for who, (fz, choose) in players.items():
-        boards = []
+        boards, seconds = [], []
 
         def look(*rows):
+            began = time.time()
             rule, plan, tried, cost = jax.device_get(choose(p, m.tv, fz, *rows))
             boards.append(cost)
+            seconds.append(time.time() - began)
             return {who: rule} | ({} if a.plain else {f"{who} + planner": plan}), tried
         got[who] = chosen_by(who, look, sets, a.batch)
         boards = np.concatenate(boards)
-        print(f"  {who}: {boards.mean():.0f} boards a position; quarters {', '.join(f'{x:.0f}' for x in np.quantile(boards, [0.25, 0.5, 0.75]))}, at most {boards.max()}", flush=True)
-        if who.endswith("thinking"):
+        print(f"  {who}: {boards.mean():.0f} boards a position; quarters {', '.join(f'{x:.0f}' for x in np.quantile(boards, [0.25, 0.5, 0.75]))}, at most {boards.max()}"
+              f"; {1000 * np.mean(seconds[1:] or seconds) / a.batch:.0f} ms a position", flush=True)
+        if who.endswith(("thinking", "remembering")):
             continue
         full = np.concatenate([np.arange(len(t)), np.zeros(-len(t) % a.batch, int)])
         seen[who] = np.concatenate([np.asarray(glance(fz, t[i], mv[i])) for i in full.reshape(-1, a.batch)])[:len(t)]
