@@ -9,6 +9,8 @@ things up. So here
     the slope of the activation function is worked out along with the function, and the attention keeps one array for the way back instead of three
 
 and chessr/schoollearn.py hands the boards over in portions small enough for the chip's fast memory.
+
+A wide judge that is short and remembers the boards before (chessr/recall.py) is made of the same parts behind another way in, and is written here, too.
 """
 from __future__ import annotations
 
@@ -19,17 +21,20 @@ import numpy as np
 from . import encoding as enc
 from .model import N_RELATIONS, relations_of_tokens
 
-PER_BLOCK = 17                                                     # arrays of a WideBlock in the order Keras lists them: relations, then its layers' as they were made
+PER_BLOCK, ENDS = 17, 12                                           # arrays of a WideBlock in the order Keras lists them: relations, then its layers' as they were made; of what comes after the blocks
 
 
 def wide_functions(shapes, by: int, dtype):
     """shapes: of the net's weights in the order of net.variables. by: the policy is divided by its root (PolicyHead.by). dtype: what it calculates in.
-    -> opened(p): the weights as `say` wants them, to be made once a step; say(w, z, legal, n): the value's logits of all boards, the policy's of the first n."""
+    -> opened(p): the weights as `say` wants them, to be made once a step; say(w, z, legal, n): the value's logits of all boards, the policy's of the first n; with state=True also the last state of all.
+    For a short judge that remembers (its four matrices of chessr/recall.py, Recall, come first) z is three things: the pictures, what is remembered, the last two moves."""
     import jax
     import jax.numpy as jnp
-    n_blocks = (len(shapes) - 14) // PER_BLOCK
-    assert len(shapes) == 14 + PER_BLOCK * n_blocks and tuple(shapes[2])[:2] == (3, N_RELATIONS)
-    heads, per = shapes[2][2:]
+
+    from .recall import PROMO
+    n_blocks, first = divmod(len(shapes) - ENDS, PER_BLOCK)
+    assert first in (2, 4) and tuple(shapes[first])[:2] == (3, N_RELATIONS)
+    heads, per = shapes[first][2:]
     wide, f32 = heads * per, jnp.float32
     which = np.zeros((enc.N_TOKENS ** 2, N_RELATIONS), np.float32)
     which[np.arange(enc.N_TOKENS ** 2), relations_of_tokens().reshape(-1)] = 1
@@ -71,15 +76,15 @@ def wide_functions(shapes, by: int, dtype):
             return x.astype(dtype)
         blocks = []
         for i in range(n_blocks):
-            r, g1, b1, qk, qb, kk, kb, vk, vb, ok, ob, g2, b2, f1, c1, f2, c2 = p[2 + PER_BLOCK * i:2 + PER_BLOCK * (i + 1)]
+            r, g1, b1, qk, qb, kk, kb, vk, vb, ok, ob, g2, b2, f1, c1, f2, c2 = p[first + PER_BLOCK * i:first + PER_BLOCK * (i + 1)]
             near = (jnp.asarray(which, dtype) @ cast(r).transpose(1, 0, 2, 3).reshape(N_RELATIONS, -1)).reshape(enc.N_TOKENS, enc.N_TOKENS, 3, heads, per)
             rq, rk, rv = near[:, :, 0], near[:, :, 1], near[:, :, 2]
             blocks.append({"rq": rq, "rk": rk, "rv": rv, "rr": jnp.einsum("ijhd,ijhd->hij", rq.astype(f32), rk.astype(f32)),
                            "qkv": cast(jnp.concatenate([x.reshape(wide, wide) for x in (qk, kk, vk)], 1)), "qkv_b": cast(jnp.concatenate([x.reshape(-1) for x in (qb, kb, vb)])),
                            "out": cast(ok.reshape(wide, wide)), "out_b": cast(ob), "g1": g1, "b1": b1, "g2": g2, "b2": b2,
                            "f1": cast(f1), "c1": cast(c1), "f2": cast(f2), "c2": cast(c2)})
-        g, b, pq, pqb, pk, pkb, pp, ppb, vh, vhb, vo, vob = p[2 + PER_BLOCK * n_blocks:]
-        return {"more": cast(p[0]), "more_b": cast(p[1]), "blocks": blocks, "g": g, "b": b, "vo": vo, "vob": vob,
+        g, b, pq, pqb, pk, pkb, pp, ppb, vh, vhb, vo, vob = p[first + PER_BLOCK * n_blocks:]
+        return {"first": [cast(x) for x in p[:first]], "blocks": blocks, "g": g, "b": b, "vo": vo, "vob": vob,
                 **{k: cast(x) for k, x in (("pq", pq), ("pqb", pqb), ("pk", pk), ("pkb", pkb), ("pp", pp), ("ppb", ppb), ("vh", vh), ("vhb", vhb))}}
 
     def block(w, x):
@@ -93,9 +98,29 @@ def wide_functions(shapes, by: int, dtype):
         x = x + (o.reshape(n, enc.N_TOKENS, wide) @ w["out"] + w["out_b"])
         return x + (gelu(norm(x, w["g2"], w["b2"]) @ w["f1"] + w["c1"]) @ w["f2"] + w["c2"])
 
-    def say(w, z, legal, n=None):
-        z = z.astype(dtype)
-        x = jnp.concatenate([z, z @ w["more"] + w["more_b"]], -1)
+    def mirrored(x):
+        """Every square's state where the other side sees it: the ranks the other way round."""
+        return jnp.concatenate([x[:, :64].reshape(-1, 8, 8, x.shape[-1])[:, ::-1].reshape(-1, 64, x.shape[-1]), x[:, 64:]], 1)
+
+    def marks(moves):
+        """Recall.marks"""
+        out, here = [], np.arange(enc.N_TOKENS)
+        for i, at in enumerate((np.where(here < 64, here ^ 56, here), here)):
+            move = jnp.maximum(moves[:, i], 0)
+            left, reached = ((moves[:, i] >= 0)[:, None] & (at == jnp.asarray(t)[move][:, None]) for t in (enc.MOVE_FROM, enc.MOVE_TO))
+            became = jnp.arange(5) == jnp.asarray(PROMO)[move][:, None]
+            out += [left[..., None], reached[..., None], reached[..., None] & became[:, None]]
+        return jnp.concatenate(out, -1).astype(dtype)
+
+    def way_in(w, z):
+        if first == 2:
+            z, (more, b) = z.astype(dtype), w["first"]
+            return jnp.concatenate([z, z @ more + b], -1)
+        (z, memory, moves), (board, before, mark, place) = z, w["first"]
+        return z.astype(dtype) @ board + mirrored(memory.astype(dtype)) @ before + marks(moves) @ mark + place
+
+    def say(w, z, legal, n=None, state=False):
+        x = way_in(w, z)
         for b in w["blocks"]:
             x = block(b, x)
         x = norm(x, w["g"], w["b"])
@@ -104,5 +129,6 @@ def wide_functions(shapes, by: int, dtype):
         ft = jnp.einsum("bfd,btd->bft", y @ w["pq"] + w["pqb"], y @ w["pk"] + w["pkb"]).astype(f32) / math.sqrt(by)
         new = (y @ w["pp"] + w["ppb"]).astype(f32).reshape(len(y), -1)
         policy = ft.reshape(len(y), -1)[:, path] + jnp.concatenate([new, jnp.zeros_like(new[:, :1])], 1)[:, slot]
-        return value, jnp.where(legal[:n] > 0, policy, -1e9)
+        policy = jnp.where(legal[:n] > 0, policy, -1e9)
+        return (value, policy, x) if state else (value, policy)
     return opened, say

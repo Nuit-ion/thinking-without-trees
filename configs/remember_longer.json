@@ -1,0 +1,20 @@
+{
+ "rule": {
+  "own": 0.124,
+  "soft": 0.0229,
+  "prior": 0.246,
+  "trust": 0.00641,
+  "each": 4,
+  "doubt": 1.58,
+  "least": 0.00833,
+  "theirs": 2.08,
+  "ours": 0.293,
+  "share": 0.87,
+  "enough": 1.9e-07,
+  "candidates": 8,
+  "store": 130,
+  "end": [0.136, 0.011, 0.081, 0.0043, 0.45]
+ },
+ "rounds": 100,
+ "note": "configs/second_many.json for a player with a judge that remembers the boards before (docs/IMAGINATION.md): a 128th of the price, so that it takes about as long as today's, and one store for the pictures of all positions of a batch, with room for 130 thoughts after the dream for each of them on average."
+}

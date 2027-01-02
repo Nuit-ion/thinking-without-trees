@@ -141,7 +141,7 @@ class DreamLearner:
         assert eyes or lead and valuer is not None
         if recall is not None:
             assert not eyes and len(judges) == 1
-            nets["short"] = remembering.load_short(recall, self.valuer_net)
+            nets["short"], nets["valuer"] = remembering.load_short(recall, self.valuer_net)
             self.fz["short"] = put(nets["short"].variables)
         known = getattr(think[0], "candidates", lines) if think else lines                    # moves that the player may choose from
         assert known >= lines
@@ -209,7 +209,7 @@ class DreamLearner:
             new = net(fz, "step", [z["z"], mv])
             s, legal, in_check = rulebook(fz, new)
             r = net(fz, "short", [new, z["memory"], jnp.stack([mv, z["last"]], 1), legal.astype(jnp.float32)])
-            return {"z": new, "memory": remembering.handed_on(r["feat"], z["memory"]), "last": mv}, *outcome(s, legal, in_check, r["policy"], r["value"], twice), r["value"]
+            return {"z": new, "memory": remembering.handed_on(r["kept"], z["memory"]), "last": mv}, *outcome(s, legal, in_check, r["policy"], r["value"], twice), r["value"]
 
         def outcome(s, legal, in_check, logits, v, twice):
             stuck = ~legal.any(-1)
@@ -300,7 +300,7 @@ class DreamLearner:
             else:
                 r = net(fz, "valuer", [jnp.concatenate([z, net(fz, "encode", remembering.passed(tokens.astype(jnp.int32)))]), jnp.concatenate([mask_of(legal), jnp.ones((n, enc.N_MOVES), jnp.float32)])])
                 logits, v0 = r["policy"][:n], r["value"][:n]
-                root = z = {"z": z, "memory": remembering.at_the_table(r["feat"][:n], r["feat"][n:]), "last": jnp.where(tokens[:, 0] < 0, 0, -1)}        # -1 for every position: no move yet; see chessr/wider.py, _room
+                root = z = {"z": z, "memory": remembering.at_the_table(r["kept"][:n], r["kept"][n:]), "last": jnp.where(tokens[:, 0] < 0, 0, -1)}        # -1 for every position: no move yet; see chessr/wider.py, _room
             lp = jnp.where(legal >= 0, jnp.take_along_axis(logits, jnp.maximum(legal, 0).astype(jnp.int32), 1), -jnp.inf)
             lp = jax.nn.log_softmax(lp, -1)
             top_all, slot = jax.lax.top_k(lp, known)

@@ -69,6 +69,8 @@ class Rule:
     aside: how much the glance at the three replies put aside says about a second look at them (so far only for records that have kept it, `Glanced`). Each of them is a board like any other that nobody has thought about
     yet: our favourite is spoiled if it turns out to be so much better for them. 1: as it stands; 0: `theirs` decides, which only knows how likely they are. counts: 1, they also count with what the glance said
     of them when a board is settled; 0, only once somebody has thought about them.
+    store: room for the pictures of so many thoughts after the dream, on average over the positions of a batch, which share it (0: for as many as there may be). Most positions think for a short time and a few for a
+    very long one, so a fifth of the room is enough; if it is ever used up, nobody thinks on.
     end: own, soft, prior, trust and share once more, for the last word, when the thinking is over; (): the same. The more was pictured, the more sharply it wants to be weighed, but where to think next is better
     decided by the softer numbers."""
     own: float = 0.124
@@ -87,6 +89,7 @@ class Rule:
     glance: float = 0.0
     aside: float = 0.0
     counts: float = 0.0
+    store: float = 0.0
 
     def __post_init__(self):
         object.__setattr__(self, "end", tuple(self.end))                            # a file says it as a list
@@ -278,7 +281,7 @@ def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
     if not rounds:
         return settle(dream, rule.last_word(), jnp), dream
     n, G = logp.shape[0], rule.each
-    if rule.enough > 1e-6:
+    if rule.enough > 1e-6 or rule.store:
         return share_out(dream, logp, z, moves, see, rule, rounds, max(G, round(WIDTH * n)))
     row, T, K = jnp.arange(n)[:, None], DREAM + rounds * G, dream.v.shape[1] - NINE * DREAM
 
@@ -348,27 +351,33 @@ def _in_order(m: Mind, moves, who, at, way, moves0, p0):
 
 def share_out(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int, width: int):
     """As `go_on`, but every position thinks only as long as a thought is worth `rule.enough`, `rounds` times at most. How it thinks does not depend on the other positions of the batch, only when: `width` thoughts
-    are pictured at once, those of the positions first that have most to gain, until nobody wants to think any more. see: instead of how many rows there are for each position it gets each row's position."""
+    are pictured at once, those of the positions first that have most to gain, until nobody wants to think any more. see: instead of how many rows there are for each position it gets each row's position.
+    The pictures of all positions lie in one store, first those of the dreams, then nine for every thought, in the order in which the thoughts came."""
     import jax
     import jax.numpy as jnp
     n, G = logp.shape[0], rule.each
-    T, K = DREAM + rounds * G, dream.v.shape[1] - NINE * DREAM
+    T, F = DREAM + rounds * G, dream.v.shape[1]                                                       # thoughts of a position at most; boards of its dream
+    K, most = F - NINE * DREAM, n * rounds * G
+    places = (min(most, round(rule.store * n)) if rule.store else most) + width                       # a lap fills `width` of them, and the next one begins after those that were real
     assert width >= G
 
-    def wish(m, turn):
+    def wish(m, turn, used):
         s = settle(m, rule, jnp)
         at, way, gain = wishes(m, s, logp, rule, jnp)
-        return s, jnp.where((turn < rounds)[:, None], at, -1), way, gain
+        return s, jnp.where((turn < rounds)[:, None] & (used + width <= places), at, -1), way, gain
 
     def lap(state):
-        (m, z, moves), turn, (_, at, way, gain) = state
+        (m, z, moves, where, used), turn, (_, at, way, gain) = state
         wants = (at >= 0).sum(1)
         order = jnp.argsort(jnp.where(wants > 0, -gain, jnp.inf))
         now = jnp.zeros(n, bool).at[order].set(jnp.cumsum(wants[order]) <= width) & (wants > 0)          # all thoughts of a position's round, or none
         i = jnp.nonzero((now[:, None] & (at >= 0)).reshape(-1), size=width, fill_value=n * G)[0]
         real, who, j = i < n * G, jnp.minimum(i // G, n - 1), i % G
         a, w = jnp.where(real, at[who, j], -1), jnp.where(real, way[who, j], 0)
-        z1, m1, p1 = jax.tree.map(lambda x: x[who, jnp.maximum(a, 0)], (z, moves, m.p))
+        m1, p1 = (x[who, jnp.maximum(a, 0)] for x in (moves, m.p))
+        later = jnp.maximum(a - F, 0)
+        from_ = jnp.where(a < F, who * F + jnp.maximum(a, 0), n * F + NINE * where[who, later // NINE] + later % NINE)
+        z1 = jax.tree.map(lambda x: x[from_], z)
         z2, m2, p2, v2, d2, q, v1, d1, *six = _think(z1, m1, jnp.where(real[:, None], p1, jnp.nan), w, see, jnp.repeat(who, 6 if rule.glance else 3), jnp.repeat(who, 9), glance=rule.glance)
         if rule.glance:
             m, moves = _in_order(m, moves, who, a, w, *six)
@@ -378,11 +387,16 @@ def share_out(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int, width: 
             """y's rows, `wide` for every thought, at the places of these thoughts."""
             return x.at[who[:, None], (K if wide > 1 else 0) + wide * t[:, None] + jnp.arange(wide)].set(y.reshape(width, wide, *x.shape[2:]).astype(x.dtype), mode="drop")
         m = Mind(put(m.v, v2, NINE), put(m.d, d2, NINE), put(m.p, p2, NINE), put(m.at, a, 1), put(m.way, w, 1), put(m.v1, v1, 1), put(m.d1, d1, 1), put(m.q, q, 1))
-        turn = turn + now
-        return (m, jax.tree.map(lambda x, y: put(x, y, NINE), z, z2), put(moves, m2, NINE)), turn, wish(m, turn)
-    boards = _room(dream, z, moves, logp, T)
-    turn = jnp.where(jnp.isnan(logp[:, 0]), 0, 0)                                                        # nobody has thought yet; as varied as the rest (see _room)
-    (m, _, _), _, (s, *_) = jax.lax.while_loop(lambda state: (state[2][1] >= 0).any(), lap, (boards, turn, wish(boards[0], turn)))
+        z = jax.tree.map(lambda x, y: jax.lax.dynamic_update_slice_in_dim(x, y.astype(x.dtype), n * F + NINE * used, 0), z, z2)
+        where = where.at[who, t - DREAM].set(used + jnp.arange(width), mode="drop")
+        turn, used = turn + now, used + real.sum()
+        return (m, z, put(moves, m2, NINE), where, used), turn, wish(m, turn, used)
+    whole, _, moves = _room(dream, {}, moves, logp, T)
+    nobody = jnp.where(jnp.isnan(logp[:, 0]), 0, 0)                                                      # has thought yet; as varied as the rest (see _room)
+    z = jax.tree.map(lambda x: jnp.concatenate([x.reshape(n * F, *x.shape[2:]), jnp.zeros((NINE * places, *x.shape[2:]), x.dtype) + nobody[0].astype(x.dtype)]), z)
+    where = jnp.zeros((n, rounds * G), jnp.int32) + nobody[:, None]
+    start = (whole, z, moves, where, nobody[0]), nobody, wish(whole, nobody, nobody[0])
+    (m, *_), _, (s, *_) = jax.lax.while_loop(lambda state: (state[2][1] >= 0).any(), lap, start)
     return in_the_end(m, s, rule, jnp), m
 
 

@@ -2298,3 +2298,52 @@ helps, or whether three blocks would do by themselves.
 - Besides, for use in the player: along lines of eight half-moves it may not drift away from the whole judge. At the eighth board the two may differ between three rivals by at most half as much again as at the third.
 
 *My guess:* 6% with memory, 15% without.
+
+**Before anything is learned** (2027-01-02, plan `recall-small`, free processors, 2,048 of the positions; here the whole judge's errors are 0.0546, 0.0530 and 0.0549, and one look gives away 1.40).
+
+| it remembers | the way in misses, of the state it should meet | more wrong than the whole judge | one look gives away |
+|---|---|---|---|
+| both boards | 24.5% | +87% | 4.88 |
+| only the one before | 32.7% | +89% | 4.86 |
+| only the one before that | 26.4% | +89% | 4.96 |
+| nothing | 39.4% | +117% | 5.39 |
+
+- *Both boards go into the test, as planned.* What the same side understood two moves earlier says more about its state now (26% missed) than what the other side understood one move earlier (33%): the reason for remembering two boards holds.
+- *It begins far away.* Three blocks behind a calculated layer are nearly twice as wrong as all ten, and at most 4% more is what is asked for. Everything depends on how fast it learns.
+
+*What else could be handed on, and would more blocks help?* (`scripts/what_to_remember.py`, plan `what-to-remember-fast`, free processors, 1,024 of the positions.) The whole judge has a state after every block. Besides the last one, the short judge could be handed the one at the very place where it comes in, or all
+from there on. More wrong than the whole judge, before anything is learned:
+
+| blocks of its own | nothing | the last state | the state where it comes in | both | all from there on |
+|---|---|---|---|---|---|
+| 2 | +128% | +94% | +95% | +95% | +95% |
+| **3** | +128% | **+92%** | +94% | +93% | +92% |
+| 4 | +120% | +90% | +94% | +93% | +91% |
+| 5 | +113% | +89% | +93% | +92% | +90% |
+
+More memory meets the inner state better (with three blocks 19% missed instead of 24%), but the verdicts do not get better by it, and not by more blocks either. What is missing at the beginning is neither memory nor depth; it is that nobody has learned yet what a move changes. So the simplest stays: three blocks, and the
+last state is handed on. The wide network's own short judge begins just as far away (24% missed, +92%; plan `recall-wide-small`), and on a processor its pictures are 2.6 times as fast as with all ten blocks.
+
+**The reading rule, made exact** (the same afternoon, after these numbers and before anything was learned; whoever reads this should know that I had seen how far away it begins). "Between 4% and 8%, and still falling: one longer lesson" was vague, and there is a better question to ask. One hour on the TPU machine teaches from about nine times as
+many rows as these three hours on two graphics cards. So the three hours are a sample, and two hours on the TPU would be the same lesson doubled four times. What would be left of the error then?
+
+- The steps keep their full size for three quarters of the lesson and then fall to nothing in a straight line. Beside the weights runs an average of them over the last tenth of the way. It shows how far the lesson has come without the trembling of large steps.
+- *x* is by how much the short judge is more wrong at the end, its weights or their average, whichever is better. At most 4%: it goes into the player.
+- Between 4% and 12% the player itself has to say, in one hour on the cards. That 1% of error costs 0.7% of what is given away comes from networks whose errors were the same along a whole line. If what the short judge adds to the error is different on every board, most of it averages out over some hundred boards, as the
+  doubts about single boards do ("Much longer", above: to a ninth), and then 10% more may cost next to nothing. If it is not different, 10% is far too much.
+- Whatever *x* is, *q* is what doubling the lesson does: how much more wrong the average is after six eighths of the lesson, divided by the same after three eighths. If *x* times *q* four times is at most 4%, hours on the TPU are worth it.
+- If neither holds, the question is closed.
+- Unchanged: if the one without memory is less than 1% worse, memory is not what helps; along lines of eight half-moves the two judges may differ between rivals at the eighth board by at most half as much again as at the third; and in the player it has to give away less than today's best in the same time. My guess stays as well.
+
+**Half an hour before the lesson** (plan `recall-rates`) four of them learn side by side from the same rows. Three remember both boards and take steps of 2, 5 and 12 ten-thousandths; the best size goes into the lesson.
+
+The fourth gets no picture, only what was understood on the two boards before and the move. With a short judge the picture itself (playing the move, and seeing what is allowed then) becomes more than half of the work. Three quarters of the boards are last boards of a line, and most of them are never looked at again. If a
+judge can say what they are worth without seeing them, a thought would take a third of today's time, with either network. This learner decides nothing; it says whether that is worth a plan of its own.
+
+**In the player** (plan `recall-mark`, an hour on the two cards; written before anything was learned). On the same 12,000 positions as Saturday's marks the player that remembers thinks on by the rule of today's best player, at three prices: a thought has to be worth as much as today (`configs/remember.json`), a sixteenth of that
+(`remember_long.json`) or a 128th (`remember_longer.json`). That should be about 350, 500 and 630 boards a move. Each says how long a position takes on the cards. The one that counts is the one that looks at the most boards among those that take at most a twentieth longer than today's player; if it gives away less than today's, the whole
+interval above 0, it plays 1,000 games against it.
+
+*Room for the memory.* A pictured board that may be thought about again has to be kept, and with what was understood on it that is 105 KB. Until now every position had room for all the thoughts it might ever get, 240 of them, although on average it gets 25: with the memory that would be 7 GB a card. So the positions of a batch now share one
+store, with room for 56, 90 or 130 thoughts for each of them on average; who has much to decide takes more of it, who has little takes less. How many thoughts a position gets is spread widely (the spread is as large as the average), but over 32 positions room for 2.2 times the average is practically never used up, and if it is, this batch
+stops thinking a little early. Without a memory the player does exactly what it did before (`tests/test_wider.py`).

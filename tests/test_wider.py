@@ -388,6 +388,28 @@ def test_thoughts_are_shared_out_and_nobody_notices(rule, width, K):
     np.testing.assert_allclose(again.last, got.last, atol=1e-6)
 
 
+@pytest.mark.parametrize("rule, K", [(replace(LOOKS, enough=0.002), 4), (replace(WIDE, enough=0.002), 8)])
+def test_one_store_for_the_pictures_of_all(rule, K):
+    """Most positions think for a short time and a few for a long one, so a batch shares the room for its pictures. With room for what it thinks nothing changes; when it is used up, nobody thinks on."""
+    jnp = pytest.importorskip("jax.numpy")
+    g, _, _, _, m = thought(rule, 6, K=K)
+    first, z, moves = beginning(g, m, K)
+
+    def think(store):
+        s, t = share_out(first, jnp.asarray(g.logp), jnp.asarray(z), jnp.asarray(moves), lambda z, mv, who: scrambled(jnp, z, mv), replace(rule, store=store), 6, 12)
+        return s, t, (np.asarray(t.at)[:, DREAM:] >= 0).sum(1)
+    (s, t, count), width = think(0), 12
+    assert 2 * width < count.sum() < 0.8 * N * 6 * rule.each                                         # of the room that the longest thoughts would need
+    s1, t1, count1 = think(count.sum() / N)
+    for a, b in zip((s.last, *t), (s1.last, *t1)):
+        np.testing.assert_array_equal(a, b)
+    s2, t2, count2 = think(0.5 * count.sum() / N)
+    assert 0.5 * count.sum() - 1 < count2.sum() <= 0.5 * count.sum() + width + 1 and (count2 <= count).all()
+    few = count2 == count                                                                            # who was done by then has noticed nothing
+    assert few.any() and not few.all() and np.isfinite(np.asarray(s2.last)[:, 0]).all()
+    np.testing.assert_allclose(np.asarray(s2.last)[few], np.asarray(s.last)[few], atol=1e-6)
+
+
 @pytest.mark.parametrize("enough", [1e-7, 0.002])
 def test_the_last_word_is_weighed_anew(enough):
     """Where to think is decided as ever; only when the thinking is over, other numbers say what it has shown. Recorded or compiled, in both loops."""
@@ -445,7 +467,7 @@ from chessr.dreamlearn import DreamLearner
 from chessr.wider import Mind, go_on
 import test_wider as T
 assert len(jax.devices()) == 2
-for rule in (T.WIDE, T.DEEP, T.replace(T.WIDE, enough=0.001), T.LOOKS, T.replace(T.LOOKS, enough=0.001)):
+for rule in (T.WIDE, T.DEEP, T.replace(T.WIDE, enough=0.001), T.LOOKS, T.replace(T.LOOKS, enough=0.001), T.replace(T.LOOKS, enough=0.001, store=11)):
     g, _, _, _, m = T.thought(rule, 0)
     rng = np.random.default_rng(3)
     rows = [np.asarray(x, np.int32 if k in ("at", "way") else np.float32) for k, x in zip(Mind._fields, m)] + [g.logp, rng.integers(0, 2 ** 32, (T.N, 40), np.uint32), rng.integers(0, 1000, (T.N, 40, 6))]

@@ -14,7 +14,7 @@ import pytest
 from chessr import encoding as enc, paths
 from chessr.baselearn import BOARDS
 from chessr.imagine import MIRROR, build_read, build_rules, build_step, judge_arrays, save_judge, split
-from chessr.recall import KINDS, LESSONS, LINE, MARKS, Recall, RecallLearner, build_short, drift, first_weights, parts_of, passed, way_in
+from chessr.recall import KINDS, LAST, LESSONS, LINE, MARKS, Recall, RecallLearner, build_short, drift, first_weights, parts_of, passed, remembers, way_in
 
 sys.path.insert(0, str(paths.ROOT / "scripts") if hasattr(paths, "ROOT") else "scripts")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -133,28 +133,31 @@ def test_least_squares():
             np.testing.assert_allclose(got, w, atol=0.01)
 
 
-def test_it_goes_along_the_line_as_in_play(nets):
+@pytest.mark.parametrize("keep", ((LAST,), (0, LAST)), ids=("last", "more"))
+def test_it_goes_along_the_line_as_in_play(nets, keep):
     """What `grade` and `line` say is what the short net says when it is asked about one board after the other, with what it understood itself on the boards before."""
-    L, rng = learner(nets, kinds=("both", "before", "own", "forgets")), np.random.default_rng(4)
+    L, rng, u = learner(nets, kinds=("both", "before", "own", "forgets", "blind"), keep=keep), np.random.default_rng(4), 32 * len(keep)
     b = {**rows(rng, 6), "flip": np.zeros(6, bool)}
     missed = L.begin([rows(rng, 16) for _ in range(3)])
-    assert missed["both"] < min(missed["before"], missed["own"]) and max(missed["before"], missed["own"]) < missed["forgets"] < 1
-    fz, whole, net, judge = L.m.fz, L.whole, L.m.net, L.m.judge_net
+    assert missed["both"] < min(missed["before"], missed["own"]) and max(missed["before"], missed["own"]) < missed["forgets"] < 1 and missed["both"] < missed["blind"] < 1
+    fz, whole, net, judge = L.m.fz, L.whole, L.m.net, remembers(L.m.judge_net, 2, keep)
 
     def allowed(z):
         return (np.asarray(net(fz, "read", z)["legal"]) + np.asarray(net(fz, "rules", z)["legal"]) > 0).astype(np.float32)
 
     def ask(k, z, memory, moves):
-        given = np.repeat(np.float32(KINDS[L.kinds[k]]), 32)
-        r = L.short.stateless_call(L.p[k], [], [z, np.float32(memory * given), np.int32([moves]), allowed(z)])[0]
-        return np.asarray(r["feat"]), float(L.m.wp(r["value"])[0])
+        *given, picture = np.float32(KINDS[L.kinds[k]])
+        z, legal, given = z * picture, allowed(z), np.repeat(given, u)
+        r = L.short.stateless_call(L.p[k], [], [z, np.float32(memory * given), np.int32([moves]), legal])[0]
+        assert np.array_equal(r["kept"][..., -32:], r["feat"])
+        return np.asarray(r["kept"]), float(L.m.wp(r["value"])[0])
 
     def after(z, m):
         return np.asarray(net(fz, "step", [z, np.int32([m])]))
 
     def table(t):
         z, other = (np.asarray(net(fz, "encode", np.int32(x))) for x in (t, passed(np.int32(t))))
-        f, g = (np.asarray(judge.stateless_call(whole, [], [x, np.ones((1, enc.N_MOVES), np.float32)])[0]["feat"]) for x in (z, other))
+        f, g = (np.asarray(judge.stateless_call(whole, [], [x, np.ones((1, enc.N_MOVES), np.float32)])[0]["kept"]) for x in (z, other))
         return z, np.concatenate([f, g[:, MIRROR]], -1)
     got = L.grade(b, 6)
     for i in range(6):
@@ -171,14 +174,14 @@ def test_it_goes_along_the_line_as_in_play(nets):
                     feats.append(feat)
                     at += 1
                 if which is not None:
-                    memory, last, z = np.concatenate([feats[which], memory[:, MIRROR, :32]], -1), max(mv[a + which], 0), said[which][0]
+                    memory, last, z = np.concatenate([feats[which], memory[:, MIRROR, :u]], -1), max(mv[a + which], 0), said[which][0]
         assert got["both"]["win"][i, 0] == got["whole"]["win"][i, 0]
     lots = rng.random((6, LINE)).astype(np.float32)
     wins, there = L.line(b["tokens"], lots, 6)
-    assert wins.shape == (6, LINE, 5, 3) and there.shape == (6, LINE, 3)
+    assert wins.shape == (6, LINE, 1 + len(L.kinds), 3) and there.shape == (6, LINE, 3)
     for i in range(2):
         z, memory = table(b["tokens"][i:i + 1])
-        memory, last = [memory] * 4, -1
+        memory, last = [memory] * len(L.kinds), -1
         for p in range(LINE):
             likes = np.asarray(judge.stateless_call(whole, [], [z, allowed(z)])[0]["policy"])[0]
             best = np.argsort(-likes, kind="stable")[:3]
@@ -187,13 +190,13 @@ def test_it_goes_along_the_line_as_in_play(nets):
             pick, pictures = min(int(lots[i, p] * 3), 2), [after(z, m) for m in best]
             for j, x in enumerate(pictures):
                 assert wins[i, p, 0, j] == pytest.approx(float(L.m.wp(judge.stateless_call(whole, [], [x, allowed(x)])[0]["value"])[0]), abs=2e-5)
-            for k in range(4):
+            for k in range(len(L.kinds)):
                 feats, win = zip(*(ask(k, x, memory[k], [m, last]) for x, m in zip(pictures, best)))
                 np.testing.assert_allclose(wins[i, p, 1 + k], win, atol=3e-5)
-                memory[k] = np.concatenate([feats[pick], memory[k][:, MIRROR, :32]], -1)
+                memory[k] = np.concatenate([feats[pick], memory[k][:, MIRROR, :u]], -1)
             z, last = pictures[pick], best[pick]
     d = drift(wins, there)
-    assert d["between"].shape == (4, LINE) and np.isfinite(d["board"]).all() and d["lines"][0] == 6
+    assert d["between"].shape == (len(L.kinds), LINE) and np.isfinite(d["board"]).all() and d["lines"][0] == 6
 
 
 def test_how_far_it_drifts():
@@ -223,6 +226,26 @@ def test_it_learns_what_the_whole_judge_says(nets):
         assert b["like value"] < 0.5 * a["like value"] and b["like policy"] < 0.9 * a["like policy"], (kind, a, b)        # the state was met as well as it can be from the start: the way in is calculated
     memory = {id(v): i for i, v in enumerate(L.short.variables)}[id(L.short.get_layer("recall").of_memory)]
     assert not np.asarray(L.p[1][memory]).any() and np.asarray(L.p[0][memory]).any()              # the one that forgets has nothing to do with it
+
+
+def test_each_learns_with_steps_of_its_own(nets):
+    """Side by side with others a short judge learns what it learns by itself; and one whose numbers have run away does not hold up the others."""
+    import jax
+    rng = np.random.default_rng(14)
+    some, got = [rows(rng, 8) for _ in range(3)], {}
+    for kinds, rate in ((("both*2", "forgets", "both"), 1e-4), (("both",), 2e-4), (("both",), 1e-4)):
+        L = learner(nets, kinds=kinds)
+        L.begin(some[:2])
+        if len(kinds) > 1:
+            L.p = [*L.p[:1], [x * np.nan for x in L.p[1]], *L.p[2:]]
+        log = [L.update(L.spread(x), rate) for x in some]
+        for k, p in zip(kinds, L.p):
+            got[len(kinds), k, rate] = jax.device_get(p)
+        assert all(np.isfinite(float(x["grad"])) == (k != "forgets") for step in log for k, x in zip(kinds, step))
+    for k, rate in (("both*2", 2e-4), ("both", 1e-4)):
+        for x, y in zip(got[3, k, 1e-4], got[1, "both", rate]):
+            np.testing.assert_allclose(x, y, atol=1e-5)
+    assert any(np.abs(x - y).max() > 1e-4 for x, y in zip(got[1, "both", 1e-4], got[1, "both", 2e-4]))
 
 
 def test_a_picture_of_either_kind(nets):
@@ -278,10 +301,12 @@ def test_how_the_lesson_is_read():
     def report(x):
         return {f"between {g}": x for g in ("candidates", "replies", "answers")}
 
-    def says(at_end, before=0.10, forgets=0.20, line=(1, 1, 1, 1, 1, 1, 1, 1.4)):
-        log = [{"done": d, "whole": report(0.05), "both": report(0.05 * (1 + x)), "forgets": report(0.05 * (1 + forgets))} for d, x in ((0, 0.5), (0.5, 0.2), (0.75, before), (1.0, at_end))]
+    def says(at_end, early=0.20, late=0.14, forgets=0.20, line=(1, 1, 1, 1, 1, 1, 1, 1.4), average=True):
+        log = [{"done": d, "whole": report(0.05), "both": report(0.05 * (1 + x + 0.5 * average)), "forgets": report(0.05 * (1 + forgets)), **({"both, average": report(0.05 * (1 + x))} if average else {})}
+               for d, x in ((0, 0.5), (0.25, 0.3), (0.375, early), (0.5, 0.2), (0.75, late), (1.0, at_end))]
         return verdict(log, ("both", "forgets"), np.array(line))
-    assert "PASSED" in says(0.039)[0] and "longer" in says(0.06)[0] and "NOT GOOD" in says(0.06, before=0.065)[0] and "NOT GOOD" in says(0.081)[0]
+    assert "into the player" in says(0.039)[0] and "TPU" in says(0.16)[0] and "+3.8%" in says(0.16)[0] and "NOT GOOD" in says(0.17)[0]          # 0.7 ** 4 = 0.24
+    assert "player itself" in says(0.05, early=0.14)[0] and "TPU" not in says(0.05, early=0.14)[0].split(": ")[-1] and "TPU" in says(0.16, average=False)[0] and "player itself has to say and PASSED" in says(0.1)[0]
     assert "is what helps" in says(0.03)[1] and "NOT" in says(0.03, forgets=0.035)[1]
     assert "does not drift" in says(0.03)[2] and "DRIFTS" in says(0.03, line=(1, 1, 1, 1, 1, 1, 1, 1.6))[2]
 
@@ -294,19 +319,52 @@ def test_the_whole_lesson_in_miniature(nets, tmp_path):
         r = rows(rng, n)
         np.savez(folder / name, index=at + np.arange(n), tokens=r["tokens"], moves=r["moves"], value=r["value"], over=r["over"], line=np.repeat(r["best"][..., None], 8, -1),
                  opening=np.full(n, opening, np.uint32), own=np.full(n, own))
-    root = Path(__file__).resolve().parent.parent
+    root, tried = Path(__file__).resolve().parent.parent, tmp_path / "rates.json"
+    was = {k: {f"between {g}": x for g in ("candidates", "replies", "answers")} for k, x in (("whole", 0.05), ("both*0.5", 0.07), ("both", 0.069), ("both*4", 0.08), ("both*4, average", 0.06), ("blind*8", 0.05))}
+    tried.write_text(json.dumps({"settings": {"lr": 1e-4, "kinds": "both*0.5,both,both*4,blind*8"}, "log": [was]}))
     env = {**os.environ, "XLA_FLAGS": "--xla_force_host_platform_device_count=2", "JAX_PLATFORMS": "cpu", "KERAS_BACKEND": "jax", "CHESSR_DATA": str(tmp_path / "data"), "PYTHONIOENCODING": "utf-8"}
     r = subprocess.run([sys.executable, str(root / "scripts/learn_recall.py"), "--base", str(nets["base"]), "--imagination", str(nets["imagination"]), "--judge", str(nets["judge"]), "--rules", str(nets["rules"]),
                         "--earlier", str(folder), "--practice", str(folder), "--folder", str(tmp_path / "empty"), *map(str, ("--blocks", 2, "--readers", 1, "--fit", 16, "--rows", 4, "--steps", 6, "--checks", 2,
-                        "--warmup", 2, "--n-valid", 24, "--look", 8, "--lines", 16, "--pace", 4, "--times", 2, "--say-every", 0.02, "--until", 30))], env=env, capture_output=True, text=True, encoding="utf-8",
+                        "--warmup", 2, "--n-valid", 24, "--look", 8, "--lines", 16, "--pace", 4, "--times", 2, "--say-every", 0.02, "--until", 30, "--rates-from", tried))], env=env, capture_output=True, text=True, encoding="utf-8",
                        stdin=subprocess.DEVNULL)
-    assert r.returncode == 0 and "-> both:" in r.stdout, (r.stdout[-3000:], r.stderr[-3000:])
+    assert r.returncode == 0 and "-> both:" in r.stdout and "goes on with 4.0e-04" in r.stdout, (r.stdout[-3000:], r.stderr[-3000:])
     run = tmp_path / "data/runs/recall"
     d = json.loads((run / "lesson.json").read_text())
     assert [x["step"] for x in d["log"]] == [0, 3, 6] and len(d["said"]) == 3 and np.shape(d["line"]["between"]) == (2, LINE) and min(d["times"].values()) > 0
     assert "held out, 24 positions" in r.stdout                                                   # those of other openings teach, and are not among them
+    assert "both, average" in d["log"][-1] and "both, average" not in d["log"][0]
     with np.load(run / "both.npz") as z:
         assert int(z["blocks"]) == 2 and all(np.isfinite(z[k]).all() for k in z.files)
+
+
+def test_what_to_remember(nets):
+    """The measurement before any learning (scripts/what_to_remember.py) finds for the learner's own way in what the learner finds, and hands along what the short judge understood itself."""
+    from what_to_remember import LAST as END, Looker
+    L, S, rng = learner(nets), Looker(nets["base"], nets["imagination"], nets["judge"], nets["rules"]), np.random.default_rng(13)
+    some, names = [{**rows(rng, 16), "flip": np.zeros(16, bool)} for _ in range(3)], ("tokens", "moves", "over")
+    missed = L.begin(some)
+    xx, xy, yy, y, count = (sum(np.asarray(x, np.float64) for x in v) for v in zip(*(S.sums({k: b[k] for k in names}) for b in some)))
+    b, done = {**rows(rng, 8), "flip": np.zeros(8, bool)}, 3                                       # five blocks, of which the learner leaves two
+    want, (start, whole) = L.grade(b, 8), S.begin({k: b[k] for k in names})
+    whole = np.asarray(whole)
+    np.testing.assert_allclose(whole, want["whole"]["win"], atol=2e-5)
+    more = {("both", k): learner(nets, kinds=("both",), keep=k) for k in ((0, LAST), (0, 1, LAST))}
+    for (kind, k), x in more.items():
+        missed[kind, k] = x.begin(some)[kind]
+        want[kind, k] = x.grade(b, 8)[kind]
+    for name, kind in (("the last state", "both"), ("nothing", "forgets"), ("both", ("both", (0, LAST))), ("all from there on", ("both", (0, 1, LAST)))):
+        way, off = way_in(xx, xy[done - 1], float(yy[done - 1]), S.use(S.kinds(done)[name]))
+        assert off / (yy[done - 1] - (y[done - 1] ** 2).sum() / count) == pytest.approx(missed[kind], rel=1e-3)
+        np.testing.assert_allclose(np.asarray(S.along(start, way.astype(np.float32), done))[:, 1:], want[kind]["win"][:, 1:], atol=2e-4, err_msg=name)
+    at = np.cumsum([0, *S.sizes.values()])
+    for k in (0, 1):                                                                              # a way in that only copies a state: two half-moves on, the verdict on that board comes back
+        way, i = np.zeros((at[-1], 32), np.float32), at[list(S.sizes).index((done, k))]
+        way[i:i + 32] = np.eye(32)
+        got = np.asarray(S.along(start, way, done))
+        np.testing.assert_allclose(got[:, 5:8], np.repeat(whole[:, :1], 3, 1), atol=2e-5)
+        np.testing.assert_allclose(got[:, 8:], np.repeat(got[:, 1:2], 3, 1), atol=2e-5)
+        assert np.abs(got[:, 1] - whole[:, 0]).max() > 1e-3
+    assert S.kinds(done)["all from there on"] == [3, 4, END] and S.use([]).sum() == 32 + 2 * MARKS + 68
 
 
 # ------------------------------------------------------------------ in the player
@@ -348,13 +406,14 @@ def test_a_player_whose_short_judge_is_the_whole_one_plays_as_before(nets, tmp_p
         np.testing.assert_allclose(other[k], one[k], atol=5e-4, err_msg=k)
 
 
-def test_what_the_player_remembers_is_handed_along_every_line(nets, tmp_path):
+@pytest.mark.parametrize("keep", ((LAST,), (0, LAST)), ids=("last", "more"))
+def test_what_the_player_remembers_is_handed_along_every_line(nets, tmp_path, keep):
     """Everything that a dream and its thoughts picture, once more, slowly: one board after the other, each from what was understood on the two boards before it."""
     import jax
     import jax.numpy as jnp
 
     from chessr import wider
-    L, rng = learner(nets, kinds=("both",)), np.random.default_rng(12)
+    L, rng = learner(nets, kinds=("both",), keep=keep), np.random.default_rng(12)
     L.begin([rows(rng, 16) for _ in range(3)])
     L.save(tmp_path)
     think, kept = (wider.Rule(theirs=1.0, ours=1.0, share=1.0, enough=1e-4, candidates=8), 3), {}
@@ -366,7 +425,7 @@ def test_what_the_player_remembers_is_handed_along_every_line(nets, tmp_path):
         allowed = (net("read", z)["legal"] + net("rules", z)["legal"] > 0)
         r = net("short", [z, memory[None], mv, allowed.astype("float32")])
         order = np.argsort(-np.where(np.asarray(allowed[0]), np.asarray(r["policy"][0]), -np.inf), kind="stable")[:6]
-        return z[0], jnp.concatenate([r["feat"][0], memory[MIRROR][:, :32]], -1), float(m.wp(r["value"])[0]), order, not bool(allowed.any())
+        return z[0], jnp.concatenate([r["kept"][0], memory[MIRROR][:, :32 * len(keep)]], -1), float(m.wp(r["value"])[0]), order, not bool(allowed.any())
     fast = jax.jit(lambda name, x: m.net(m.fz, name, x), static_argnums=0)
 
     def net(name, x):
@@ -386,7 +445,7 @@ def test_what_the_player_remembers_is_handed_along_every_line(nets, tmp_path):
     seen = 0
     for i in range(n):
         z = net("encode", jnp.int32(tokens[i:i + 1]))
-        whole = [net("valuer", [y, jnp.ones((1, enc.N_MOVES), "float32")])["feat"][0] for y in (z, net("encode", passed(jnp.int32(tokens[i:i + 1]))))]
+        whole = [net("valuer", [y, jnp.ones((1, enc.N_MOVES), "float32")])["kept"][0] for y in (z, net("encode", passed(jnp.int32(tokens[i:i + 1]))))]
         memory, boards = jnp.concatenate([whole[0], whole[1][MIRROR]], -1), {}
         for c, move in enumerate(x["move"][i]):
             boards[c] = (*see(z[0], int(move), memory, -1), int(move))

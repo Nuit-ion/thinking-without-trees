@@ -95,6 +95,9 @@ BOTH = [x.replace("second_many.json", "second_both.json").replace("second_mark_l
 # a short judge that remembers the boards before learns from step 8's network (chessr/recall.py), on the new boards of the first wide night, which that network has never learned from
 RECALL = ["--judge", NEW, "--practice", given, "--earlier", made_by("chessr-school-wins")]
 TWO = {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}
+# then it plays: today's best player with it, as many boards as today, and with two rules that think longer. The one that takes as long as today's player is the one that counts
+REMEMBERS = ["--today-thinks", f"{root}/configs/second_many.json", "--recall-thinks", ",".join(f"{root}/configs/{n}.json" for n in ("remember", "remember_long", "remember_longer")), "--least", 0, "--today", NEW,
+             "--planner", LATER["planner"], "--run", "recall_mark", "--practice", given, "--plain"]
 PROPOSED = "optimist"                                                                           # the copy that proposes best (scripts/try_proposals.py read)
 PROPOSALS = f"{data}/runs/school_{PROPOSED}/school.npz"                                         # step 8's network with it
 
@@ -227,6 +230,7 @@ PLANS = {
     "tests-dreams": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_wider.py", "tests/test_record_wider.py", "tests/test_dreamlearn.py", "tests/test_thinking.py", "tests/test_record_thoughts.py", "tests/test_dream_wider.py", "-k", "not pictures", minutes=105)]},
     "tests-uneven": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dream_wider.py", "tests/test_wider.py", "tests/test_duel_planners.py", minutes=100)]},       # with the real network: too much for the laptop
     "tests-eight": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dream_wider.py", "tests/test_duel_planners.py", "-s", minutes=100)]},
+    "tests-recall": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_recall.py", "-x", minutes=55)]},         # made-up networks, but the laptop needs half an hour for them
     "tests-pictures": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dreamlearn.py", "-k", "pictures", "-s", minutes=60)]},         # the slow part of them
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
     "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "14,18,250", "--lr", 2.8e-4,
@@ -247,11 +251,21 @@ PLANS = {
     **{f"teacher-{k}": {"steps": [step("relabel.py", made_by("chessr-school-wins"), "--nodes", 20000, "--share", f"{k}/5", "--until", 690, minutes=705)]} for k in range(5)},
     **{f"pupil-{name}": {"needs": "Cuda", "steps": [learn("--precision", "mixed_float16", "--start", NEW, "--run", f"pupil_{name}", *PUPIL, "--earlier", taught_by(name), "--steps", 20000, "--until", 170, minutes=180, again=True)]}
        for name in ("short", "long")},
-    "recall": {"needs": "Cuda", "steps": [step("learn_recall.py", *RECALL, "--n-earlier", 150, "--precision", "mixed_float16", "--until", 185, minutes=200)]},
+    # four sizes of step side by side for half an hour, then three hours with the best of them
+    "recall-rates": {"needs": "Cuda", "steps": [step("learn_recall.py", *RECALL, "--run", "recall_rates", "--n-earlier", 40, "--precision", "mixed_float16", "--kinds", "both,both*2.5,both*6,blind*2.5", "--n-valid", 4096, "--checks", 4,
+                                                     "--lines", 0, "--until", 38, minutes=45)]},
+    "recall": {"needs": "Cuda", "steps": [step("learn_recall.py", *RECALL, "--n-earlier", 150, "--precision", "mixed_float16", "--rates-from", f"{data}/runs/recall_rates/lesson.json", "--until", 187, minutes=200)]},
     # which of the two boards before is worth remembering, before anything is learned; then the lesson in miniature
     "recall-small": {**TWO, "steps": [step("learn_recall.py", *RECALL, "--run", "recall_begin", "--kinds", "both,before,own,forgets", "--steps", 0, "--n-earlier", 2, "--rows", 4, "--look", 16, "--fit", 2048, "--n-valid", 2048, minutes=75),
                                       step("learn_recall.py", *RECALL, "--run", "recall_small", "--precision", "mixed_bfloat16", "--steps", 12, "--checks", 2, "--warmup", 4, "--n-earlier", 1, "--rows", 2, "--look", 8, "--fit", 64, "--n-valid", 64,
                                            "--lines", 16, "--pace", 8, "--times", 2, "--say-every", 1, "--until", 110, minutes=115)]},
+    "recall-wide-small": {**TWO, "steps": [step("learn_recall.py", "--judge", WIDE, *RECALL[2:], "--run", "recall_wide_small", "--kinds", "both", "--precision", "mixed_bfloat16", "--steps", 8, "--checks", 2, "--warmup", 4, "--n-earlier", 1,
+                                                "--rows", 2, "--look", 8, "--fit", 128, "--n-valid", 64, "--lines", 16, "--pace", 8, "--times", 2, "--say-every", 1, "--until", 110, minutes=115)]},
+    "recall-mark": {"needs": "Cuda", "steps": [step("test_school.py", *REMEMBERS, "--recall", f"{data}/runs/recall/both.npz", "--precision", "mixed_float16", "--n-held-out", 10000, "--batch", 64, minutes=150)]},
+    "recall-mark-small": {**TWO, "steps": [step("test_school.py", *REMEMBERS, "--recall", f"{data}/runs/recall_small/both.npz", "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=110)]},
+    # which states of the boards before are worth remembering, and how many blocks should be left to do the rest? Before anything is learned
+    "what-to-remember": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("what_to_remember.py", *RECALL, minutes=230)]},
+    "what-to-remember-fast": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("what_to_remember.py", *RECALL, "--fit", 1024, minutes=230)]},
     "pupils-mark": {"needs": "Cuda", "steps": [step("check_pupils.py", *PUPILS, "--precision", "mixed_float16", minutes=30)]},
     "teacher-small": {**FOUR, "steps": [
         step("relabel.py", made_by("chessr-school-wins"), "--nodes", 20000, "--most", 240, "--shard", 60, minutes=20),

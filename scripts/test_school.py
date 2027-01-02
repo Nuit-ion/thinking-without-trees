@@ -46,7 +46,7 @@ def main():
     ap.add_argument("--think", help="a rule for thinking on (chessr/thinking.py): every network also with a dream that goes on, `today` too")
     ap.add_argument("--today-thinks", help="with --think: the rule by which `today` thinks on already")
     ap.add_argument("--recall", help="a short judge that remembers the boards before (chessr/recall.py): today's network with it, too")
-    ap.add_argument("--recall-thinks", help="with --recall: the rule by which that one thinks on; without it, as today's does")
+    ap.add_argument("--recall-thinks", help="with --recall: the rule by which that one thinks on, several: a.json,b.json; without it, as today's does")
     ap.add_argument("--plain", action="store_true", help="only the plain rule on every side, no planner: a fifth faster")
     ap.add_argument("--today", default=str(paths.RUNS / "practised/winner.npz"))
     ap.add_argument("--run", default="school", help="where the result goes")
@@ -81,8 +81,8 @@ def main():
     now = read_rule(a.today_thinks) if a.today_thinks else None
     m, goes_on = dreamer(now), dreamer(think) if think else None
     assert a.plain or not a.recall
-    by_heart = read_rule(a.recall_thinks) if a.recall_thinks else now
-    remembers = dreamer(by_heart, recall=a.recall) if a.recall else None
+    by_heart = {f"today, remembering ({Path(f).stem})": read_rule(f) for f in (a.recall_thinks or "").split(",") if f} or {"today, remembering": now}
+    remembers = {who: dreamer(rule, recall=a.recall) for who, rule in by_heart.items()} if a.recall else {}
     if a.precision != "float32":                                             # only the dream
         keras.config.set_dtype_policy("float32")
     planner, z = Plan(0, replies=3, answers=3), np.load(a.planner)
@@ -113,8 +113,8 @@ def main():
     if goes_on:
         thinking = chooser(goes_on, trust(think))
         players |= {"today, thinking": (goes_on.fz, thinking), **{f"{k}, thinking": (goes_on.other(f, True), thinking) for k, f in files.items()}}
-    if remembers:
-        players["today, remembering"] = (remembers.fz, chooser(remembers, trust(by_heart) if by_heart else 0.02))
+    players |= {who: (x.fz, chooser(x, trust(by_heart[who]) if by_heart[who] else 0.02)) for who, x in remembers.items()}
+    pace, thought = {}, {}
     t, mv = sets["fresh"][1][0], candidates(a.check, a.n)
     for who, (fz, choose) in players.items():
         boards, seconds = [], []
@@ -127,9 +127,10 @@ def main():
             return {who: rule} | ({} if a.plain else {f"{who} + planner": plan}), tried
         got[who] = chosen_by(who, look, sets, a.batch)
         boards = np.concatenate(boards)
+        pace[who], thought[who] = 1000 * np.mean(seconds[1:] or seconds) / a.batch, float(boards.mean())
         print(f"  {who}: {boards.mean():.0f} boards a position; quarters {', '.join(f'{x:.0f}' for x in np.quantile(boards, [0.25, 0.5, 0.75]))}, at most {boards.max()}"
-              f"; {1000 * np.mean(seconds[1:] or seconds) / a.batch:.0f} ms a position", flush=True)
-        if who.endswith(("thinking", "remembering")):
+              f"; {pace[who]:.0f} ms a position", flush=True)
+        if who.endswith("thinking") or who in remembers:
             continue
         full = np.concatenate([np.arange(len(t)), np.zeros(-len(t) % a.batch, int)])
         seen[who] = np.concatenate([np.asarray(glance(fz, t[i], mv[i])) for i in full.reshape(-1, a.batch)])[:len(t)]
@@ -139,7 +140,7 @@ def main():
     if goes_on:                                                              # and does a new network still help if both think on?
         pairs += [x for v in files for x in ((v, f"{v}, thinking"), ("today, thinking", f"{v}, thinking"), ("today, thinking + planner", f"{v}, thinking + planner"))]
     pairs = [p for p in pairs if not a.plain or not any(who.endswith("+ planner") for who in p)]
-    pool, rng, result = stockfish(a.workers), np.random.default_rng(0), {"files": files}
+    pool, rng, result = stockfish(a.workers), np.random.default_rng(0), {"files": files, "ms a position": pace, "boards": thought}
     for where in sets:
         result[where] = compared(where, sets[where], {k: v for g in got.values() for k, v in g[where][0].items()}, {who: g[where][1] for who, g in got.items()}, pairs, pool, rng, out)
     pool.terminate()
@@ -150,6 +151,10 @@ def main():
         r = result[f"mark, {v}"] = {"passed": bool(less >= a.least and low > 0 and fresh >= 0), "play": bool(less >= a.least / 2 and low > 0)}
         print(f"MARK 1, {v} (at least {a.least} less than today on the held-out positions, whole interval above 0, and not more on the fresh ones): {less:+.2f} [{low:+.2f}, {high:+.2f}], "
               f"fresh {fresh:+.2f}: {'PASSED' if r['passed'] else 'MISSED, but worth a match' if r['play'] else 'FAILED'}", flush=True)
+    if remembers:
+        soon = [who for who in remembers if pace[who] <= 1.05 * pace["today"]]
+        result["as long"] = max(soon, key=thought.get) if soon else None
+        print(f"IN TODAY'S TIME ({pace['today']:.0f} ms a position, and up to a twentieth more): " + (f"{result['as long']}, {thought[result['as long']]:.0f} boards instead of {thought['today']:.0f}" if soon else "none of them"), flush=True)
     result["passed"] = any(result[f"mark, {v}"]["play"] for v in new)
     (out / "mark.json").write_text(json.dumps(result, indent=1))
 

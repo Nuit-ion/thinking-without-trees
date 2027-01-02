@@ -34,24 +34,37 @@ def boards(n, seed=1):
 
 
 @pytest.mark.parametrize("precision", ["float32", "mixed_bfloat16"])
-def test_it_says_and_learns_the_same(precision):
+@pytest.mark.parametrize("short", [False, True])
+def test_it_says_and_learns_the_same(precision, short):
+    """short: a judge with two blocks that remembers the boards before."""
     import jax
     import jax.numpy as jnp
     from chessr.fastwide import wide_functions
-    net, (z, legal), exact = little(precision), boards(7), precision == "float32"
+    from chessr.recall import build_short
+    net, (z, legal), exact, rng = little(precision), boards(7), precision == "float32", np.random.default_rng(2)
+    if short:
+        net, moves = build_short(net, 2), rng.integers(0, enc.N_MOVES, (7, 2)).astype(np.int32)
+        for v in net.variables:
+            v.assign(rng.normal(1 if v.name == "gamma" else 0, 0.2 if v.name == "gamma" else max(v.shape[0], 4) ** -0.5, v.shape).astype(np.float32))
+        pawn = np.flatnonzero(enc.MOVE_PROMO_SLOT != 256)
+        moves[:3, 1], moves[3:5, 0], moves[5, 1] = -1, pawn[[3, 40]], pawn[7]                      # at the beginning there is no move before the last one; and some pawns become something
+        z = (z, rng.normal(0, 1, (7, 68, 64)).astype(np.float32), moves)
     p = [jnp.asarray(v.value) for v in net.variables]
     opened, say = wide_functions([v.shape for v in net.variables], 10, jnp.float32 if exact else jnp.bfloat16)
-    rng = np.random.default_rng(2)
     a, b = rng.normal(0, 1, (7, 8)).astype(np.float32), np.where(legal[:4] > 0, rng.normal(0, 1, (4, enc.N_MOVES)), 0).astype(np.float32)
+    c = rng.normal(0, 0.1, (7, 68, 32)).astype(np.float32)
 
-    def asked(value, policy):
-        return (value * a).sum() + (policy * b).sum(), (value, policy)
+    def asked(value, policy, state):
+        state = state.astype(jnp.float32)
+        return (value * a).sum() + (policy * b).sum() + (state * c).sum(), (value, policy, state)
 
     def slow(p):
-        out = net.stateless_call(p, [], [z, legal])[0]
-        return asked(out["value"], out["policy"][:4])
+        out = net.stateless_call(p, [], [*(z if short else [z]), legal])[0]
+        return asked(out["value"], out["policy"][:4], out["feat"])
     (_, want), gw = jax.jit(jax.value_and_grad(slow, has_aux=True))(p)
-    (_, got), gg = jax.jit(jax.value_and_grad(lambda p: asked(*say(opened(p), z, legal, 4)), has_aux=True))(p)
+    (_, got), gg = jax.jit(jax.value_and_grad(lambda p: asked(*say(opened(p), z, legal, 4, state=True)), has_aux=True))(p)
+    for x, y in zip(say(opened(p), z, legal, 4), got):
+        np.testing.assert_allclose(np.asarray(x), np.asarray(y), atol=1e-4 if exact else 0.1)
     assert np.array_equal(np.asarray(want[1]) < -1e8, np.asarray(got[1]) < -1e8)
     for w, g in zip(want, got):
         np.testing.assert_allclose(np.asarray(g), np.asarray(w), atol=2e-5 if exact else 0.1)
