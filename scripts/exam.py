@@ -2,11 +2,13 @@
 
     python scripts/exam.py take --engine <program> --name leela_256 [--option WeightsFile=... --option Backend=blas] [--nodes 1] [--processes 4] [--minutes 60]
     python scripts/exam.py ours --new wide=data/runs/wide/school.npz,wide_more=data/runs/wide_more/school.npz
-    python scripts/exam.py read [--glances data/runs/school/glances.npz --glances ...] [--from data/runs/exam]
+    python scripts/exam.py label --nodes 1000000 --share 0/3
+    python scripts/exam.py read [--glances data/runs/school/glances.npz --glances ...] [--from data/runs/exam] [--ruler data/runs/exam]
 
 take: the program is asked, by the UCI protocol, about the board after each of the 7,765 moves that step 3d's 2,000 fresh positions were asked about (data/eval/longer/positions.json), with as many nodes as it
 may look at. Its answer is the chance of the side that has moved, and a second number, how likely it thinks a draw is. No network of ours has learned from these positions.
 ours: our networks take the same exam, once on the real board after the move and once on the picture of it, which is all the player has. The second number is how unsure the network is.
+label: a finer ruler. Step 3d's values came from Stockfish with 60,000 nodes a board; here it looks at the same boards with more, on several machines (--share).
 read: everybody who has taken it, and the networks of these glances (scripts/test_school.py), against Stockfish's values. Each one's scale is bent to Stockfish's first (fitted on the other half of the positions; where
 there is a second number also with both), and what is right or wrong about all moves of a position is taken out, so that only the comparison between the moves counts. Then in pairs: are their mistakes the same,
 and how good are they together?
@@ -146,6 +148,44 @@ def ours(a):
         print(f"{name}: {len(rows):,} boards, real and pictured, in {time.time() - t:.0f}s, mean chance {np.nanmean(value):.3f}, the picture changes the answer by {np.sqrt(np.mean((said[0, :, 0] - said[1, :, 0]) ** 2)):.4f}", flush=True)
 
 
+def label(a):
+    """What the boards are worth when Stockfish looks longer, on the scale of all our labels."""
+    import multiprocessing as mp
+
+    import make_practice
+    from finer_labels import _look
+    k, of = map(int, a.share.split("/"))
+    rows, t = boards(a.positions)[:a.n or None], time.time()
+    jobs, got, said = [((i, j), b.fen(), over(b)) for i, j, b in rows][k::of], [], 1
+    with mp.get_context("spawn").Pool(a.workers or os.cpu_count(), make_practice._start, (a.nodes, 128)) as pool:
+        for (i, j), v in pool.imap(_look, jobs):
+            got.append((i, j, v))
+            if time.time() - t > said * 600:
+                said += 1
+                print(f"[{(time.time() - t) / 60:.0f} min] {len(got):,} of {len(jobs):,} boards", flush=True)
+            if time.time() - t > 60 * a.minutes:
+                break
+        pool.terminate()
+    value = np.full((1 + max(i for i, _, _ in rows), 4), np.nan)
+    for i, j, v in got:
+        value[i, j] = v
+    Path(a.out).mkdir(parents=True, exist_ok=True)
+    np.savez(Path(a.out) / f"ruler_{k}.npz", value=value, nodes=a.nodes)
+    print(f"{len(got):,} of {len(jobs):,} boards, {a.nodes:,} nodes each, in {(time.time() - t) / 60:.1f} minutes", flush=True)
+
+
+def ruler(folder, old) -> tuple:
+    """The finer values of this folder, as far as they are there, and with how many nodes; without a folder those of step 3d."""
+    parts = sorted(Path(folder).glob("ruler_*.npz")) if folder else []
+    if not parts:
+        return old, 60000
+    new = np.full(old.shape, np.nan)
+    for f in parts:
+        with np.load(f) as z:
+            new[np.isfinite(z["value"])], nodes = z["value"][np.isfinite(z["value"])], int(z["nodes"])
+    return new, nodes
+
+
 def bend(T, v, second=None) -> np.ndarray:
     """v on Stockfish's scale: an increasing curve, fitted on the other half of the positions. With a second number, what that says besides is added: a small smooth surface, fitted on the other half, too."""
     c = T.scale(v)
@@ -179,13 +219,16 @@ def everybody(a) -> dict:
 
 def read(a):
     from review_numbers import Test, ci
-    sf = np.array([r + [np.nan] * (4 - len(r)) for r in json.loads((EXAM / "labels.json").read_text())], np.float64)
+    old = np.array([r + [np.nan] * (4 - len(r)) for r in json.loads((EXAM / "labels.json").read_text())], np.float64)
+    sf, nodes = ruler(a.ruler, old)
     J = {k: x for k, x in everybody(a).items() if len(x[0]) == len(sf)}
     if a.only:
         J = {k: J[k] for k in a.only.split(",")}
     common = np.isfinite(sf) & np.all([np.isfinite(v) for v, _ in J.values()], 0)
     T, R = Test(np.where(common, sf, np.nan)), {}
-    print(f"one look after each move, {common.sum():,} moves of {len(sf):,} positions")
+    print(f"one look after each move, {common.sum():,} moves of {len(sf):,} positions, against Stockfish with {nodes:,} nodes")
+    if sf is not old:
+        print(f"    the old ruler's own error between moves, against the new one: {T.between(np.where(common, old, np.nan))[0]:.4f}")
     for k, (v, second) in J.items():
         c = bend(T, np.where(common, v, np.nan))
         R[k] = (c, *T.between(c), T.gives_away(c))
@@ -229,12 +272,20 @@ def main(argv=None):
     p.add_argument("--batch", type=int, default=64)
     p.add_argument("--out", default=str(OUT))
     p.add_argument("--n", type=int, default=0)
+    p = sub.add_parser("label")
+    p.add_argument("--nodes", type=int, default=1_000_000)
+    p.add_argument("--share", default="0/1", help="k/n: every n-th board, from the k-th on")
+    p.add_argument("--minutes", type=float, default=600, help="then it stops, with what it has")
+    p.add_argument("--workers", type=int, default=0)
+    p.add_argument("--out", default=str(OUT))
+    p.add_argument("--n", type=int, default=0)
     p = sub.add_parser("read")
     p.add_argument("--glances", action="append", default=[])
     p.add_argument("--from", dest="folder", action="append", help="where the answers are, several times")
     p.add_argument("--only", help="only these, in this order: a,b,c")
+    p.add_argument("--ruler", help="where the finer values are (ruler_*.npz); without it step 3d's")
     a = ap.parse_args(argv)
-    {"take": take, "ours": ours, "read": read}[a.what](a)
+    {"take": take, "ours": ours, "label": label, "read": read}[a.what](a)
 
 
 if __name__ == "__main__":
