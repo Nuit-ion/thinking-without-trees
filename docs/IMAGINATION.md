@@ -2135,6 +2135,10 @@ planner has learned on, but the two were never compared again. And it costs noth
 - Whole interval above 0: the planner stays on top. It has learned with the short dream; a lesson from wins with the new way of thinking is then worth a night on the graphics cards.
 - 0 inside the interval, or worse: the rule plays alone, because it is simpler, and the hours go to the network.
 
+**In two halves** (added on 2027-01-02, before any of these games). With the long rule on both sides the match takes about four and a half hours. And there is a reason to expect a no: when thinking on was new, the same planner made the moves a little worse in Stockfish's eyes, 0.75 given away per 100 moves with it and 0.70 by
+the rule alone. That is not the last word, because it has learned from wins and not from Stockfish. But it is reason enough to look after half of the games (`second-planner-long-0`, every second opening): if the player with the planner is behind then, the match is over and the rule plays alone. Otherwise the other half
+(`second-planner-long-1`) is played and all 1,000 games count, read as above. Stopping like this can only end in a no, so it does not make a yes by luck more likely; a planner that is worth 20 Elo would be thrown out by mistake about once in 30 times.
+
 **If it passes: a lesson from wins with the new way of thinking** (plans `second-wins`, `-four`, `-glance`, `-long`, `configs/second_wins.json`). Five hours on both cards, from today's planner on, with games in which it thinks in the new way: half of them against itself, half against Stockfish 19 with 1,000 to
 30,000 nodes. In the last lesson from wins most of what was learned came early: its practice rating rose from about 745 to 850 in the first 18 of 42 rounds and to 865 by the end, so five hours may be enough although games with the new way of thinking take longer. Right after it, in the same job, 1,000 games of the new
 planner against today's, both thinking in the new way. Whole interval above 0: the new one plays. Otherwise today's stays.

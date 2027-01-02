@@ -317,6 +317,9 @@ for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170))
         PLANS[f"second-planner{suffix}{small}"] = {**where, "steps": [step(
             "duel_planners.py", "--name", f"{short}_planner_vs_rule", "--new", f"none={LATER['planner']}", "--old", by_rule(name), "--old-thinks", *way, "--precision", precision,
             *([*games(cards, TINY), "--n-openings", 4] if small else games(cards)), minutes=110 if small else alone)]}
+        if not small:                                                      # in two halves of 500 games: the second is played only if the planner is not behind after the first (scripts/join_match.py puts them together)
+            for part in (0, 1):
+                PLANS[f"second-planner{suffix}-{part}"] = {**where, "steps": [{**x, "args": [*x["args"], "--part", f"{part}/2"], "minutes": 270 if cards is FEWER else 130} for x in PLANS[f"second-planner{suffix}"]["steps"]]}
         # if it does: it learns from wins while it thinks in the new way, five hours; then the same match against today's planner
         PLANS[f"second-wins{suffix}{small}"] = {**where, "steps": [
             step("train_plan_wins.py", "--config", f"{root}/configs/second_wins.json", "--run", f"{short}_wins", "--think", f"{name}.json", *DREAM, "--precision", precision,

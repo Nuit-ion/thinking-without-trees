@@ -128,9 +128,10 @@ def main():
     times = {}
 
     def pick(tokens, legal, uid):
-        t = time.time()
+        t, real = time.time(), (uid >= 0) & (legal[:, 0] >= 0)
         move = choose(tokens, legal, uid)
-        times.setdefault(len(uid), []).append(time.time() - t)
+        who = "new" if a.sf_nodes else {(0,): "new", (1,): "old"}.get(tuple(np.unique((tokens[real, 67] & 1) != (uid[real] & 1))), "both")
+        times.setdefault((len(uid), who), []).append(time.time() - t)
         return move
 
     def choose(tokens, legal, uid):
@@ -180,8 +181,9 @@ def main():
         st = play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, a.max_plies, sink=sink_to(f), rep=True, fixed=a.fixed, exact=a.exact, lockstep=a.lockstep,
                         report=lambda s, t: print(f"  {s['games']}/{len(specs)} games, {t:.0f}s", flush=True))
     (out / f"{match}.part").replace(out / f"{match}.jsonl.gz")
-    for size, x in sorted(times.items()):
-        print(f"  {len(x)} times {size} positions: {np.median(x):.2f}s, {size / np.median(x):.2f} a second; the first took {x[0]:.0f}s", flush=True)
+    for (size, who), x in sorted(times.items()):                      # in lockstep every step belongs to one player
+        rest = x[1:] or x
+        print(f"  {len(x)} times {size} positions, {who}: {np.mean(rest):.2f}s, half of them under {np.median(rest):.2f}s, {size / np.mean(rest):.2f} a second; the first took {x[0]:.0f}s", flush=True)
     print(f"{len(specs)} games in {time.time() - t:.0f}s; {st['positions']:,} positions, {st['positions'] / st['batches']:.0f} at once on average", flush=True)
     if a.sf_nodes:
         from arena import show, summarize
