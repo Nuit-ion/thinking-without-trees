@@ -185,7 +185,7 @@ PLANS = {
                                                                             "--run", "wide_thinks", "--price", 1, "--rounds", 12, "--share", f"{k}/4", "--block", 32, "--batch", 64, "--until", 680, minutes=695)]} for k in range(4)},
     # two minds cost as much as one that thinks twice as long: the wide one alone, as long as step 8's network in the plans below, on the cards; and the same with the network after the second wide night
     **{f"{name}-longer{small}": {**where, "steps": [step("think_longer.py", "think", "--record", f"{data}/runs/eight_narrow", "--judge", judge, "--think", f"{root}/configs/second.json", "--same-moves", "--run", f"{name}_longer",
-                                                         *more, minutes=minutes)]} for name, judge in (("wide", WIDE), ("more", MORE)) for small, where, more, minutes in (
+                                                         *more, minutes=minutes)]} for name, judge in (("wide", WIDE), ("more", MORE), ("third", f"{data}/runs/wide_third/school.npz")) for small, where, more, minutes in (
         ("", {"needs": "Cuda"}, ["--price", 0.02, "--processes", 4, "--precision", "mixed_float16", "--batch", 256, "--until", 50], 60),
         ("-small", {"env": {"JAX_PLATFORMS": "cpu"}}, ["--price", 0.1, "--processes", 2, "--n", 12, "--block", 6, "--rounds", 20], 80))},
     # a glance at six replies before a thought goes on with three: the same positions as in the plans below, at a quarter of the price, so that other numbers can be tried on the record. On the cards, or on free processors
@@ -372,21 +372,24 @@ PLANS["where"], PLANS["where-small"] = ({**where, "steps": [step("where_time_goe
 PLANS["kernels"], PLANS["kernels-small"] = ({**where, "steps": [step("where_time_goes.py", "--judge", NEW, "--wide", WIDE, "--think", f"{root}/configs/second.json", "--precision", precision, "--kernels", *more, minutes=minutes)]}
                                             for where, precision, more, minutes in (({"needs": "Cuda"}, "mixed_float16", [], 20),
                                                                                     ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", ["--n", 4, "--boards", "8", "--times", 1], 60)))
-# the wide network after its second night, if one of these rules has won by then: the mark, with today's dream and with one that thinks on by that rule; then 1,000 games against step 8's network that thinks in the same
-# way; and against Stockfish. No planner anywhere. In miniature with the network of the first night
-for suffix, name, cards, (mark, alone, measured) in (("-second", "second", CARDS, (150, 230, 170)), ("-four", "second_four", CARDS, (150, 230, 170)), ("-glance", "second_glance", CARDS, (150, 230, 170)), ("-long", "second_many", FEWER, (230, 500, 320)),
-                                                     ("-both", "second_both", FEWER, (230, 500, 320))):
+# the wide network after its second or its third night, if one of these rules has won by then: the mark, with today's dream and with one that thinks on by that rule; then 1,000 games against step 8's network that thinks
+# in the same way; and against Stockfish. No planner anywhere. In miniature with the network of the first night. The third night's network comes after the long rule has won; its match can be played in two halves, and the
+# second is played only if it is not behind after the first
+for net, trained, suffix, name, cards, (mark, alone, measured) in (("third", f"{data}/runs/wide_third/school.npz", "", "second_many", FEWER, (230, 500, 320)), *(("more", MORE, *x) for x in (("-second", "second", CARDS, (150, 230, 170)), ("-four", "second_four", CARDS, (150, 230, 170)), ("-glance", "second_glance", CARDS, (150, 230, 170)), ("-long", "second_many", FEWER, (230, 500, 320)),
+                                                     ("-both", "second_both", FEWER, (230, 500, 320))))):
     rule, goes_on = by_rule(name), ["--think", f"{root}/configs/{name}.json"]
-    for small, where, precision, judge in (("", {"needs": "Cuda"}, "mixed_float16", MORE), ("-small", {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", WIDE)):
+    for small, where, precision, judge in (("", {"needs": "Cuda"}, "mixed_float16", trained), ("-small", {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", WIDE)):
         way = ["--new", rule, "--old", rule, "--dream", "3,3", "--same-dream", "--old-leads", "--new-judge", judge, *goes_on, *DREAM, "--precision", precision]
-        PLANS[f"more-mark{suffix}{small}"] = {**where, "steps": [step(
-            "test_school.py", "--new", f"wide_more={judge}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark" + suffix.replace("-", "_"), "--practice", given, "--plain", *goes_on, "--precision", precision,
+        PLANS[f"{net}-mark{suffix}{small}"] = {**where, "steps": [step(
+            "test_school.py", "--new", f"wide_{net}={judge}", "--today", NEW, "--planner", LATER["planner"], "--run", f"{net}_mark" + suffix.replace("-", "_"), "--practice", given, "--plain", *goes_on, "--precision", precision,
             *(["--n", 16, "--n-held-out", 32, "--batch", 16] if small else ["--batch", 64] if cards is FEWER else []), minutes=110 if small else mark)]}
-        PLANS[f"more-match{suffix}{small}"] = {**where, "steps": [step(
-            "duel_planners.py", "--name", "more_vs_step8" + suffix.replace("-", "_"), "--valuer", NEW, "--old-thinks", *way, *([*games(cards, TINY), "--n-openings", 4] if small else games(cards)), minutes=110 if small else alone)]}
-        PLANS[f"more-stockfish{suffix}{small}"] = {**where, "steps": [step(
-            "duel_planners.py", "--name", "more_vs_stockfish" + suffix.replace("-", "_"), "--valuer", judge, *way, *([*games(cards, TINY), "--n-openings", 2, "--sf-nodes", 100, 300] if small else ["--n-openings", 200, "--sf-nodes", 3000, 10000, *games(cards)]),
+        PLANS[f"{net}-match{suffix}{small}"] = {**where, "steps": [step(
+            "duel_planners.py", "--name", f"{net}_vs_step8" + suffix.replace("-", "_"), "--valuer", NEW, "--old-thinks", *way, *([*games(cards, TINY), "--n-openings", 4] if small else games(cards)), minutes=110 if small else alone)]}
+        PLANS[f"{net}-stockfish{suffix}{small}"] = {**where, "steps": [step(
+            "duel_planners.py", "--name", f"{net}_vs_stockfish" + suffix.replace("-", "_"), "--valuer", judge, *way, *([*games(cards, TINY), "--n-openings", 2, "--sf-nodes", 100, 300] if small else ["--n-openings", 200, "--sf-nodes", 3000, 10000, *games(cards)]),
             minutes=110 if small else measured)]}
+for part in (0, 1):
+    PLANS[f"third-match-{part}"] = {**PLANS["third-match"], "steps": [{**x, "args": [*x["args"], "--part", f"{part}/2"], "minutes": 285} for x in PLANS["third-match"]["steps"]]}
 # today's network with the last layer of the copy that proposes best (PROPOSED) against today's network; both think on in the same way, no planner on either side
 PLANS["proposals-match"], PLANS["proposals-match-small"] = ({**where, "steps": [proposals_mark(minutes=0)[0], step(
     "duel_planners.py", "--name", "proposals_vs_today", "--new", "none=rule:0.0042", "--old", "none=rule:0.0042", "--dream", "3,3", "--same-dream", "--valuer", NEW, "--old-leads",

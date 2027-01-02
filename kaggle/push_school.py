@@ -65,6 +65,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "more-mark": ("gpu", 240, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),                    # the same after the second night
     **{f"more-{what}{k}{small}": ("cpu" if small else "gpu", 120 if small else limit[k in LONG], {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + ("wins" if small else "wide-more")]})
        for what, limit in (("mark", (160, 240)), ("match", (240, 515)), ("stockfish", (180, 335))) for k in ("-second", *KINDS[1:]) for small in ("", "-small")},      # by the rule that has won
+    **{f"third-{what}{small}": ("cpu" if small else "gpu", 120 if small else limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + ("wins" if small else "wide-third")]})
+       for what, limit in (("mark", 240), ("match", 515), ("match-0", 300), ("match-1", 300), ("stockfish", 335)) for small in ("", "-small") if not (small and what[-1].isdigit())},      # after the third night, by the long rule
     "more-wins": ("gpu", 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards", ME + "wide-more"]}),
     **{f"second-wins{k}{small}": ("cpu" if small else "gpu", 190 if small else 538, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins-cards"]}) for k in KINDS for small in ("", "-small")},
     **{p: (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards"]}) for p, m, limit in (("think-mark", "gpu", 160), ("think-match", "gpu", 240), ("think-stockfish", "gpu", 120), ("think-small", "cpu", 120),
@@ -90,7 +92,8 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{f"longer-{k}": ("cpu", 710, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}) for k in range(4)},
     **{f"wide-thinks-{k}": ("cpu", 710, {"sets": [OLD], "from": [ME + "wins", ME + "eight"]}) for k in range(4)},                     # "wins": the job that the first wide night ran in
     **{p: (m, limit, {"sets": [OLD], "from": [ME + net, ME + "eight"]}) for p, net, m, limit in (("wide-longer", "wins", "gpu", 65), ("wide-longer-small", "wins", "cpu", 90),
-                                                                                                ("more-longer", "wide-more", "gpu", 65), ("more-longer-small", "wide-more", "cpu", 90))},
+                                                                                                ("more-longer", "wide-more", "gpu", 65), ("more-longer-small", "wide-more", "cpu", 90),
+                                                                                                ("third-longer", "wide-third", "gpu", 65), ("third-longer-small", "wide-third", "cpu", 90))},
     "glance": ("gpu", 50, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}), **{f"glance-{k}": ("cpu", 600, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}) for k in range(2)},
     **{f"longer-why-{k}": ("cpu", 310, {"sets": [OLD], "from": [ME + x for x in ("lesson", "eight", "eight-labels-0", "eight-labels-1", "longer-2", "longer-3")]}) for k in range(2)},          # two quarters are enough
     **{f"eight-lab-{k}": ("cpu", 80, {"sets": [OLD], "from": [ME + x for x in ("eight", "eight-labels-0", "eight-labels-1", "uneven-lab-0", "uneven-lab-1")]}) for k in range(4)},

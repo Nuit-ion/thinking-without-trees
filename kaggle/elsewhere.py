@@ -2,7 +2,9 @@
 
     python elsewhere.py fetch <list>          the job's input, from the links that kaggle/links.py has written down, to where Kaggle would have put it
     python elsewhere.py run <plan>            the job, as on Kaggle: with the code of the branch kaggle-ready; goes on when nobody is connected, and writes <plan>.log
-    python elsewhere.py state                 what is running and since when, the last lines of every log, and how full the disk is
+    python elsewhere.py state                 what is running and since when, the last lines of every log, and how full the disk is; kaggle/watch.sh asks for it from home.
+                                              Ends with 3 if nothing is running, and with 4 if the job has written nothing for 25 minutes
+    python elsewhere.py pack <run>            the logs and data/runs/<run> as an archive, to standard output
 
 A job looks for its input below /kaggle/input and writes to /kaggle/working. On a machine where these are simply made, as root, everything runs as it is.
 """
@@ -10,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.request
 import zipfile
@@ -90,24 +93,40 @@ def run(plan: str):
     print(f"{plan} has begun, process {p.pid}; it writes to {work / f'{plan}.log'}")
 
 
+def up() -> float:
+    """For how many seconds the machine has been running, and costing."""
+    return float(Path("/proc/uptime").read_text().split()[0])
+
+
 def alive():
     """(process, seconds it has been running) of the jobs started by `run`."""
     for p in Path("/proc").glob("[0-9]*/cmdline"):
         try:
             if str(HERE / "working/school_kernel.py") in p.read_text().split("\0"):
-                yield int(p.parent.name), time.time() - p.parent.stat().st_mtime
+                began = int(p.with_name("stat").read_text().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
+                yield int(p.parent.name), up() - began
         except OSError:                                                    # it has just ended
             pass
 
 
 def state():
-    jobs = list(alive())
-    print("running: " + (", ".join(f"process {p} for {s / 3600:.2f} hours" for p, s in jobs) or "nothing"))
+    jobs, silent = list(alive()), 0.0
+    print("running: " + (", ".join(f"process {p} for {s / 3600:.2f} hours" for p, s in jobs) or "nothing") + (f"; the machine for {up() / 3600:.2f} hours" if Path("/proc/uptime").exists() else ""))
     for f in sorted((HERE / "working").glob("*.log"), key=lambda f: f.stat().st_mtime):
-        print(f"== {f.name}, last written {(time.time() - f.stat().st_mtime) / 60:.0f} minutes ago")
+        silent = (time.time() - f.stat().st_mtime) / 60                    # the last one is the one that is written now
+        print(f"== {f.name}, last written {silent:.0f} minutes ago")
         print("\n".join(x[:400] for x in f.read_text(errors="replace").splitlines()[-3:]))
     print(f"disk: {shutil.disk_usage(HERE).free / 1e9:.0f} GB free")
+    sys.exit(3 if not jobs else 4 if silent > 25 else 0)
+
+
+def pack(run: str):
+    work = HERE / "working"
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as t:
+        for f in [*sorted(work.glob("*.log")), work / "data/runs" / run]:
+            if f.exists():
+                t.add(f, f.relative_to(work).as_posix(), filter=lambda x: None if "/film" in x.name else x)
 
 
 if __name__ == "__main__":
-    {"fetch": fetch, "run": run, "state": state}[sys.argv[1]](*sys.argv[2:])
+    {"fetch": fetch, "run": run, "state": state, "pack": pack}[sys.argv[1]](*sys.argv[2:])

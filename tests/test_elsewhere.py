@@ -1,7 +1,11 @@
 """kaggle/elsewhere.py fetches a job's input on a machine that is not Kaggle's: here from a small server of our own."""
 import functools
 import http.server
+import io
+import os
+import subprocess
 import sys
+import tarfile
 import threading
 import zipfile
 from pathlib import Path
@@ -51,5 +55,20 @@ def test_fetch(server, tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         elsewhere.fetch(str(tmp_path / "list"))
     assert e.value.code == 0 and "0.00 GB fetched" in capsys.readouterr().out
-    elsewhere.state()
-    assert "running: nothing" in capsys.readouterr().out
+    (tmp_path / "here/working/a.log").write_text("first\nlast\n")
+    with pytest.raises(SystemExit) as e:
+        elsewhere.state()
+    said = capsys.readouterr().out
+    assert e.value.code == 3 and "running: nothing" in said and "a.log, last written 0 minutes ago\nfirst\nlast" in said
+
+
+def test_pack(tmp_path):
+    work = tmp_path / "working"
+    (work / "data/runs/mine/speed/film").mkdir(parents=True)
+    (work / "data/runs/other").mkdir()
+    for name in ("a.log", "data/runs/mine/last.npz", "data/runs/mine/speed/film/long", "data/runs/other/school.npz"):
+        (work / name).write_text(name)
+    r = subprocess.run([sys.executable, elsewhere.__file__, "pack", "mine"], capture_output=True, env={**os.environ, "ELSEWHERE": str(tmp_path)}, check=True)
+    with tarfile.open(fileobj=io.BytesIO(r.stdout)) as t:
+        assert sorted(x.name for x in t.getmembers() if x.isfile()) == ["a.log", "data/runs/mine/last.npz"]
+        assert t.extractfile("data/runs/mine/last.npz").read() == b"data/runs/mine/last.npz"
