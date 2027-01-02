@@ -1376,6 +1376,32 @@ and has to be taken at once.
 - *New practice from our own positions.* Until now the network named its tempting moves in DeepMind's positions. Now it does so in our own 99 million (`--own-roots`), and Stockfish answers with 5,000 nodes for every board, as before.
 - How it will be read is written down when the second night's numbers are there.
 
+**What the second night did** (2027-01-02, 8.6 hours on the TPU machine): the network got better, but it was not the night that was planned. Twice, four minutes after its start, the machine ended the lesson from outside. After a failure the job tries again with half the rows a step and without what is new, so its third attempt, which
+went through, had a quarter of the boards in a step (1,024 instead of 4,096), glanced at nothing, and found DeepMind's 8 GB already noted as fetched. Without those it had no positions in which to name tempting moves: **no new practice all night**, 448 million boards of what was there already.
+
+| held-out positions, the same for both lines | error | between the candidates | replies | answers | one look gives away |
+|---|---|---|---|---|---|
+| at the beginning of the night | 0.0701 | 0.0519 | 0.0510 | 0.0505 | 1.18 |
+| the network that was kept | 0.0676 | 0.0506 | 0.0488 | 0.0486 | 1.14 |
+| better by | 3.6% | 2.5% | 4.3% | 3.8% | 3.1% |
+
+- These are other positions than the first night's 12,288 (drawn anew, because more practice was there to draw from), on which the same network had 0.0513 between the candidates. So only the lines of this table may be compared. My guess of 0.049 belongs to the first night's positions; carried over it would be 0.0496 here, and it was missed.
+- Measured by its 448 million boards the night brought what nights bring: three quarters more learning than before in all, 3.6% less error.
+- Whether it pays to choose (`--pool 4`) this night cannot say. That question goes to the third one.
+- *Small steps are slower.* A step with 128 boards a chip took 68 thousandths of a second, one with 512 the night before took 197. So some 25 thousandths of every step do not depend on the rows, more than a third of the small one. Cut into two portions the small step took 73. The idea of the portions, that it is faster if what is
+  calculated in between fits into the chip's fast memory, is refuted: the third night goes through its 512 boards in one go.
+- *Why it was stopped.* The first two attempts compiled six and five programs at the same time, three of them whole lessons; the third attempt four, two of them lessons, and smaller ones; the first wide night three, with one lesson. Nothing else differs that could fill the machine's 377 GB. So this is the likely cause and not a proven one, for
+  nothing was written down about the machine's memory. From now on it is.
+- *Repaired the same afternoon, before the third night's turn:* one version of the lesson, and the other programs one after the other. After a stop from outside everything extra goes first and the rows stay. If nothing is left of DeepMind's files, the network names its moves in our own positions. And Stockfish gets its first positions while
+  the lesson is still being compiled, 12 minutes sooner.
+
+**How the third night will be read** (2027-01-02, written while it waits for its TPU).
+
+- *Steps:* both averages name the same size (6.3 and 7.2 hundred-thousandths, with 1,024 boards a step). Four times as many boards allow steps twice as large at the same jitter, so they are 1.3e-4, level for four fifths of the night, then falling to nothing.
+- It is compared with its own beginning, on the same positions. By the rule of thumb (doubling all learning takes 4 to 5% of the error away) 600 million more boards are worth 3%. My guess is 3.5% less error between the candidates, because this night has new practice and chooses. If it is less than 3%, choosing is not worth its work,
+  and a fourth night does without it.
+- The mark of the wide network in the player waits for this night. It needs the same hours of the graphics cards, and two marks for two nights would be one too many. Only if the third night is not through by 7 January does the second night's network take the mark, before the week's hours are lost.
+
 **Why not Muon.** Muon, another way of turning gradients into steps, needs about half the computing of AdamW when a network learns from the beginning ([Moonlight](https://arxiv.org/html/2502.16982v1)). Ours goes on from what AdamW has taught it, and for that two papers find nothing to gain: with both well tuned,
 changing over ends where staying would have ended (a loss of 2.6580 instead of 2.6592, [The Ephemeral Cost of Switching Optimizers](https://arxiv.org/abs/2610.22650)), and a plain change is even a little worse ([Can Muon Fine-tune Adam-Pretrained Models?](https://arxiv.org/html/2605.10468v1)). The trial
 that was prepared for it (plan `trial-muon`, 2.6 hours of the graphics cards) is not run.
