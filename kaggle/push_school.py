@@ -36,7 +36,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{f"teacher-{k}": ("cpu", 715, {"sets": [OLD], "from": [ME + "wins"]}) for k in range(5)},
     **{f"pupil-{name}": ("gpu", 190, {"sets": [OLD, *SHARDS], "from": VALUED + [ME + "lesson"] + [ME + f"teacher-{k}" for k in range(5)]}) for name in ("short", "long")},
     "pupils-mark": ("gpu", 35, {"sets": [OLD], "from": [ME + x for x in ("lesson", "pupil-short", "pupil-long", "eight", "eight-labels-0", "eight-labels-1", "finer-0", "finer-1")]}),
-    "recall-rates": ("gpu", 48, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}), "recall": ("gpu", 245, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}), **{p: ("cpu", 120, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}) for p in ("recall-small", "recall-wide-small")},
+    "recall-rates": ("gpu", 48, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}), "recall": ("gpu", 245, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}), **{p: ("cpu", 120, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}) for p in ("recall-small", "recall-wide-small", "recall-wide-fast-small")},
     **{f"recall-mark{small}": (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + f"recall{small}"]}) for small, m, limit in (("", "gpu", 160), ("-small", "cpu", 120))},
     "what-to-remember": ("cpu", 235, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}), "what-to-remember-fast": ("cpu", 235, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}),
     **{p: ("cpu", 60, {"sets": [OLD], "from": [ME + "lesson"]}) for p in ("tests-recall", "tests-recall-fast")},

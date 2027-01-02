@@ -278,6 +278,9 @@ PLANS = {
                                            "--lines", 16, "--pace", 8, "--times", 2, "--say-every", 1, "--until", 110, minutes=115)]},
     "recall-wide-small": {**TWO, "steps": [step("learn_recall.py", "--judge", WIDE, *RECALL[2:], "--run", "recall_wide_small", "--kinds", "both", "--precision", "mixed_bfloat16", "--steps", 8, "--checks", 2, "--warmup", 4, "--n-earlier", 1,
                                                 "--rows", 2, "--look", 8, "--fit", 128, "--n-valid", 64, "--lines", 16, "--pace", 8, "--times", 2, "--say-every", 1, "--until", 110, minutes=115)]},
+    # the same as the TPU would do it: both judges in the form that is fast there, a step's rows in two portions
+    "recall-wide-fast-small": {**FOUR, "steps": [step("learn_recall.py", "--judge", WIDE, *RECALL[2:], "--run", "recall_wide_fast_small", "--kinds", "both", "--precision", "mixed_bfloat16", "--fast", "--portions", 2, "--steps", 8, "--checks", 2,
+                                                      "--warmup", 4, "--n-earlier", 1, "--rows", 2, "--look", 8, "--fit", 128, "--n-valid", 64, "--lines", 16, "--pace", 8, "--times", 2, "--say-every", 1, "--until", 110, minutes=115)]},
     "recall-mark": {"needs": "Cuda", "steps": [step("test_school.py", *REMEMBERS, "--recall", f"{data}/runs/recall/both.npz", "--precision", "mixed_float16", "--n-held-out", 10000, "--batch", 64, minutes=150)]},
     "recall-mark-small": {**TWO, "steps": [step("test_school.py", *REMEMBERS, "--recall", f"{data}/runs/recall_small/both.npz", "--precision", "mixed_bfloat16", "--n", 16, "--n-held-out", 32, "--batch", 16, minutes=110)]},
     # which states of the boards before are worth remembering, and how many blocks should be left to do the rest? Before anything is learned
