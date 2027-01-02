@@ -2174,6 +2174,12 @@ does not survive this. What could be gained by hand is about a third, by this es
 - *What takes the time inside the judge the account does not say:* XLA sends its kernels to the card in bundles, and the profiler sees only the bundles. One more look without the bundles (plan `kernels`, ten minutes, in an hour in which a card place is free anyway). If it shows nothing that could make a match a
   fifth faster, the question is closed.
 
+**A match wastes a third of the time** (2027-01-02). The match of the player that thinks on took 7,368 seconds. At the speed of its full batches the 132,000 positions would have taken 4,700. The cards got 128 positions at once, about half of them with either player to move. Each half was calculated as a batch of 80
+places, and only 51 of them were taken on average: not all positions were there in time, the halves are never equal, and with 256 games at once the places of finished games stay empty for a long time at the end, when there is no new game to begin.
+
+So matches are played in step from now on (`--lockstep` in `scripts/duel_planners.py`): 64 games at once, and in all of them the same player has the move; a new game waits one step if it has to. Every batch belongs to one player and is full, and at the end there are 64 games to wait for. Not one move changes: a test
+plays 36 games both ways and compares them. By arithmetic the match of the player that thinks twice as long takes three hours instead of four. That is the fifth that was asked for, and it comes from the match, not from the network.
+
 ### How large the steps should be (2027-01-01, a change of the coming TPU nights, written before their numbers are there)
 
 A lesson's steps start large and end small, like a cosine, every night anew. The courses of both nights, by the error between the moves on positions kept back:
@@ -2192,3 +2198,20 @@ What the table cannot say is how large a level step should be: while the steps a
 
 **How it will be read.** The third night's steps are as large as they were when the second night's average fell fastest, they stay level for four fifths of the night and then fall in a straight line to nothing (`--hold 0.8`). The weights from just before the fall are kept for a fourth night. If the averages show nothing
 clear, the third night is a cosine with a largest step of 1.2e-4, as planned. `scripts/step_size.py` does the reading: three checks in a row of each average, taken to be as old as the weights in it are; clear means that both averages name the same size within a factor of 1.5. (Written and tested before that night has begun.)
+
+### Saturday's marks (2027-01-02)
+
+Three versions of the new way of thinking, each against today's best player, on the same 12,000 positions that nothing was tuned on: 10,000 from 750 openings kept back and 2,000 from fresh games. Today's player looks at 204 boards, has its planner on top and gives away about 0.73 per 100 moves. The new versions play by
+their rule alone.
+
+| way of thinking | boards a move | less given away than today's player: openings kept back | fresh games | all |
+|---|---|---|---|---|
+| four candidates | 140 | 0.058 [0.022, 0.094] | 0.136 [0.047, 0.235] | 0.071 [0.039, 0.104] |
+| eight candidates | 169 | 0.104 [0.065, 0.144] | 0.184 [0.084, 0.299] | 0.117 [0.079, 0.155] |
+| **eight candidates, thinking for twice as long** | 352 | 0.135 [0.086, 0.183] | 0.233 [0.116, 0.350] | **0.151 [0.108, 0.198]** |
+
+- *All three pass.* Eight candidates give away 0.045 less than four [0.022, 0.070].
+- *The one that thinks for longer goes into the match.* It gives away 0.034 less than the short one with eight [0.014, 0.056]; 0.03 was asked for, because it needs twice the boards. That is close to the line, and the rule was written before.
+- *The lab was right, and a little too kind:* it had promised 0.065 for eight against four, 0.143 for eight against today's player and 0.054 for thinking twice as long. Here it is 0.045, 0.117 and 0.034, each within the interval of the lab. Numbers that were chosen because they were good always lose a little on new positions.
+
+**Next:** 1,000 games of this player against today's best one (plan `second-match-long`); whole interval above 0: it is the new best player. Then the same with and without today's planner on top.
