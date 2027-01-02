@@ -137,6 +137,7 @@ PLANS = {
     "exam": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [*(step("exam.py", "take", "--engine", "STOCKFISH", "--name", f"stockfish_{n}", "--nodes", n, "--processes", CORES, "--option", "Threads=1", "--option", "Hash=16", minutes=15) for n in (1, 1000)),
                                                         step("exam.py", "ours", "--new", f"step8={NEW},wide={WIDE},wide_more={MORE}", minutes=100)]},
     "leela": {"steps": [step("leela.py", "--until", 200, minutes=220)]},
+    **{f"deepmind-{x}": {"steps": [step("deepmind.py", "--only", x, "--until", 280, minutes=300)]} for x in ("136M", "270M")},                                        # DeepMind's larger networks, fetched there, only with the author's yes
     **{f"exam-ruler-{k}": {"steps": [step("exam.py", "label", "--nodes", 1_000_000, "--share", f"{k}/3", "--minutes", 80, minutes=90)]} for k in range(3)},         # the values to measure by, finer: Stockfish looks 17 times as long
     "tests-doubt": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_schoollearn.py", "tests/test_schooldata.py", "-k", "doubt or put_together or portions or grades", minutes=60)]},
     "wide-small": {**EIGHT, "steps": [learn(*SMALLER, "--name-every", 5, minutes=90, again=True)]},

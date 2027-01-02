@@ -3,7 +3,8 @@
     python scripts/leela.py [--place /tmp/leela] [--until 200] [--only leela_256,leela_512]
 
 For a machine of Kaggle's, not for the laptop. It fetches, all with the author's yes: lc0 0.32.1 and its file formats from github.com; the libraries it is built with, abseil (github.com), Eigen (gitlab.com) and, if the
-machine has none, zlib (zlib.net); the build tools meson and ninja from pypi.org; the networks from storage.lczero.org. The networks' licence is stated nowhere: nothing of them leaves the machine but the answers.
+machine has none, zlib (zlib.net); the build tools meson and ninja from pypi.org; the networks from huggingface.co/LeelaChessZero, the project's page there (its own server storage.lczero.org turns programs away, so it
+is left alone). The networks' licence is stated nowhere: nothing of them leaves the machine but the answers.
 """
 from __future__ import annotations
 
@@ -17,12 +18,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LC0, TAG, FROM = "https://github.com/LeelaChessZero/lc0", "v0.32.1", "https://storage.lczero.org/files/networks-contrib/"
-# who: (file, width, blocks), smallest first: what the time does not allow is missing at the end. https://lczero.org/play/networks/bestnets
-NETWORKS = {"leela_256": ("t1-256x10-distilled-swa-2432500.pb.gz", 256, 10),
-            "leela_512": ("big-transformers/t3-512x15x16h-distill2-swa-03477500.pb.gz", 512, 15),
-            "leela_768": ("BT3-768x15x24h-swa-2790000.pb.gz", 768, 15),
-            "leela_1024": ("big-transformers/BT4-1024x15x32h-swa-6147500.pb.gz", 1024, 15)}
+LC0, TAG, FROM = "https://github.com/LeelaChessZero/lc0", "v0.32.1", "https://huggingface.co/LeelaChessZero/"
+# who: (file, the beginning of its sha256 as the page states it), width x blocks x heads in the name, smallest first: what the time does not allow is missing at the end
+NETWORKS = {"leela_256": ("T1-10Lx256D/resolve/main/t1-256x10-distilled-swa-2432500.pb.gz", "bc27a6cae8ad36f2"),
+            "leela_512": ("t1-512dx15l/resolve/main/t1-512x15x8h-distilled-swa-3395000.pb.gz", "1fdb1519e5b02e03"),
+            "leela_768": ("BT3/resolve/main/BT3-768x15x24h-swa-2790000.pb.gz", "e3067757d1fc2dfc"),
+            "leela_1024": ("BT4/resolve/main/BT4-1024x15x32h-swa-6147500.pb.gz", "66e6c1b5308c3423")}
 T0 = time.time()
 
 
@@ -55,7 +56,7 @@ def build(place: Path) -> Path:
     return out
 
 
-def fetch(place: Path, name: str) -> Path:
+def fetch(place: Path, name: str, sha: str) -> Path:
     to = place / Path(name).name
     for k in range(4):
         try:
@@ -64,7 +65,7 @@ def fetch(place: Path, name: str) -> Path:
                 while part := r.read(1 << 20):
                     f.write(part)
                     mark.update(part)
-            assert to.stat().st_size == size, f"{to.stat().st_size} of {size} bytes"
+            assert to.stat().st_size == size and mark.hexdigest().startswith(sha), f"{to.stat().st_size} of {size} bytes, sha256 {mark.hexdigest()[:16]} and not {sha}"
             say(f"fetched {to.name}, {size / 1e6:.1f} MB, sha256 {mark.hexdigest()[:16]}")
             return to
         except (OSError, AssertionError) as e:
@@ -85,7 +86,7 @@ def main():
     engine = build(place)
     for who in a.only.split(","):
         left = a.until - (time.time() - T0) / 60
-        f = fetch(place, NETWORKS[who][0]) if left > 10 else None
+        f = fetch(place, *NETWORKS[who]) if left > 10 else None
         if f is None:
             say(f"{who}: left out")
             continue
