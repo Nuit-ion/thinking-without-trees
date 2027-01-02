@@ -2235,3 +2235,24 @@ their rule alone.
 - *The lab was right, and a little too kind:* it had promised 0.065 for eight against four, 0.143 for eight against today's player and 0.054 for thinking twice as long. Here it is 0.045, 0.117 and 0.034, each within the interval of the lab. Numbers that were chosen because they were good always lose a little on new positions.
 
 **Next:** 1,000 games of this player against today's best one (plan `second-match-long`); whole interval above 0: it is the new best player. Then the same with and without today's planner on top.
+
+### The new way of thinking wins its match: +222 Elo (2027-01-02)
+
+1,000 games, 500 openings with both colours, three and a half hours on two T4: 601 won, 363 drawn, 36 lost, 78.2%, **+222 Elo [+206, +239]**. The player that asks what else could be played, with eight candidates and 352 boards a move, is the new best player. It plays by its rule alone, without a planner. With White it
+scores 79.8%, with Black 76.7%; over the two games of an opening it is ahead in 402 of 500 and behind in 9.
+
+**Is that true?** It is twice what the marks had made me expect, so the match was looked at before the result was believed. All games are different and every move is legal. And the other side was no weaker than it should be: 4,359 positions came up in this match and in the one of 31 December with the same moves before, and there
+the old player chose the same move 4,347 times (99.7%; half precision rounds a little differently from batch to batch).
+
+**What was wrong was my rule of thumb.** I had drawn a straight line: 0.27 less given away was +191 Elo, so 0.15 less should be about +110. But from a smaller loss the same step is a bigger one. Stockfish's own ladder shows it: from 3,000 to 100,000 nodes it gives away 1.02, 0.70, 0.55, 0.42 per 100 moves and stands at +430, +724,
++943, +1107. That is about **82 Elo for every tenth less** (776 times the logarithm of the ratio), and it fits both of our matches:
+
+| match | given away, held out / fresh games | foretold by the ratio | measured |
+|---|---|---|---|
+| thinking on, 31 December | 0.96 -> 0.75 / 0.93 -> 0.75 | +192 / +167 | +191 |
+| the new way of thinking | 0.74 -> 0.60 / 0.77 -> 0.54 | +163 / +275 | +222 |
+
+So a mark should be read as a ratio from now on. For the wide network it says less than I thought: its first night was worth 2 to 4% in the thinking player, that is 20 to 35 Elo.
+
+**Next.** The planner on top, in two halves (above). And the measuring stick, because this is the largest step since step 6: 400 games against Stockfish 19 with 3,000 nodes a move and 400 with 10,000 (plan `second-stockfish-long`). My forecast, before any of them: the old player stood at +509, and against Stockfish a player has gained
+about seven tenths of what it gains against itself; that makes about +665 on our ladder, 79% against 3,000 nodes and 42% against 10,000.
