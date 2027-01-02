@@ -231,6 +231,7 @@ PLANS = {
     "tests-uneven": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dream_wider.py", "tests/test_wider.py", "tests/test_duel_planners.py", minutes=100)]},       # with the real network: too much for the laptop
     "tests-eight": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dream_wider.py", "tests/test_duel_planners.py", "-s", minutes=100)]},
     "tests-recall": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_recall.py", "-x", minutes=55)]},         # made-up networks, but the laptop needs half an hour for them
+    "tests-recall-fast": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_recall.py", "tests/test_fastwide.py", "-k", "written_for_a_tpu or says_and_learns", "-s", minutes=55)]},
     "tests-pictures": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_dreamlearn.py", "-k", "pictures", "-s", minutes=60)]},         # the slow part of them
     # the lesson: nearly nine hours on the TPU machine, whose other processors let Stockfish value new boards meanwhile
     "lesson": {"needs": "TpuDevice", "steps": [learn("--precision", "mixed_bfloat16", "--until", 516, "--gigabytes", 72, "--workers", max(CORES - 24, 1), "--shape", "14,18,250", "--lr", 2.8e-4,

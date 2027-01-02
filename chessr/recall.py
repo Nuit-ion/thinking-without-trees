@@ -177,9 +177,11 @@ class RecallLearner:
     kinds: the short judges that learn from the same rows, side by side (KINDS). What one is not given is zero. "both*2.5": its steps are two and a half times as large as those of the others."""
 
     def __init__(self, base, imagination, judge, rules, precision: str = "float32", blocks: int = 3, kinds=("both", "forgets"), between: float = 60.0,
-                 state: float = 1.0, own: float = 0.1, decay: float = 0.01, keep=(LAST,)):
+                 state: float = 1.0, own: float = 0.1, decay: float = 0.01, keep=(LAST,), fast: bool = False, portions: int = 1):
         """judge: the whole judge's weights (imagine.save_judge). The lessons are the school's (value, between, policy), twice: what the whole judge says about the same board, and, `own` times as
-        much, what Stockfish says. state: how much it counts that what is kept is the whole judge's. keep: what is handed on from board to board."""
+        much, what Stockfish says. state: how much it counts that what is kept is the whole judge's. keep: what is handed on from board to board.
+        fast: both judges as they are written for a TPU (chessr/fastwide.py), only for wide ones that hand on their last state. portions: a device learns from its rows of a step in so many portions, one after
+        the other, and takes the step with the sum: the same step, in less memory."""
         import jax
         import jax.numpy as jnp
         from jax.scipy.special import erf
@@ -217,16 +219,38 @@ class RecallLearner:
         def total(x):
             return jax.lax.psum(x, "b") if m.n_dev > 1 else x
 
-        def judge_(whole, z, may):
-            return whole_net.stateless_call(whole, [], [z, may.astype(jnp.float32)])[0]
+        if fast:
+            from .fastwide import wide_functions
+            assert is_wide(judge) and self.keep == (LAST,)
+            dtype, by = getattr(jnp, old[0].compute_dtype), m.judge_net.get_layer("policy_head").by
+            (open_whole, say_whole), (ready, say_short) = (wide_functions([v.shape for v in x.variables], by, dtype) for x in (m.judge_net, short))
+
+        def judge_(whole, z, may, size=64):
+            """What the whole judge says about many boards."""
+            may = may.astype(jnp.float32)
+            if not fast:
+                return whole_net.stateless_call(whole, [], [z, may])[0]
+            w, n = open_whole(whole), len(z) // size * size
+
+            def some(x):
+                return dict(zip(("value", "policy", "kept"), say_whole(w, *x, state=True)))
+            parts = [jax.tree.map(lambda y: y.reshape(n, *y.shape[2:]), jax.lax.map(some, tuple(x[:n].reshape(-1, size, *x.shape[1:]) for x in (z, may))))] if n else []
+            return jax.tree.map(lambda *x: jnp.concatenate(x), *parts, *([some((z[n:], may[n:]))] if n < len(z) else []))
+
+        if not fast:
+            def ready(p):
+                """The weights of a short judge as `short_` wants them."""
+                return p
 
         def short_(p, kind, z, memory, moves, may):
-            """One half-move on. kind: what is it given?"""
+            """One half-move on. p: `ready`. kind: what is it given?"""
             *given, picture = KINDS[kind.split("*")[0]]
             if not all(given):
                 memory = memory * jnp.repeat(jnp.asarray(given, memory.dtype), u)
             if not picture:
                 z = jnp.zeros_like(z)
+            if fast:
+                return dict(zip(("value", "policy", "kept"), say_short(p, (z, memory, moves), may.astype(jnp.float32), state=True)))
             return short.stateless_call(p, [], [z, memory, moves, may.astype(jnp.float32)])[0]
 
         def allowed(fz, z):
@@ -262,7 +286,7 @@ class RecallLearner:
             """The ten boards, as in play: from what is remembered on the table along the line, every board on top of what was understood on those before. ask(pictures, memory,
             moves, allowed moves, which of the ten) -> what is said about some boards, with "kept", what is handed on. z, may: of all eleven. -> all that was said, each (n, 10, ...)."""
             n = go.shape[0]
-            z, may, row, out, last = z.reshape(n, BOARDS, *z.shape[1:]), may.reshape(n, BOARDS, -1), jnp.arange(n), [], jnp.full(n, -1)
+            z, may, row, out, last = z.reshape(n, BOARDS, *z.shape[-2:]), may.reshape(n, BOARDS, -1), jnp.arange(n), [], jnp.full(n, -1)
             for i, (a, e) in enumerate(groups):
                 k = e - a
                 r = ask(z[:, a + 1:e + 1].reshape(-1, *z.shape[2:]), several(memory, k), jnp.stack([go[:, a:e].reshape(-1), several(last, k)], 1), may[:, a + 1:e + 1].reshape(n * k, -1), slice(a, e))
@@ -308,7 +332,9 @@ class RecallLearner:
             s1, s2 = (x / (68 * count["like state"]) for x in total((f.sum((0, 1, 2)), (f * f).sum((0, 1, 2)))))
             spread = jnp.repeat((s2 - s1 ** 2).reshape(-1, w).mean(-1) + 1e-6, w)               # of each state of the whole judge that is kept, about its mean
 
-            def teach(q, kind, scale):
+            def teach(q, kind, scale, rows):
+                z, may, memory, go, which, want, sure, like, may10, at, there, true, ok, y, masks = rows
+                q = ready(q)
                 out = along(lambda z, memory, moves, may, _: short_(q, kind, z, memory, moves, may), z, may, memory, go, which)
                 v, pol = out["value"].astype(jnp.float32), jax.nn.log_softmax(out["policy"].astype(jnp.float32), -1)
                 win, lv = m.wp(v), jax.nn.log_softmax(v, -1)
@@ -316,9 +342,22 @@ class RecallLearner:
                      ((out["kept"].astype(jnp.float32) - want["kept"]) ** 2 / spread).mean((-1, -2)), -(y * lv).sum(-1), rivals(win - true, ok) ** 2, -jnp.take_along_axis(pol, at, 2)[..., 0])
                 x = {c: jnp.where(masks[c], v, 0).sum() / count[c] for c, v in zip(LESSONS, x)}
                 return scale * sum(weights[i] * x[c] for i, c in enumerate(LESSONS)), x
-            p = jax.tree.map(lambda v: jax.lax.pcast(v, ("b",), to="varying"), p) if m.n_dev > 1 else p            # or JAX would add up the devices' gradients by itself
-            both = [jax.value_and_grad(partial(teach, kind=kind, scale=scale[i]), has_aux=True)(q) for i, (q, kind) in enumerate(zip(p, self.kinds))]
-            return total(([g for _, g in both], [x for (_, x), _ in both]))
+            def own(x):
+                return jax.tree.map(lambda v: jax.lax.pcast(v, ("b",), to="varying"), x) if m.n_dev > 1 else x            # or JAX would add up the devices' gradients by itself
+            rows = z.reshape(n, BOARDS, *z.shape[1:]), may.reshape(n, BOARDS, -1), memory, go, which, want, sure, like, may10, at, there, true, ok, y, masks
+            p, both = own(p), []
+            for i, (q, kind) in enumerate(zip(p, self.kinds)):
+                f = jax.value_and_grad(partial(teach, kind=kind, scale=scale[i]), has_aux=True)
+                if portions == 1:
+                    (_, x), g = f(q, rows=rows)
+                else:
+                    def one(so_far, some):
+                        (_, x), g = f(q, rows=some)
+                        return jax.tree.map(jnp.add, so_far, (g, x)), None
+                    nothing = own(([jnp.zeros(v.shape, v.dtype) for v in q], {c: jnp.zeros((), jnp.float32) for c in LESSONS}))
+                    g, x = jax.lax.scan(one, nothing, jax.tree.map(lambda v: v.reshape(portions, n // portions, *v.shape[1:]), rows))[0]
+                both.append((g, x))
+            return total(([g for g, _ in both], [x for _, x in both]))
         taught = m.mapped(lessons, 5, 1, whole=True) if m.n_dev > 1 else lessons
 
         def length(g):
@@ -373,7 +412,7 @@ class RecallLearner:
                 return jnp.where(known, (pol > jnp.take_along_axis(pol, at, 2)).sum(-1), -1)
             win, pol = m.wp(said["value"].astype(jnp.float32)).reshape(n, BOARDS), said["policy"].astype(jnp.float32).reshape(n, BOARDS, -1)
             wins, ranks = [win], [rank(pol)]
-            for q, kind in zip(p, self.kinds * (len(p) // len(self.kinds))):
+            for q, kind in zip(map(ready, p), self.kinds * (len(p) // len(self.kinds))):
                 out = along(lambda z, memory, moves, may, _: short_(q, kind, z, memory, moves, may), z, may, memory, go, which)
                 wins.append(jnp.concatenate([win[:, :1], m.wp(out["value"].astype(jnp.float32))], 1))
                 ranks.append(rank(jnp.concatenate([pol[:, :1], out["policy"].astype(jnp.float32)], 1)))
@@ -382,7 +421,7 @@ class RecallLearner:
         def line(p, whole, fz, tokens, lots):
             """A line of LINE half-moves from every position, always one of the three moves that the whole judge likes best there, by lot (n, LINE). -> (n, LINE, 1 + kinds, 3): the win chances on the boards
             after these three, by the whole judge and by every short one, which has only remembered what it understood itself; and which of them there are."""
-            n, t = tokens.shape[0], tokens.astype(jnp.int32)
+            n, t, p = tokens.shape[0], tokens.astype(jnp.int32), [ready(q) for q in p]
             row, z = jnp.arange(n), net(fz, "encode", t)
             memory, r = start(whole, fz, t, z)
             may = allowed(fz, z)
@@ -420,7 +459,7 @@ class RecallLearner:
                 return z, r["kept"], m.wp(r["value"]), top, likely, net(fz, "check", z)[:, 0] + rules["check"], look["board"].argmax(-1).astype(jnp.int8)
             return f
         self._pictured = {"whole": pictured(lambda q, whole, z, memory, moves, may: judge_(whole, z, may)),
-                          "short": pictured(lambda q, whole, z, memory, moves, may: short_(q, self.kinds[0], z, memory, moves, may))}
+                          "short": pictured(lambda q, whole, z, memory, moves, may: short_(ready(q), self.kinds[0], z, memory, moves, may))}
         self._train, self._sums = jax.jit(train), jax.jit(m.mapped(sums, 2, 1, whole=True) if m.n_dev > 1 else sums)
         self._pull = jax.jit(lambda p, weights, fz, whole, b: length(jax.tree.map(lambda x: x.astype(jnp.float32) / 1024, taught(p, jnp.full(len(p), 1024.0, jnp.float32), weights, fz, whole, b)[0])))
         self._grade, self._line, self._pictures = m.split(grade, 3), m.split(line, 3), pictures

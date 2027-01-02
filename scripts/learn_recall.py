@@ -85,7 +85,7 @@ def learn(a):
         say("the steps that were tried: " + ", ".join(f"{r:.1e} {100 * x:+.1f}%" for r, x in rates.items()) + f"; this lesson goes on with {a.lr:.1e}")
     lib, rng = library(a), np.random.default_rng(1)
     L = RecallLearner(a.base, a.imagination, a.judge, a.rules, a.precision, blocks=a.blocks, kinds=kinds, between=a.between, state=a.state, own=a.own,
-                      keep=tuple(map(int, a.keep.split(","))))
+                      keep=tuple(map(int, a.keep.split(","))), fast=a.fast, portions=a.portions)
     devices, n = len(jax.devices()), a.rows * len(jax.devices())
     say(f"{jax.devices()}: {n} positions a step, {sum(int(np.prod(v.shape)) for v in L.short.variables) / 1e6:.2f} million weights in a short judge, "
         f"{sum(x.size for x in L.arrays) / 1e6:.2f} in the whole one")
@@ -205,6 +205,8 @@ def main():
     ap.add_argument("--kinds", default="both,forgets", help="short judges that learn side by side (chessr/recall.py, KINDS); the first one is the one in question")
     ap.add_argument("--blocks", type=int, default=3)
     ap.add_argument("--keep", default="-1", help="what is handed on from board to board: -1 the last state, 0 what it had before its first block, 1 after its first block, ...; several: --keep=-1,0")
+    ap.add_argument("--fast", action="store_true", help="both judges as they are written for a TPU (chessr/fastwide.py); only for a wide one")
+    ap.add_argument("--portions", type=int, default=1, help="a device learns from its rows of a step in so many portions, one after the other")
     ap.add_argument("--earlier", default="", help="where the tempted_*.npz of earlier lessons are, any depth below; several: a,b")
     ap.add_argument("--n-earlier", type=int, default=0, help="only so many of those files, of each folder (0: all)")
     ap.add_argument("--practice", default=str(paths.DATA / "kaggle"), help="where step 7's valued_*.npz are, any depth below; several: a,b")

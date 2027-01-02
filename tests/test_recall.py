@@ -295,6 +295,33 @@ def test_two_devices_learn_what_one_does(nets, tmp_path):
             np.testing.assert_allclose(one[k], two[k], atol=2e-4, err_msg=k)
 
 
+def test_as_written_for_a_tpu_it_learns_the_same(tmp_path):
+    """A wide judge and its short one in the fast form of chessr/fastwide.py, the rows in two portions: the same step, and the same verdicts."""
+    nets, rng = networks(tmp_path, wide=True), np.random.default_rng(21)
+    some, two, check = [rows(rng, 8) for _ in range(2)], [rows(rng, 8) for _ in range(2)], {**rows(rng, 6), "flip": np.zeros(6, bool)}
+    got = []
+    for more in ({}, {"fast": True, "portions": 2}):
+        L = learner(nets, kinds=("both", "blind"), **more)
+        missed = L.begin(some)
+        start = [np.array(v) for q in L.p for v in q]
+        log = [[{c: float(v) for c, v in x.items()} for x in L.update(L.spread(b), 3e-4)] for b in two]
+        moved = [(v, np.asarray(v) - s) for v, s in zip((v for q in L.p for v in q), start)]
+        L.p = same = L.p if not got else same                                                    # from here on with the same weights: now only the way they are used may make a difference
+        got.append((missed, log, moved, L.grade(check, 6), L.line(check["tokens"], np.zeros((6, LINE), np.float32), 6)[0]))
+    (a, x, p, g, l), (b, y, q, h, k) = got
+    assert all(a[c] == pytest.approx(b[c], rel=1e-3) for c in a) and len(x) == len(y) == 2
+    for s, t in zip(x, y):
+        for u, v in zip(s, t):
+            assert u.keys() == v.keys() and all(u[c] == pytest.approx(v[c], rel=3e-3, abs=1e-5) for c in u), (u, v)
+    apart = [np.linalg.norm(u - v) / max(np.linalg.norm(u), 1e-9) for (_, u), (_, v) in zip(p, q)]            # of how far they went; where a gradient is almost nothing rounding alone says which way Adam goes
+    print(f"the steps of the two differ by at most {max(apart):.2%}, in the middle by {np.median(apart):.2%}")
+    assert max(apart) < 0.03 and np.median(apart) < 0.01, sorted(apart)[-5:]
+    for who in g:
+        np.testing.assert_allclose(g[who]["win"], h[who]["win"], atol=1e-4)
+    print(f"along a line of {LINE} half-moves by at most {np.abs(l - k).max():.1e}")
+    np.testing.assert_allclose(l, k, atol=1e-4)
+
+
 def test_how_the_lesson_is_read():
     from learn_recall import verdict
 

@@ -37,7 +37,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     "recall-rates": ("gpu", 48, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}), "recall": ("gpu", 205, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins", ME + "recall-rates"]}), **{p: ("cpu", 120, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}) for p in ("recall-small", "recall-wide-small")},
     **{f"recall-mark{small}": (m, limit, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins-cards", ME + f"recall{small}"]}) for small, m, limit in (("", "gpu", 160), ("-small", "cpu", 120))},
     "what-to-remember": ("cpu", 235, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}), "what-to-remember-fast": ("cpu", 235, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}),
-    "tests-recall": ("cpu", 60, {"sets": [OLD], "from": [ME + "lesson"]}),
+    **{p: ("cpu", 60, {"sets": [OLD], "from": [ME + "lesson"]}) for p in ("tests-recall", "tests-recall-fast")},
     "probe": ("cpu", 90, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}),
     "teacher-small": ("cpu", 110, {"sets": [OLD, *SHARDS], "from": VALUED + [ME + x for x in ("lesson", "wins", "eight-small", "finer-0", "finer-1")]}),
     "trial-mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "trial-related", ME + "trial-plain"]}),
