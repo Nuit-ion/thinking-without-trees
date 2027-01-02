@@ -71,6 +71,52 @@ def test_a_match_plays_every_game_legally_and_once():
             assert b.is_checkmate() and g["score"] == float((not b.turn) == (chess.WHITE if g["white"] else chess.BLACK))
 
 
+def test_lockstep_plays_the_same_games_one_side_at_a_time():
+    """Two players that always answer the same: in lockstep not one game changes, every call is about one player's positions only, and fewer places are empty."""
+    try:
+        sf = str(paths.stockfish_path())
+    except FileNotFoundError:
+        pytest.skip("no Stockfish here")
+    fens = ["rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -", "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - -", "8/8/4k3/8/8/8/2p2K2/8 b - -"]
+    specs = [{"opening": i, "fen": fens[i % 4], "white": w, "nodes": 0, "uid": 2 * i + (not w)} for i in range(18) for w in (True, False)]
+    got = {}
+    for lockstep in (False, True):
+        calls, games = [], []
+
+        def pick(tokens, legal, uid):
+            live = legal[:, 0] >= 0
+            assert np.array_equal(live, uid >= 0)
+            player = ((tokens[:, 67] & 1) != (uid & 1)).astype(int)
+            calls.append((len(uid), live.sum(), set(player[live])))
+            n = np.maximum((legal >= 0).sum(1), 1)
+            return legal[np.arange(len(uid)), (tokens.astype(np.int64) @ np.arange(1, 69) + 7919 * uid + 31 * player) % n]
+        pick.by_game = True
+        st = play_match(pick, specs, sf, workers=2, group=3, max_groups=4, max_plies=60, sink=games.append, rep=True, fixed=True, lockstep=lockstep)
+        assert st["games"] == len(specs) == len({g["uid"] for g in games})
+        assert st["positions"] == sum(g["plies"] for g in games) and st["batches"] == len(calls)
+        got[lockstep] = {g["uid"]: (g["moves"], g["score"], g["reason"]) for g in games}, st["positions"] / sum(c[0] for c in calls), calls
+    assert got[True][0] == got[False][0] and len({g[0] for g in got[True][0].values()}) > 30
+    assert all(len(c[2]) <= 1 and c[0] == 6 for c in got[True][2]) and max(len(c[2]) for c in got[False][2]) == 2
+    assert got[True][1] > got[False][1]
+
+
+def test_lockstep_against_stockfish_asks_about_every_game():
+    """There is only one player then, and nobody waits."""
+    try:
+        sf = str(paths.stockfish_path())
+    except FileNotFoundError:
+        pytest.skip("no Stockfish here")
+    specs = [{"opening": 0, "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -", "white": w, "nodes": 20} for w in (True, False)] * 4
+    games, calls = [], []
+
+    def pick(tokens, legal):
+        calls.append((legal[:, 0] >= 0).sum())
+        return np.where(legal[:, 0] >= 0, legal[:, 0], 0)
+    st = play_match(pick, specs, sf, workers=2, group=2, max_plies=30, sink=games.append, lockstep=True)
+    assert st["games"] == len(specs) == len(games) and calls[0] == 4
+    assert sum(calls) == st["positions"] == sum((g["plies"] + g["white"]) // 2 for g in games)
+
+
 def test_exact_asks_about_no_empty_place():
     """On a slow machine every position costs time: with exact and groups of one, just the moves of the games are computed."""
     try:

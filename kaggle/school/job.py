@@ -47,6 +47,13 @@ def play(precision, until, wins, match, games=60, name="school", new=NEW, best=B
 SHAPES = ["--run", "school_shapes", "--network", NEW, "--second", "none", "--practice", given]
 CARDS = ["--workers", 4, "--group", 32, "--max-groups", 4]
 TINY = ["--workers", 2, "--group", 2, "--max-groups", 4, "--max-plies", 8]
+
+
+def games(cards, tiny=()):
+    """For scripts/duel_planners.py: as many positions at once as `cards` says, but all of them in step, so that every batch is one side's, and full (docs/IMAGINATION.md, "What the cards do with their time")."""
+    return ["--workers", 4, "--group", cards[3] * cards[5] // 4, "--lockstep"] if not tiny else [*tiny, "--lockstep"]
+
+
 FEW = ["--readers", 3, "--n-shards", 12, "--largest", 130, "--n-files", 24, "--gigabytes", 1.3, "--room", 3_000_000, "--ahead", 1.2e7, "--part", 400_000, "--root-share", 0, "--look", 512, "--checks", 8]
 EIGHT, FOUR = ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": f"--xla_force_host_platform_device_count={n}"}} for n in (8, 4))
 LITTLE = ["--precision", "mixed_bfloat16", "--until", 45, "--workers", 2, "--shape", "1,1,2", "--readers", 2, "--n-shards", 3, "--largest", 70, "--n-files", 2, "--room", 600_000, "--room-new", 5000,
@@ -305,21 +312,21 @@ for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170))
     for small, where, precision in (("", {"needs": "Cuda"}, "mixed_float16"), ("-small", {"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16")):
         PLANS[f"second-match{suffix}{small}"] = {**where, "steps": [step(
             "duel_planners.py", "--name", f"{short}_vs_think", "--new", by_rule(name), "--old", f"none={LATER['planner']}", "--old-think", f"{root}/configs/think.json", *way, "--precision", precision,
-            *([*TINY, "--n-openings", 4] if small else cards), minutes=110 if small else alone)]}
+            *([*games(cards, TINY), "--n-openings", 4] if small else games(cards)), minutes=110 if small else alone)]}
         # does today's planner, which has learned with the short dream, help the new way of thinking? It reads the boards of the first four moves; the others get what it gives these on average (chessr/planner.py)
         PLANS[f"second-planner{suffix}{small}"] = {**where, "steps": [step(
             "duel_planners.py", "--name", f"{short}_planner_vs_rule", "--new", f"none={LATER['planner']}", "--old", by_rule(name), "--old-thinks", *way, "--precision", precision,
-            *([*TINY, "--n-openings", 4] if small else cards), minutes=110 if small else alone)]}
+            *([*games(cards, TINY), "--n-openings", 4] if small else games(cards)), minutes=110 if small else alone)]}
         # if it does: it learns from wins while it thinks in the new way, five hours; then the same match against today's planner
         PLANS[f"second-wins{suffix}{small}"] = {**where, "steps": [
             step("train_plan_wins.py", "--config", f"{root}/configs/second_wins.json", "--run", f"{short}_wins", "--think", f"{name}.json", *DREAM, "--precision", precision,
                  *([*TINY, "--max-hours", 0.7, "--lessons", 60, "--batch", 2] if small else cards), minutes=75 if small else 315, **({} if small else {"hours_until": 5})),
             step("duel_planners.py", "--name", f"{short}_wins_vs_today", "--new", f"none={data}/runs/{short}_wins/best.npz", "--old", f"none={LATER['planner']}", "--old-thinks", *way, "--precision", precision,
-                 *([*TINY, "--n-openings", 4] if small else cards), minutes=180 if small else 535)]}
+                 *([*games(cards, TINY), "--n-openings", 4] if small else games(cards)), minutes=180 if small else 535)]}
         # and against Stockfish, a measuring stick for after that match: the 200 openings of `think-stockfish` with both colours, 3,000 and 10,000 nodes a move
         PLANS[f"second-stockfish{suffix}{small}"] = {**where, "steps": [step(
             "duel_planners.py", "--name", f"{short}_vs_stockfish", "--new", by_rule(name), "--old", by_rule(name), *way, "--precision", precision,
-            *([*TINY, "--n-openings", 2, "--sf-nodes", 100, 300] if small else ["--n-openings", 200, "--sf-nodes", 3000, 10000, *cards]), minutes=110 if small else measured)]}
+            *([*games(cards, TINY), "--n-openings", 2, "--sf-nodes", 100, 300] if small else ["--n-openings", 200, "--sf-nodes", 3000, 10000, *games(cards)]), minutes=110 if small else measured)]}
 # where the time of a dream goes: a network four times as large makes it only a tenth slower. A quarter of an hour
 PLANS["where"], PLANS["where-small"] = ({**where, "steps": [step("where_time_goes.py", "--judge", NEW, "--wide", WIDE, "--think", f"{root}/configs/second.json", "--precision", precision, *more, minutes=minutes)]}
                                         for where, precision, more, minutes in (({"needs": "Cuda"}, "mixed_float16", [], 24),
@@ -339,9 +346,9 @@ for suffix, name, cards, (mark, alone, measured) in (("-second", "second", CARDS
             "test_school.py", "--new", f"wide_more={judge}", "--today", NEW, "--planner", LATER["planner"], "--run", "more_mark" + suffix.replace("-", "_"), "--practice", given, "--plain", *goes_on, "--precision", precision,
             *(["--n", 16, "--n-held-out", 32, "--batch", 16] if small else ["--batch", 64] if cards is FEWER else []), minutes=110 if small else mark)]}
         PLANS[f"more-match{suffix}{small}"] = {**where, "steps": [step(
-            "duel_planners.py", "--name", "more_vs_step8" + suffix.replace("-", "_"), "--valuer", NEW, "--old-thinks", *way, *([*TINY, "--n-openings", 4] if small else cards), minutes=110 if small else alone)]}
+            "duel_planners.py", "--name", "more_vs_step8" + suffix.replace("-", "_"), "--valuer", NEW, "--old-thinks", *way, *([*games(cards, TINY), "--n-openings", 4] if small else games(cards)), minutes=110 if small else alone)]}
         PLANS[f"more-stockfish{suffix}{small}"] = {**where, "steps": [step(
-            "duel_planners.py", "--name", "more_vs_stockfish" + suffix.replace("-", "_"), "--valuer", judge, *way, *([*TINY, "--n-openings", 2, "--sf-nodes", 100, 300] if small else ["--n-openings", 200, "--sf-nodes", 3000, 10000, *cards]),
+            "duel_planners.py", "--name", "more_vs_stockfish" + suffix.replace("-", "_"), "--valuer", judge, *way, *([*games(cards, TINY), "--n-openings", 2, "--sf-nodes", 100, 300] if small else ["--n-openings", 200, "--sf-nodes", 3000, 10000, *games(cards)]),
             minutes=110 if small else measured)]}
 # today's network with the last layer of the copy that proposes best (PROPOSED) against today's network; both think on in the same way, no planner on either side
 PLANS["proposals-match"], PLANS["proposals-match-small"] = ({**where, "steps": [proposals_mark(minutes=0)[0], step(

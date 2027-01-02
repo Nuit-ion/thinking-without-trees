@@ -80,11 +80,14 @@ def main():
     ap.add_argument("--max-plies", type=int, default=600, help="games longer than this are drawn (short ones for a trial)")
     ap.add_argument("--fixed", action="store_true", help="always dream about max-groups at once: one batch size to compile")
     ap.add_argument("--exact", action="store_true", help="never dream about an empty place: one more batch size to compile for every number of groups")
+    ap.add_argument("--lockstep", action="store_true", help="workers x group games at once that all wait for the same side: every batch is one side's, and full; --max-groups does not count")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--group", type=int, default=32)
     ap.add_argument("--max-groups", type=int, default=1, help="groups dreamt at once; 64 boards in float32 need about 5 GB")
     ap.add_argument("--precision", default="float32")
     a = ap.parse_args()
+    if a.lockstep:
+        a.max_groups = a.workers
     kind = {"none": (0, False), "kept": (8, True)}
     arms = {n: (*kind[x.split("=", 1)[0]], x.split("=", 1)[1]) for n, x in (("new", a.new), ("old", a.old))}
     memory, notes = Memory(), {}
@@ -109,8 +112,8 @@ def main():
         assert not any(k for k, _, _ in arms.values())                # without scratchpads
         step = 8 * sides[0][0].m.n_dev
         size = -(-5 * a.group * a.max_groups // (8 * step)) * step    # each side moves in about half of the games
-        if a.sf_nodes:
-            size = -(-a.group * a.max_groups // step) * step          # the new side in all of them
+        if a.sf_nodes or a.lockstep:
+            size = -(-a.group * a.max_groups // step) * step          # one side in all of them
     else:
         assert a.same_dream or not a.rules
         L = PlanLearner(a.base, a.imagination, arms, a.precision, valuer=a.valuer, rules=a.rules, **shape)
@@ -174,12 +177,12 @@ def main():
             memory.forget(r["uid"])
         return keep
     with gzip.open(out / f"{match}.part", "wt") as f:
-        play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, a.max_plies, sink=sink_to(f), rep=True, fixed=a.fixed, exact=a.exact,
-                   report=lambda s, t: print(f"  {s['games']}/{len(specs)} games, {t:.0f}s", flush=True))
+        st = play_match(pick, specs, str(paths.stockfish_path()), a.workers, a.group, a.max_groups, a.max_plies, sink=sink_to(f), rep=True, fixed=a.fixed, exact=a.exact, lockstep=a.lockstep,
+                        report=lambda s, t: print(f"  {s['games']}/{len(specs)} games, {t:.0f}s", flush=True))
     (out / f"{match}.part").replace(out / f"{match}.jsonl.gz")
     for size, x in sorted(times.items()):
         print(f"  {len(x)} times {size} positions: {np.median(x):.2f}s, {size / np.median(x):.2f} a second; the first took {x[0]:.0f}s", flush=True)
-    print(f"{len(specs)} games in {time.time() - t:.0f}s", flush=True)
+    print(f"{len(specs)} games in {time.time() - t:.0f}s; {st['positions']:,} positions, {st['positions'] / st['batches']:.0f} at once on average", flush=True)
     if a.sf_nodes:
         from arena import show, summarize
         res = summarize(out, 4000)

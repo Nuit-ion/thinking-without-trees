@@ -43,7 +43,7 @@ class StandIn:
 
 
 @pytest.mark.parametrize("levels", [[], ["200", "2000"]])
-@pytest.mark.parametrize("own_judge", ["narrow", "wide", None, "thinks", "both think", "second thoughts"])
+@pytest.mark.parametrize("own_judge", ["narrow", "wide", None, "thinks", "both think", "second thoughts", "in step"])
 def test_a_match_from_end_to_end(tmp_path, monkeypatch, levels, own_judge):
     try:
         paths.stockfish_path()
@@ -51,7 +51,7 @@ def test_a_match_from_end_to_end(tmp_path, monkeypatch, levels, own_judge):
         pytest.skip("no Stockfish here")
     sys.path.insert(0, str(paths.ROOT / "scripts"))
     import duel_planners
-    thinks, seen, today = own_judge in ("thinks", "both think", "second thoughts"), {}, tmp_path / "today.npz"
+    thinks, seen, today = own_judge in ("thinks", "both think", "second thoughts", "in step"), {}, tmp_path / "today.npz"
     new = today if thinks else tmp_path / "new.npz"
     np.savez(today, a0=0), np.savez(new, r0=0, **({"wide": 1} if own_judge == "wide" else {}))
 
@@ -64,8 +64,9 @@ def test_a_match_from_end_to_end(tmp_path, monkeypatch, levels, own_judge):
     (tmp_path / "book.epd").write_text("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\nrnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -\n")
     monkeypatch.setattr(sys, "argv", ["duel_planners.py", "--name", "m", "--new", "none=x", "--old", "none=x", "--dream", "3,3", "--same-dream", "--valuer", str(today),
                                       "--openings", str(tmp_path / "book.epd"), "--workers", "1", "--group", "2", "--max-groups", "2", "--fixed",
-                                      *(["--think", str(paths.ROOT / ("configs/second.json" if own_judge == "second thoughts" else "configs/think.json"))] if thinks else []),
-                                      *{"both think": ["--old-thinks"], "second thoughts": ["--old-think", str(paths.ROOT / "configs/think.json")]}.get(own_judge, []),
+                                      *(["--think", str(paths.ROOT / ("configs/second.json" if own_judge in ("second thoughts", "in step") else "configs/think.json"))] if thinks else []),
+                                      *{"both think": ["--old-thinks"], "second thoughts": ["--old-think", str(paths.ROOT / "configs/think.json")],
+                                        "in step": ["--old-think", str(paths.ROOT / "configs/think.json"), "--lockstep"]}.get(own_judge, []),
                                       *(["--old-leads", "--new-judge", str(new)] if own_judge else []), *(["--sf-nodes", *levels] if levels else [])])
     duel_planners.main()
 
@@ -87,7 +88,8 @@ def test_a_match_from_end_to_end(tmp_path, monkeypatch, levels, own_judge):
                             "wide": [(["new"], str(new), True, 3, 3, False), (["old"], str(today), True, 3, 3, False)],       # a wide judge and a narrow one: a dream for each
                             "thinks": [(["new"], str(today), True, 3, 3, "chessr.thinking"), (["old"], str(today), True, 3, 3, False)],    # or one goes on and the other does not
                             "both think": [(["new", "old"], str(today), True, 3, 3, "chessr.thinking")],
-                            "second thoughts": [(["new"], str(today), True, 3, 3, "chessr.wider"), (["old"], str(today), True, 3, 3, "chessr.thinking")]}[own_judge]
+                            "second thoughts": [(["new"], str(today), True, 3, 3, "chessr.wider"), (["old"], str(today), True, 3, 3, "chessr.thinking")],
+                            "in step": [(["new"], str(today), True, 3, 3, "chessr.wider"), (["old"], str(today), True, 3, 3, "chessr.thinking")]}[own_judge]      # the same games, every batch one side's
     row = json.loads((tmp_path / "m/summary.json").read_text())["players"][f"new_vs_{'stockfish' if levels else 'old'}"]
     assert list(row["rungs"]) == (levels or ["0"]) and row["n"] == len(games)
     assert np.mean([g["score"] for g in games]) == (0.0 if levels else 0.5)      # Stockfish beats a knight to and fro, and two of them draw

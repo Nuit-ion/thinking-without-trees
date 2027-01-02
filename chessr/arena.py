@@ -123,7 +123,7 @@ def _abandon(queues):
 
 def _arrays(shm, n_groups: int, g: int):
     """tokens (n_groups, g, 68) uint8, legal ids (n_groups, g, 218) int16 with -1 padding, picks int16,
-    and the number of the game in each slot (spec "uid"), int32."""
+    and the number of the game in each slot (spec "uid"), int32, -1 where no move is asked for."""
     n = n_groups * g
     return (np.ndarray((n_groups, g), np.int32, shm.buf, 0),
             np.ndarray((n_groups, g, MAX_LEGAL), np.int16, shm.buf, 4 * n),
@@ -136,12 +136,17 @@ def shm_bytes(n_groups: int, g: int) -> int:
 
 
 def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, ask, answer, out, max_plies: int,
-            rep: bool = False):
+            rep: bool = False, lockstep: bool = False):
     try:
         shm = shared_memory.SharedMemory(name=shm_name)
         uid, legal, picks, tokens = _arrays(shm, n_groups, g)
         sf = Uci(sf_path)
-        groups = {2 * wid: [None] * g, 2 * wid + 1: [None] * g}
+        groups = {wid: [None] * g} if lockstep else {2 * wid: [None] * g, 2 * wid + 1: [None] * g}
+        side = dict.fromkeys(groups, 0)     # lockstep: whose moves are asked for in this step, the first player's (0) or the second's (1)
+
+        def asked(game, gid) -> bool:
+            """In lockstep a game between two players waits for a step that is its mover's. That happens once at most, before its first move."""
+            return not lockstep or not game.selfplay or ((game.board.turn == chess.BLACK) != bool(game.spec["uid"] & 1)) == side[gid]
 
         def sf_turn(game):
             if game.over is None and not game.models_turn():
@@ -161,14 +166,14 @@ def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, 
                         break
                     slots[i] = Game(spec, max_plies)
                     sf_turn(slots[i])
-                legal[gid, i] = -1
-                if slots[i] is not None:
+                legal[gid, i], uid[gid, i] = -1, -1
+                live |= slots[i] is not None
+                if slots[i] is not None and asked(slots[i], gid):
                     b = slots[i].board
                     ids = enc.legal_move_indices(b)
                     tokens[gid, i] = enc.encode_board(b, rep and slots[i].repeated())
                     uid[gid, i] = slots[i].spec.get("uid", -1)
                     legal[gid, i, :len(ids)] = ids
-                    live = True
             return live
 
         waiting = 0
@@ -180,9 +185,10 @@ def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, 
             gid = answer.get()
             waiting -= 1
             for i, game in enumerate(groups[gid]):
-                if game is not None:
+                if game is not None and legal[gid, i, 0] >= 0:
                     game.push(enc.index_to_move(int(picks[gid, i]), game.board.turn))
                     sf_turn(game)
+            side[gid] ^= 1
             if refill(gid):
                 ask.put(gid)
                 waiting += 1
@@ -194,13 +200,18 @@ def _worker(wid: int, shm_name: str, n_groups: int, g: int, sf_path: str, jobs, 
 
 
 def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int = 128, max_groups: int = 8,
-               max_plies: int = 600, report=None, sink=None, rep: bool = False, fixed: bool = False, exact: bool = False) -> dict:
+               max_plies: int = 600, report=None, sink=None, rep: bool = False, fixed: bool = False, exact: bool = False, lockstep: bool = False) -> dict:
     """Play every spec {"id", "fen", "white", "nodes"}. pick(tokens (n, 68), legal ids (n, 218)) ->
     move ids; it is called with n = group * (1, 2, 4 or ... max_groups); fixed: always max_groups, so that
-    nothing is compiled twice; exact: just as many as there are, for slow machines (group = 1: not one position too many). sink(result) per game."""
+    nothing is compiled twice; exact: just as many as there are, for slow machines (group = 1: not one position too many). sink(result) per game.
+    lockstep, for a player that takes seconds for a batch: workers * group games at once, half as many as otherwise, and every call is about all of them (max_groups does not count); in a match of two players
+    (nodes 0, an even "uid": the first has White) about those of one player, who has the move in all of them. So his batch is full, and there are fewer games to wait for at the end."""
     ctx = mp.get_context("spawn")
-    group = max(1, min(group, -(-len(specs) // (2 * workers))))
-    n_groups = 2 * workers
+    per = 1 if lockstep else 2                                   # groups of a worker
+    group = max(1, min(group, -(-len(specs) // (per * workers))))
+    n_groups = per * workers
+    if lockstep:
+        max_groups = workers
     shm = shared_memory.SharedMemory(create=True, size=shm_bytes(n_groups, group))
     jobs, ask, out = ctx.Queue(), ctx.Queue(), ctx.Queue()
     answers = [ctx.Queue() for _ in range(workers)]
@@ -213,7 +224,7 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
             jobs.put(s)
         jobs.put(None)
         procs = [ctx.Process(target=_worker, daemon=True, args=(
-            w, shm.name, n_groups, group, sf_path, jobs, ask, answers[w], out, max_plies, rep)) for w in range(workers)]
+            w, shm.name, n_groups, group, sf_path, jobs, ask, answers[w], out, max_plies, rep, lockstep)) for w in range(workers)]
         for p in procs:
             p.start()
 
@@ -230,12 +241,15 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
         while running:
             gids = []
             block = True
-            while len(gids) < max_groups:
+            while len(gids) < (running if lockstep else max_groups):
                 try:
-                    x = ask.get(timeout=120) if block else ask.get(timeout=max(0.001, until - time.time())) if fixed else ask.get(block=False)
+                    x = ask.get(timeout=120) if block or lockstep else ask.get(timeout=max(0.001, until - time.time())) if fixed else ask.get(block=False)
                 except Exception:           # queue.Empty
-                    if block and not any(p.is_alive() for p in procs):
-                        raise RuntimeError("all workers stopped")
+                    alive = sum(p.is_alive() for p in procs)
+                    if alive < running if lockstep else block and not alive:
+                        raise RuntimeError("a worker stopped" if lockstep else "all workers stopped")
+                    if lockstep:
+                        continue            # somebody takes long
                     break
                 if x is None:
                     running -= 1
@@ -260,7 +274,7 @@ def play_match(pick, specs: list[dict], sf_path: str, workers: int, group: int =
                 for j, gid in enumerate(gids):
                     stats["positions"] += int((legal[gid, :, 0] >= 0).sum())
                     picks[gid] = mv[j]
-                    answers[gid // 2].put(gid)
+                    answers[gid // per].put(gid)
                 stats["batches"] += 1
             drain()
             if report and time.time() - last > 30:
