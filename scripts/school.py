@@ -47,6 +47,33 @@ def say(*a):
     print(f"[{(time.time() - T0) / 60:.1f} min]", *a, flush=True)
 
 
+def in_use() -> tuple:
+    """How many GB of the machine's memory are taken, how many of them by this process, and how many there may be (0, 0, 0 where nobody can say)."""
+    try:
+        info = {k: int(v.split()[0]) / 1e6 for k, v in (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())}
+        mine = [int(line.split()[1]) / 1e6 for line in Path("/proc/self/status").read_text().splitlines() if line.startswith("VmRSS")]
+        most = info["MemTotal"]
+    except (OSError, ValueError, KeyError, IndexError):
+        return 0.0, 0.0, 0.0
+    for f in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            most = min(most, int(Path(f).read_text()) / 1e9)
+        except (OSError, ValueError):                          # not there, or "max"
+            pass
+    return info["MemTotal"] - info["MemAvailable"], sum(mine), most
+
+
+def watch(step: float = 15, every: float = 5):
+    """Says so whenever so many GB more are taken than the last time. Who takes too much is ended by the machine without a word: then this is the last trace."""
+    said = 0.0
+    while True:
+        taken, mine, most = in_use()
+        if taken > said + step:
+            say(f"memory of the machine: {taken:.0f} of {most:.0f} GB are taken, {mine:.0f} of them by the lesson itself")
+            said = taken
+        time.sleep(every)
+
+
 def lower_priority(n: int):
     if hasattr(os, "nice"):
         os.nice(n)
@@ -141,6 +168,7 @@ class Library:
             + (f", after {before / 1e9:.2f} GB in an earlier attempt" if had else "") + f"); {len(known) - len(had)} that an earlier lesson had are left out")
         if not practice or not shards and not earlier:
             sys.exit("something is missing")
+        ours = a.own_roots or float(bool(a.workers and not files))                            # a second attempt may find none of DeepMind's files left: without this nothing new would be named any more
         first, files = practice + files[:a.readers // 2] + earlier, files[a.readers // 2:]    # half the readers fetch, the others read what is here
         k = max(1, len(shards) // max(len(files), 1))                                         # a bit of everything at once, so that the lesson can begin
         for i in range(max(len(files), len(shards) // k + 1)):
@@ -151,7 +179,7 @@ class Library:
             self.jobs.put(job)
         for _ in range(a.readers):
             self.jobs.put(None)
-        self.readers = [ctx.Process(target=read, args=(self.jobs, self.made, apart, a.part, a.root_share, str(note), a.own_roots), daemon=True) for _ in range(a.readers)]
+        self.readers = [ctx.Process(target=read, args=(self.jobs, self.made, apart, a.part, a.root_share, str(note), ours), daemon=True) for _ in range(a.readers)]
         was = os.environ.get("JAX_PLATFORMS")
         os.environ["JAX_PLATFORMS"] = "cpu"                     # a reader must never reach for the devices the lesson runs on
         for p in self.readers:
@@ -294,22 +322,23 @@ def learn(a):
     per_step = devices * (shape[0] * BOARDS + shape[1] * (1 + data.KIDS) + shape[2])
     say(f"{jax.devices()}: {per_step:,} boards a step, {sum(x.size for x in L.p) / 1e6:.1f} million weights learn")
 
-    # what the devices look at besides the lesson is compiled meanwhile
+    # what the devices look at besides the lesson is compiled meanwhile, one program after the other: while six of them were compiled at once, the machine ended the second wide night twice
     look = {"grade": a.look // devices * devices, "name": 8 * a.look // devices * devices, "glance": 8 * a.look // devices * devices}
 
-    def prepare(what, *rows):
-        try:
-            L.prepare(what, *rows)
-            say(f"ready to {what}")
-        except Exception as e:
-            say(f"cannot {what}: {e!r}"[:1500])
+    def prepare(*programs):
+        for what, *rows in programs:
+            try:
+                L.prepare(what, *rows)
+                say(f"ready to {what}")
+            except Exception as e:
+                say(f"cannot {what}: {e!r}"[:1500])
     n = look["grade"]
-    last = {what: threading.Thread(target=prepare, args=(what, *rows), daemon=True) for what, rows in (("grade", (np.zeros((n, 68), np.uint8), np.zeros((n, 12), np.int16), np.zeros((n, BOARDS), np.int16))),
-                                                                                                       ("name", (np.zeros((8 * n, 68), np.uint8), np.zeros((8 * n, 235), np.uint8), np.zeros((8 * n, 2), np.float32))),
-                                                                                                       ("glance", (np.zeros((8 * n, 68), np.uint8),)))}
-    for what, thread in last.items():
-        if what == "grade" or a.workers and (what == "name" or a.glance > 1):
-            thread.start()
+    programs = [("glance", np.zeros((8 * n, 68), np.uint8))] if a.workers and a.glance > 1 else []
+    programs += [("name", np.zeros((8 * n, 68), np.uint8), np.zeros((8 * n, 235), np.uint8), np.zeros((8 * n, 2), np.float32))] if a.workers else []
+    programs += [("grade", np.zeros((n, 68), np.uint8), np.zeros((n, 12), np.int16), np.zeros((n, BOARDS), np.int16))]
+    last = threading.Thread(target=prepare, args=programs, daemon=True)
+    last.start()
+    threading.Thread(target=watch, daemon=True).start()
 
     rng, ready, over = np.random.default_rng(1), queue.Queue(8), threading.Event()
 
@@ -386,7 +415,7 @@ def learn(a):
         error; this clock does not need Python to go on running."""
         faulthandler.dump_traceback_later(60 * a.patience * times, exit=True)
 
-    # a step can be gone through in several ways that teach the same (--portions). Each is compiled in a thread of its own; the lesson begins with the first one that is
+    # a step can be gone through in several ways that teach the same (--portions). They are compiled one after the other, beside the lesson, which begins with the first one that is
     # ready, times each of the others when it is, and stays with the fastest
     ways, cannot, pace, took, filming = [int(x) for x in a.portions.split(",")], set(), {}, [], False
 
@@ -406,6 +435,33 @@ def learn(a):
                 say(f"in {k} portions it needs {made.memory_analysis().temp_size_in_bytes / 1e9:.2f} GB a device for what is calculated in between")
             except Exception as e:
                 say(f"nothing kept of the program: {e!r}"[:600])
+
+    def aside(done, patience=1):
+        """What the devices do besides the lesson: they name moves for Stockfish every now and then, and sooner if it would run out of work, and show how well the network does by now."""
+        nonlocal named, last_named, given, stockfish, checks
+        wait = time.time() - last_named
+        if "name" in L._ready and lib.roots and (done < 0.97 or len(ends) > 1) and (wait > 60 * a.name_every or wait > 120 and given - lib.valued < a.name // 4 <= sum(len(x["tokens"]) for x in lib.roots)):
+            x, s = lib.some_roots(a.name * (a.glance if "glance" in L._ready else 1)), time.time()
+            if a.glance > 1 and "glance" in L._ready:              # of so many times as many positions those it is most in doubt about: Stockfish's time is better spent there
+                d, lot, there = L.look("glance", (x["tokens"],), look["glance"])[0], np.random.default_rng((10, named)).random(len(x["tokens"])), len(x["tokens"])
+                pick = np.sort(np.argsort(-(2 * np.log(np.maximum(d, 1e-4)) - np.log(-np.log(np.clip(lot, 1e-12, 1 - 1e-12)))))[:max(there // a.glance, 1)])
+                x = {k: v[pick] for k, v in x.items()}
+                say(f"glanced at {there:,} positions, {time.time() - s:.0f}s: mean doubt {d.mean():.4f}, about the {len(pick):,} chosen ones {d[pick].mean():.4f}")
+            moves, chance = L.look("name", (x["tokens"], x["legal"], np.random.default_rng((8, named)).random((len(x["tokens"]), 2), np.float32)), look["name"])
+            keep = (chance > 0.03) & (chance < 0.97) | (np.random.default_rng((9, named)).random(len(chance)) < 0.25)    # few that are as good as decided
+            f = Path(a.folder) / f"grown_{named:03d}.npz"
+            np.savez(f.with_name("growing.npz"), tokens=x["tokens"][keep], moves=moves[keep], index=(named + 1) * 10 ** 8 + np.flatnonzero(keep))
+            os.replace(f.with_name("growing.npz"), f)
+            say(f"named the moves that tempt it in {len(keep):,} positions, {time.time() - s:.0f}s; {keep.sum():,} of them go to Stockfish")
+            named, last_named, given = named + 1, time.time(), given + int(keep.sum())
+            alive(patience)
+            if stockfish is None:
+                stockfish = subprocess.Popen([sys.executable, "-u", __file__, "value", "--folder", str(a.folder), "--workers", str(a.workers), "--nodes", str(a.nodes),
+                                              "--shard", str(a.shard), "--until", str(a.until[-1])], stdin=subprocess.DEVNULL, env={**os.environ, "SCHOOL_T0": str(T0), "JAX_PLATFORMS": "cpu"})
+        if "grade" in L._ready and not lib.wait["practice"] and done >= checks / a.checks:
+            measure(done)
+            alive(patience)
+            checks = int(done * a.checks) + 1
     alive(3 + len(ways))                                          # the first step has to be compiled, which takes longer than any other
     while True:
         try:
@@ -415,11 +471,11 @@ def learn(a):
         if isinstance(b, Exception):
             raise b
         if L.way is None:
-            for k in ways:
-                threading.Thread(target=compile, args=(k, b), daemon=True).start()
+            threading.Thread(target=lambda rows: [compile(k, rows) for k in ways], args=(b,), daemon=True).start()
             while not L.ways:
                 if len(cannot) == len(ways):
                     sys.exit("no way to take a step")
+                aside(0.0, 3 + len(ways))                         # the devices have nothing else to do yet, and Stockfish neither
                 time.sleep(1)
         trying = next((k for k in list(L.ways) if k not in pace), None)
         if trying:                                                # on its own, so that neither the loader nor other work of the devices is in the numbers
@@ -482,29 +538,7 @@ def learn(a):
             if not np.isfinite(m["value"]):
                 sys.exit("the lesson is not a number any more")
             recent, said, steps_said = [], time.time(), i
-        wait = time.time() - last_named                           # new names every now and then, and sooner if Stockfish would run out of work
-        if "name" in L._ready and lib.roots and (done < 0.97 or len(ends) > 1) and (wait > 60 * a.name_every or wait > 120 and given - lib.valued < a.name // 4 <= sum(len(x["tokens"]) for x in lib.roots)):
-            x, s = lib.some_roots(a.name * (a.glance if "glance" in L._ready else 1)), time.time()
-            if a.glance > 1 and "glance" in L._ready:              # of so many times as many positions those it is most in doubt about: Stockfish's time is better spent there
-                d, lot, there = L.look("glance", (x["tokens"],), look["glance"])[0], np.random.default_rng((10, named)).random(len(x["tokens"])), len(x["tokens"])
-                pick = np.sort(np.argsort(-(2 * np.log(np.maximum(d, 1e-4)) - np.log(-np.log(np.clip(lot, 1e-12, 1 - 1e-12)))))[:max(there // a.glance, 1)])
-                x = {k: v[pick] for k, v in x.items()}
-                say(f"glanced at {there:,} positions, {time.time() - s:.0f}s: mean doubt {d.mean():.4f}, about the {len(pick):,} chosen ones {d[pick].mean():.4f}")
-            moves, chance = L.look("name", (x["tokens"], x["legal"], np.random.default_rng((8, named)).random((len(x["tokens"]), 2), np.float32)), look["name"])
-            keep = (chance > 0.03) & (chance < 0.97) | (np.random.default_rng((9, named)).random(len(chance)) < 0.25)    # few that are as good as decided
-            f = Path(a.folder) / f"grown_{named:03d}.npz"
-            np.savez(f.with_name("growing.npz"), tokens=x["tokens"][keep], moves=moves[keep], index=(named + 1) * 10 ** 8 + np.flatnonzero(keep))
-            os.replace(f.with_name("growing.npz"), f)
-            say(f"named the moves that tempt it in {len(keep):,} positions, {time.time() - s:.0f}s; {keep.sum():,} of them go to Stockfish")
-            named, last_named, given = named + 1, time.time(), given + int(keep.sum())
-            alive()
-            if stockfish is None:
-                stockfish = subprocess.Popen([sys.executable, "-u", __file__, "value", "--folder", str(a.folder), "--workers", str(a.workers), "--nodes", str(a.nodes),
-                                              "--shard", str(a.shard), "--until", str(a.until[-1])], stdin=subprocess.DEVNULL, env={**os.environ, "SCHOOL_T0": str(T0), "JAX_PLATFORMS": "cpu"})
-        if "grade" in L._ready and not lib.wait["practice"] and done >= checks / a.checks:
-            measure(done)
-            alive()
-            checks = int(done * a.checks) + 1
+        aside(done)
         if done >= 1 and len(ends) == 1:
             break
         if done >= 1:                                             # everything is kept; if the machine is still there, the next round begins
@@ -517,7 +551,7 @@ def learn(a):
             say(f"a round is over after {i:,} steps; the next one ends {(ends[0] - T0) / 60:.0f} minutes after the job began")
     over.set()
     alive()
-    last["grade"].join(0 if checked else 600)
+    last.join(0 if checked else 600)
     if "grade" in L._ready and checked != i:
         measure(1.0)
     elif not checked:

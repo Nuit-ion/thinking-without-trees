@@ -123,8 +123,9 @@ PLANS = {
                                                         "--pool", 4, "--glance", 3, "--often", 4, "--film", "--lr", 1.5e-4, "--warmup", 2000, "--averages", "0.1,0.05", minutes=528, again=True)]},
     "wide-more-small": {**FOUR, "steps": [learn(*AGAIN, "--steps", 16, "--at-once", 2, *LITTLE, "--until", "45,80", "--shortest", 1, "--n-earlier", 3, "--name", 128, "--n-files", 1,
                                                  "--name-every", 5, "--shape", "2,2,4", "--portions", "2,1", "--calls", 3, "--pool", 4, "--glance", 3, "--often", 4, "--film", "--averages", "0.1,0.05", minutes=95, again=True)]},
+    # the steps as large as they were when the second night's average fell fastest (scripts/step_size.py: 6.7e-5 with a quarter of the boards a step, so twice that), level until four fifths of the night are over
     "wide-third": {"needs": "TpuDevice", "steps": [learn(*THIRD, "--start", MORE, "--precision", "mixed_bfloat16", "--until", 516, "--room-old", 64_000_000, "--workers", max(CORES - 64, 1), "--shape", "32,24,16",
-                                                         "--portions", "8,4,1", "--lr", 1.2e-4, "--warmup", 2000, "--averages", "0.1,0.05", minutes=528, again=True)]},
+                                                         "--film", "--lr", 1.3e-4, "--hold", 0.8, "--warmup", 2000, "--averages", "0.1,0.05", minutes=528, again=True)]},
     "wide-third-small": {**FOUR, "steps": [learn(*THIRD, *LITTLE, "--start", WIDE, "--steps", 16, "--at-once", 2, "--until", 80, "--n-earlier", 3, "--name", 128, "--name-every", 5, "--shape", "2,2,2", "--portions", "2,1",
                                                   "--calls", 3, "--own-roots", 0.02, "--averages", "0.1,0.05", "--hold", 0.5, minutes=95, again=True)]},                       # level steps at first, in case the second night asks for them
     "tests-doubt": {"env": {"JAX_PLATFORMS": "cpu"}, "steps": [step("run_tests.py", "tests/test_schoollearn.py", "tests/test_schooldata.py", "-k", "doubt or put_together or portions or grades", minutes=60)]},
@@ -435,14 +436,16 @@ def prepare(plan):
 
 
 def smaller(args, times) -> list:
-    """The same lesson with half as many rows a step, `times` times over: the usual cause of a failure is a step too big for the memory."""
+    """The same lesson with what is extra left out, and half as many rows a step `times` times over: the usual cause of a failure is a step too big for the devices' memory.
+    With times = 0 all rows stay: when the machine itself has ended the lesson, its own memory was full, and for that the rows hardly count."""
     def last(name):
         return str(args[len(args) - args[::-1].index(name)])
     shape = [int(x) and max(1, int(x) // 2 ** times) for x in last("--shape").split(",")]
     more = ["--shape", ",".join(map(str, shape))] + (["--lr", f"{float(last('--lr')) * 0.5 ** (times / 2):.2e}"] if "--lr" in args else [])
     if "--portions" in args:                                                # they have to divide the rows
         ways = dict.fromkeys(max(1, int(x) // 2 ** times) for x in last("--portions").split(","))
-        more += ["--portions", ",".join(str(k) for k in ways if all(x % k == 0 for x in shape)) or "1"]
+        more += ["--portions", ",".join(str(k) for k in ways if all(x % k == 0 for x in shape)) if times else "1"]
+        more[-1] = more[-1] or "1"
     if "--pool" in args:                                                    # what is new is the first suspect: without it, and every new row once
         more += ["--pool", "1", "--glance", "1", "--often", "1"]
     return more
@@ -467,15 +470,16 @@ def run(s, env, more=()):
 def main():
     plan = PLANS[sys.argv[1]]
     env, brought = prepare(plan)
-    bad, alone = 0, [] if "STOCKFISH" in env else ["--workers", 0]
+    bad, halved, alone = 0, 0, [] if "STOCKFISH" in env else ["--workers", 0]
     for s in plan["steps"]:
         rc = run(s, env, alone if s["script"] == "school.py" else [])
         while rc and s.get("again") and s["minutes"] - (time.time() - T0) / 60 > 45 and bad < 3:           # something went wrong: go on from the last weights
             bad += 1
+            halved += rc != -9 or bad > 1                                   # -9: ended from outside. Then it gets one more try with all its rows
             mine = f"{data}/runs/{s['args'][s['args'].index('--run') + 1] if '--run' in s['args'] else 'school'}"
             last = [f for f in (f"{mine}/last.npz", f"{mine}/school.npz") if os.path.exists(f)]
             time.sleep(20)
-            rc = run(s, env, [*alone, *smaller(s["args"], bad), *(["--start", last[0]] if last else [])])
+            rc = run(s, env, [*alone, *smaller(s["args"], halved), *(["--start", last[0]] if last else [])])
         bad += bool(rc)
     for f, t in brought.items():                                            # only what this job made goes out
         if os.path.exists(f) and os.stat(f).st_mtime_ns == t:
