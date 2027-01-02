@@ -2444,6 +2444,7 @@ program that speaks the chess programs' usual language (UCI) can take it. Who ha
 | DeepMind's | 9 million | 26 billion | 0.0577 | 0.0612 | 1.24 |
 | our wide one after its first night | 36 million | 1.8 billion | 0.0556 | 0.0598 | 1.08 |
 | our wide one after its second night | 36 million | 2.3 billion | 0.0551 | **0.0591** | 1.05 |
+| DeepMind's, 1,024 wide with 8 blocks (19:21) | 136 million | 26 billion | 0.0465 | **0.0504** | 0.94 |
 | *Stockfish 19 told to look at one board (it looks at about 50 before it stops)* | | | 0.0860 | 0.0902 | 1.87 |
 | *Stockfish 19 with 1,000 nodes* | | | 0.0469 | 0.0518 | 1.13 |
 
@@ -2488,3 +2489,10 @@ So they say what size alone brings, and since they learned from Stockfish's valu
 
 *The author said yes to both* (18:52). *Which of our numbers counts* (19:25, written before any foreign number has been read): in all these rules "ours after the second night" is 0.0591 and "step 8's" is 0.0630, on the picture, because that is what the player reads, and by 1,000,000 nodes. So "10% less wrong" means at most 0.0532, "less than 5%"
 more than 0.0561, a teacher at most 0.0502, and for the 256-wide one at most 0.0567. The foreign networks read the real board; ours would stand at 0.0599 there.
+
+**DeepMind's 136M has taken it** (19:21).
+
+- *It sees more than ours, and by a good deal:* 14.7% less wrong than our wide network after its second night [11.4, 18.0], 17.7% less than DeepMind's own 9M [14.0, 21.4]. So there is much more to be seen at one look than any of our networks sees.
+- *Our width has some room, not much.* The middle between the 9M and the 136M, which stands in for a used-up network 512 wide, is 0.0555: 6.0% less wrong than ours [3.1, 8.9]. That is between the two lines of the rule, and the line of 10% is out of reach. (The middle itself is an assumption, and this interval knows nothing of that.)
+- *As a teacher it misses the line by a hair:* 14.7% where 15% was asked for. The line stays where it was drawn; the 270M and Leela's are still at work.
+- *Ours has next to nothing to tell it.* Their mistakes are alike to 78%, and the plain average of the two is 2.5% worse than the 136M alone [0.6, 4.6]. By arithmetic, ours with a sixth of the say would take off 0.7%.
