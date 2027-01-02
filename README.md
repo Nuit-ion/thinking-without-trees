@@ -40,6 +40,7 @@ scripts/
   exam.py               what does a network see at one look? For ours and for any program that speaks UCI (docs/IMAGINATION.md, "Who sees better?")
   leela.py              the same exam for the public networks of the Leela project, on a machine of Kaggle's
   deepmind.py           the same exam for DeepMind's networks, without their program
+  how_fast.py           how fast does the player think on the graphics cards, and the same moves with either way of keeping its books?
   run_tests.py          the tests on another machine, where there is room for the networks
 configs/                smoke.json (CPU test), baseline_10m.json (the real baseline)
 tests/                  pytest suite (encoding, labels, model save/load, Elo)

@@ -51,6 +51,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{p: ("cpu", 110, WAITING) for p in ("wide-small", "wide-small-again")},
     **{p: ("cpu", 110, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins", ME + "wins-cards"]}) for p in ("tests", "tests-dreams", "tests-pictures", "tests-uneven", "tests-eight", "tests-doubt")},
     **{p: (m, limit, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wins"]}) for p, m, limit in (("where", "gpu", 28), ("where-small", "cpu", 65), ("kernels", "gpu", 24), ("kernels-small", "cpu", 65))},
+    **{p: (m, limit, {"sets": [OLD], "from": [f"{OLD}-tpu", ME + "lesson", ME + "wide-more"]}) for p, m, limit in (("how-fast", "gpu", 44), ("how-fast-small", "cpu", 65))},
     "wide-more": ("tpu", 535, MORE),
     "wide-more-small": ("cpu", 110, MORE),
     "wide-third": ("tpu", 535, {**MORE, "from": [*MORE["from"], ME + "wide-more"]}),

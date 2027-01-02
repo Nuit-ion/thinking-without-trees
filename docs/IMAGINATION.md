@@ -2420,6 +2420,17 @@ interval above 0, it plays 1,000 games against it.
 store, with room for 56, 90 or 130 thoughts for each of them on average; who has much to decide takes more of it, who has little takes less. How many thoughts a position gets is spread widely (the spread is as large as the average), but over 32 positions room for 2.2 times the average is practically never used up, and if it is, this batch
 stops thinking a little early. Without a memory the player does exactly what it did before (`tests/test_wider.py`).
 
+### The bookkeeping (2027-01-02, a change that must not change a single move; the plan, written before it has run on the cards)
+
+**What was found.** In its games against Stockfish the new player took 6.8 seconds for 64 positions of 352 boards, 301 microseconds a board on two T4. A picture costs 175 (above). Replayed from the recordings, 88% of the places in its steps are taken, so that is 199. The other hundred, a third of the time, goes into working out again after every
+step what all boards are worth and where to think next. That was written for short dreams: one group of four thoughts after the other, from the last to the first, 61 groups with room for 240 thoughts. Each is a handful of tiny jobs for the card, and starting a job takes it longer than doing it. It also takes nine minutes to compile, in every job.
+
+**The change.** The lines of these dreams are short: 2.3 levels on average, never more than ten in 5,000 positions. So now all thoughts of one level are worked out at once, from the ends of the lines to their beginnings (`by_levels` in `chessr/wider.py`), and what a board counts for its candidate comes from following its line upwards, twice as
+far with every step. The old way stays: the recordings are still replayed with it, and the new one is tested against it, in a made-up game and on random trees with more than ten levels: the same numbers but for the last digits, and the same wishes. Compiling the loop takes three seconds instead of a minute or more on the laptop, however long the dream.
+
+**How it will be read** (`scripts/how_fast.py`, plan `how-fast`, half an hour on the cards: 256 positions, both ways, and a few numbers of positions and thoughts at once). It goes into all matches from now on if it plays the same moves, at least 99 of 100 in the same batches, and is at least a fifth faster, as was asked for before. By arithmetic it should
+be a quarter: 5.1 seconds instead of 6.8. Not for a shorter wait: the free hours are what there is too little of, and the wide network's mark, its match and its games against Stockfish are all still to come.
+
 ### Who sees better? (2027-01-02, an exam, nothing is trained; the plan, written before Leela's numbers are there)
 
 **Why.** If some fifty hours on one large card come our way, what should they teach: the wide network more of the same, or a larger one? That depends on how much a network of its size can still learn. Nobody can tell from our own nights alone, but there are public networks that have learned for very much longer.
@@ -2430,14 +2441,16 @@ program that speaks the chess programs' usual language (UCI) can take it. Who ha
 | one look at the board after each move | weights | has learned from | error between the moves, by 60,000 nodes | by 1,000,000 nodes | gives away, by 1,000,000 |
 |---|---|---|---|---|---|
 | step 8's network | 9.6 million | 1.2 billion boards | 0.0596 | 0.0630 | 1.31 |
-| DeepMind's | 9 million | 41 billion | 0.0577 | 0.0612 | 1.24 |
+| DeepMind's | 9 million | 26 billion | 0.0577 | 0.0612 | 1.24 |
 | our wide one after its first night | 36 million | 1.8 billion | 0.0556 | 0.0598 | 1.08 |
 | our wide one after its second night | 36 million | 2.3 billion | 0.0551 | **0.0591** | 1.05 |
 | *Stockfish 19 told to look at one board (it looks at about 50 before it stops)* | | | 0.0860 | 0.0902 | 1.87 |
 | *Stockfish 19 with 1,000 nodes* | | | 0.0469 | 0.0518 | 1.13 |
 
-- *A network with nine million weights is probably nearly used up.* DeepMind's saw 34 times as many boards as ours, five doublings, and is 3% less wrong. By our own rule of thumb (4 to 5% for every doubling) it should have been a fifth. (Theirs was another lesson, every move of human games instead of the tempting ones, so this is a hint and
+- *A network with nine million weights is probably nearly used up.* DeepMind's saw 22 times as many boards as ours, four and a half doublings, and is 3% less wrong. By our own rule of thumb (4 to 5% for every doubling) it should have been nearly a fifth. (Theirs was another lesson, every move of human games instead of the tempting ones, so this is a hint and
   no proof.)
+- *Correction (19:25):* so far these notes have said 41 billion boards for DeepMind's networks. That is where their paper's lesson ended, after 10 million steps of 4,096 boards ([Ruoss and others 2024](https://arxiv.org/abs/2402.04494), appendix A). The networks they have published are loaded
+  [from step 6,400,000](https://github.com/google-deepmind/searchless_chess/blob/main/src/engines/constants.py), all three: about 26 billion boards.
 - *Two eyes from different schools are not worth their price.* The mistakes of DeepMind's network and of our wide one are alike to 84%. Their average is 2.2% less wrong than the wide one alone [0.3, 4.1], for the work of a second network. Most of what one of them does not see at one look the other does not see either:
   87% of the wide one's squared error they have in common.
 - *The finer ruler (added at 18:45) makes everybody look worse, and I had that the wrong way round.* I had expected that the ruler's own error had been counted against the networks, nearly a fifth of it. The two rulers do differ by as much as expected, 0.024 between the moves of a position. But what Stockfish finds when it looks 17 times as long is

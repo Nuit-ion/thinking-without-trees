@@ -200,9 +200,64 @@ def settle(m: Mind, rule: Rule, xp=np) -> Settled:
     return Settled(last, xp.where(xp.isnan(m.v), 0, weight), who, inner, ours[..., :3], xp.stack([others >= 0, more >= 0], -1), begun)
 
 
-def in_the_end(m: Mind, s: Settled, rule: Rule, xp=np) -> Settled:
+def by_levels(m: Mind, rule: Rule) -> Settled:
+    """`settle` inside the player: not one group of thoughts after the other, but all thoughts of a level at once, from the ends of the lines to where they begin. To a card, starting a small piece of work costs more
+    than doing it, and a dream of 240 thoughts has 61 groups but hardly ever more than ten levels. The same numbers but for the last digits, and far less to compile."""
+    import jax
+    import jax.numpy as jnp
+    assert not rule.counts
+    (n, T), B = m.at.shape, m.v.shape[1]
+    K, row = B - NINE * T, jnp.arange(n)[:, None]
+    there, at, every = m.at >= 0, jnp.maximum(m.at, 0), jnp.broadcast_to(jnp.arange(T), (n, T))
+    starts = jnp.full((n, B, 3), -1).at[row, jnp.where(there, m.at, B), m.way].set(every, mode="drop")                 # board, way -> the thought; B: no such board
+    first, others, more = (jnp.where(there, starts[row, at, k], -1) for k in range(3))
+    leads = there & (m.way == 0)
+
+    def further(s):
+        """How many thoughts came before each one on its line, twice as many steps at a time."""
+        level, up = s
+        k = jnp.maximum(up, 0)
+        return level + jnp.where(up >= 0, level[row, k], 0), jnp.where(up >= 0, up[row, k], -1)
+    before = jnp.where(there & (m.at >= K), (at - K) // NINE, -1)
+    level, _ = jax.lax.while_loop(lambda s: (s[1] >= 0).any(), further, ((before >= 0).astype(before.dtype), before))
+
+    def nine(j):
+        """The last boards of the thoughts j (n, T), B: no such thought -> (n, T, 3, 3)"""
+        return jnp.where((j >= 0)[..., None], K + NINE * j[..., None] + jnp.arange(NINE), B).reshape(n, T, 3, 3)
+    a, b, c = nine(every), nine(others), nine(more)
+    six = jnp.concatenate([jnp.concatenate([a, c], -1), jnp.concatenate([b, jnp.full_like(b, B)], -1)], -2)             # behind each thought that leads: of their six replies our six answers each
+
+    def with_others(x):
+        """Of their first three replies, and of the next three (NaN: nobody has asked for them)."""
+        return jnp.concatenate([x, jnp.where((others >= 0).reshape(n, T, *[1] * (x.ndim - 2)), x[row, jnp.maximum(others, 0)], jnp.nan)], 2)
+    q, v1, d1, p, v, d = (*map(with_others, (m.q, m.v1, m.d1)), *(x[row, at] for x in (m.p, m.v, m.d)))
+
+    def think(last, off):
+        w, dw = (x.at[row[..., None, None], six].get(mode="fill", fill_value=jnp.nan) for x in (last, off))
+        e, de, k2 = merge(w, dw, q, 1, rule, jnp)
+        w, dw, more2 = with_own(e, de, v1, d1, rule, jnp)
+        e, de, k1 = merge(w, dw, p, -1, rule, jnp)
+        return *with_own(e, de, v, d, rule, jnp), k1 * more2, k2
+
+    def one_up(s):
+        k, last, off = s
+        w, dw, *_ = think(last, off)
+        here = jnp.where(leads & (level == k), at, B)
+        return k - 1, last.at[row, here].set(w.astype(last.dtype), mode="drop"), off.at[row, here].set(dw.astype(off.dtype), mode="drop")
+    _, last, off = jax.lax.while_loop(lambda s: s[0] >= 0, one_up, (jnp.where(leads, level, -1).max(), m.v, m.d))
+    _, _, more1, k1, k2 = think(last, off)                                                             # everything behind every board is settled now: what counts how much?
+    share, way = (more1[..., None, None] * k1[..., None] * k2)[row, jnp.maximum(first, 0)], m.way[..., None, None]
+    share = jnp.where(way == 0, share[..., :3, :3], jnp.where(way == 1, share[..., 3:, :3], share[..., :3, 3:]))        # a last board's part of the board where its thought starts
+    weight = jnp.concatenate([jnp.ones((n, K), m.v.dtype), jnp.where((first >= 0)[..., None, None], share, 0).reshape(n, -1)], 1)
+    who = jnp.concatenate([jnp.broadcast_to(jnp.arange(K), (n, K)), jnp.repeat(at, NINE, 1)], 1)
+    weight, who = jax.lax.while_loop(lambda s: (s[1] >= K).any(), lambda s: (s[0] * s[0][row, s[1]], s[1][row, s[1]]), (weight, who))
+    inner = jnp.where(leads, weight[row, at] * more1, 0)
+    return Settled(last, jnp.where(jnp.isnan(m.v), 0, weight), who, inner, (inner[..., None] * k1)[..., :3], jnp.stack([others >= 0, more >= 0], -1), starts[..., 0] >= 0)
+
+
+def in_the_end(m: Mind, s: Settled, rule: Rule, settled=settle) -> Settled:
     """How things stand when the thinking is over. s: how they stood while it went on."""
-    return settle(m, rule.last_word(), xp) if rule.end else s
+    return settled(m, rule.last_word()) if rule.end else s
 
 
 def score(s: Settled, logp, rule: Rule, xp=np):
@@ -262,8 +317,13 @@ def wishes(m: Mind, s: Settled, logp, rule: Rule, xp=np, can=None):
     if can is not None:
         g = [xp.where(c, x, 0) for c, x in zip(can, g)]
     g, (T, B) = xp.concatenate(g, 1), (m.at.shape[1], m.v.shape[1])
-    order = xp.argsort(-g, 1)[:, :rule.each]
-    some, row = xp.take_along_axis(g, order, 1) > rule.enough, xp.arange(len(g))[:, None]
+    if xp is np:
+        order = xp.argsort(-g, 1)[:, :rule.each]
+        best = xp.take_along_axis(g, order, 1)
+    else:                                                                                              # sorting all of them takes a card many small steps
+        import jax
+        best, order = jax.lax.top_k(g, rule.each)
+    some, row = best > rule.enough, xp.arange(len(g))[:, None]
     way = xp.where(order < B, 0, xp.where(order < B + T, 1, 2))
     at = xp.where(order < B, order, m.at[row, xp.maximum(order - B, 0) % T])
     return xp.where(some, at, -1), xp.where(some, way, 0), g.max(1)
@@ -279,7 +339,7 @@ def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
     import jax.numpy as jnp
     assert not rule.aside and not rule.counts                                                                                       # only tried out on records so far
     if not rounds:
-        return settle(dream, rule.last_word(), jnp), dream
+        return by_levels(dream, rule.last_word()), dream
     n, G = logp.shape[0], rule.each
     if rule.enough > 1e-6 or rule.store:
         return share_out(dream, logp, z, moves, see, rule, rounds, max(G, round(WIDTH * n)))
@@ -289,7 +349,7 @@ def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
 
     def once(state, r):
         m, z, moves = state
-        at, way = pick(m, settle(m, rule, jnp), logp, rule, jnp)
+        at, way = pick(m, by_levels(m, rule), logp, rule, jnp)
         here = jax.tree.map(lambda x: x[row, jnp.maximum(at, 0)].reshape(n * G, *x.shape[2:]), (z, moves, m.p))
         z2, m2, p2, v2, d2, q, v1, d1, *six = _think(*here[:2], jnp.where((at >= 0).reshape(-1, 1), here[2], jnp.nan), way.reshape(-1), see, (6 if rule.glance else 3) * G, 9 * G, glance=rule.glance)
         if rule.glance:
@@ -301,7 +361,7 @@ def go_on(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int):
         m = Mind(put(m.v, v2, NINE), put(m.d, d2, NINE), put(m.p, p2, NINE), put(m.at, at, 1), put(m.way, way, 1), put(m.v1, v1, 1), put(m.d1, d1, 1), put(m.q, q, 1))
         return (m, jax.tree.map(lambda x, y: put(x, y, NINE), z, z2), put(moves, m2, NINE)), None
     (m, _, _), _ = jax.lax.scan(once, start, jnp.arange(rounds))
-    return settle(m, rule.last_word(), jnp), m
+    return by_levels(m, rule.last_word()), m
 
 
 def _room(dream: Mind, z, moves, logp, T: int):
@@ -362,7 +422,7 @@ def share_out(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int, width: 
     assert width >= G
 
     def wish(m, turn, used):
-        s = settle(m, rule, jnp)
+        s = by_levels(m, rule)
         at, way, gain = wishes(m, s, logp, rule, jnp)
         return s, jnp.where((turn < rounds)[:, None] & (used + width <= places), at, -1), way, gain
 
@@ -397,7 +457,7 @@ def share_out(dream: Mind, logp, z, moves, see, rule: Rule, rounds: int, width: 
     where = jnp.zeros((n, rounds * G), jnp.int32) + nobody[:, None]
     start = (whole, z, moves, where, nobody[0]), nobody, wish(whole, nobody, nobody[0])
     (m, *_), _, (s, *_) = jax.lax.while_loop(lambda state: (state[2][1] >= 0).any(), lap, start)
-    return in_the_end(m, s, rule, jnp), m
+    return in_the_end(m, s, rule, by_levels), m
 
 
 # ------------------------------------------------------------------ trying rules on recorded dreams

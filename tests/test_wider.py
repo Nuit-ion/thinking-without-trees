@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from chessr import thinking
-from chessr.wider import DREAM, NINE, Glanced, Mind, Record, Rule, choice, gains, go_on, in_the_end, loops, packed, pick, score, settle, share_out, unpacked
+from chessr.wider import DREAM, NINE, Glanced, Mind, Record, Rule, by_levels, choice, gains, go_on, in_the_end, loops, packed, pick, score, settle, share_out, unpacked, wishes
 from chessr.wider import thinking as while_it_pays
 
 N = 24
@@ -178,6 +178,67 @@ def test_weights_foretell_what_a_change_does(rule):
                     if (j, r) in mine and mine[j, r].kids:
                         change(mine[j, r], "bump", (s.answers[i, j, r], m.at[i, j]))
     assert told > 20 * N
+
+
+def grown(rng, K, rounds, each, n=N) -> Mind:
+    """Random numbers on random trees with long lines: a thought mostly goes on from one of the newest boards, now and then it comes back to a board where one has started, in either way, or there is none."""
+    T = DREAM + rounds * each
+    at, way = np.full((n, T), -1), np.zeros((n, T), int)
+    for i in range(n):
+        at[i, :min(K, DREAM)], free, leads, back = np.arange(min(K, DREAM)), [*range(K + NINE * DREAM)][min(K, DREAM):], [*range(min(K, DREAM))], set()
+        for r in range(rounds):
+            new = []
+            for j in range(DREAM + r * each, DREAM + (r + 1) * each):
+                if (x := rng.random()) < 0.1:
+                    continue
+                b, w = (free[-1 - min(int(rng.exponential(8)), len(free) - 1)], 0) if x < 0.7 else (leads[-1 - min(int(rng.exponential(6)), len(leads) - 1)], int(rng.integers(1, 3)))
+                if (b, w) in back or b in [y for y, v in new if v == 0 == w]:
+                    continue
+                at[i, j], way[i, j] = b, w
+                new.append((b, w))
+                back.add((b, w))
+            free = [b for b in free if (b, 0) not in back] + [K + NINE * j + k for j in range(DREAM + r * each, DREAM + (r + 1) * each) if at[i, j] >= 0 for k in range(NINE)]
+            leads += [b for b, w in new if w == 0]
+    B, there = K + NINE * T, np.repeat(at >= 0, NINE, 1)
+    there = np.concatenate([np.ones((n, K), bool), there], 1) & (rng.random((n, B)) < 0.95) | np.stack([np.isin(np.arange(B), y[y >= 0]) for y in at])        # some boards are missing, but not where a thought starts
+
+    def logs(*s):
+        p = -np.sort(rng.exponential(2.0, (*s, 6)), -1)
+        return np.where(np.arange(6) < rng.integers(1, 9, s)[..., None], p, np.nan)
+    mine = (at >= 0)[..., None] & (rng.random((n, T, 3)) < 0.95)
+    return Mind(np.where(there, rng.random((n, B)), np.nan), np.where(there, rng.uniform(0.02, 0.2, (n, B)), np.nan), np.where(there[..., None], logs(n, B), np.nan), at, way,
+                np.where(mine, rng.random((n, T, 3)), np.nan), np.where(mine, rng.uniform(0.02, 0.2, (n, T, 3)), np.nan), np.where(mine[..., None], logs(n, T, 3), np.nan))
+
+
+@pytest.mark.parametrize("rule", RULES)
+@pytest.mark.parametrize("K, rounds", [(4, 0), (4, 5), (8, 12), (8, -24)])
+def test_level_by_level_is_the_same(rule, K, rounds):
+    """What the player does on a card, all thoughts of a level at once, says what one group of thoughts after the other says: every number, and where to think next. In the made-up game, and on random trees with long
+    lines (rounds below 0)."""
+    jnp = pytest.importorskip("jax.numpy")
+    if rounds < 0:
+        m, logp = grown(rng := np.random.default_rng(5), K, -rounds, rule.each), -np.sort(np.random.default_rng(6).exponential(2, (N, K)), 1).astype(np.float32)
+        assert (m.way == 1).sum() > N and (m.way == 2).sum() > N
+    else:
+        g, _, _, _, m = thought(rule, rounds, K=K, room=80)
+        logp = g.logp
+    want, here = settle(m, rule), Mind(*(jnp.asarray(x, jnp.int32 if x.dtype == int else jnp.float32) for x in m))
+    got, old = by_levels(here, rule), settle(here, rule, jnp)
+    for name, a, b, c in zip(want._fields, want, got, old):
+        if name == "who":                                                                             # of boards that are there
+            a, b, c = (np.where(np.isfinite(m.v), x, -1) for x in (a, b, c))
+        if a.dtype in (bool, int, np.int32):
+            np.testing.assert_array_equal(a, b, name)
+        else:
+            far = [np.nanmax(np.abs(a - np.asarray(x)), initial=0) for x in (b, c)]
+            np.testing.assert_array_equal(np.isnan(a), np.isnan(b), name)
+            assert far[0] < max(2 * far[1], 2e-6), (name, far)                                        # no further from the truth than the long way in half the digits
+    level = np.zeros(m.at.shape, int)
+    for j in range(m.at.shape[1]):
+        level[:, j] = np.where(m.at[:, j] >= K, 1 + level[np.arange(N), np.maximum(m.at[:, j] - K, 0) // NINE], 0)
+    assert level.max() >= {0: 0, 5: 1, 12: 2, -24: 5 if rule.each == 1 else 10}[rounds]
+    for a, b in zip(wishes(here, got, jnp.asarray(logp), rule, jnp), wishes(here, old, jnp.asarray(logp), rule, jnp)):
+        np.testing.assert_allclose(a, b, atol=1e-6)
 
 
 def test_without_second_thoughts_it_thinks_as_before():

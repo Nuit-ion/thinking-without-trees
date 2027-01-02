@@ -377,6 +377,12 @@ for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170))
 PLANS["where"], PLANS["where-small"] = ({**where, "steps": [step("where_time_goes.py", "--judge", NEW, "--wide", WIDE, "--think", f"{root}/configs/second.json", "--precision", precision, *more, minutes=minutes)]}
                                         for where, precision, more, minutes in (({"needs": "Cuda"}, "mixed_float16", [], 24),
                                                                                 ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", ["--n", 4, "--boards", "8", "--times", 1], 60)))
+# how fast the player thinks with the bookkeeping done level by level, and whether it plays the same moves as with the old one; half an hour, a third of it for compiling the old one
+PLANS["how-fast"], PLANS["how-fast-small"] = ({**where, "steps": [step("how_fast.py", "--judge", judge, "--think", f"{root}/configs/second_many.json", "--precision", precision, "--ways", ways, *more, minutes=minutes)
+                                                                  for judge, ways, minutes in those]}
+                                              for where, precision, more, those in (({"needs": "Cuda"}, "mixed_float16", ["--until", 25], ((NEW, "64:0.5,64:0.375,128:0.25,128:0.5,64:0.5:before", 29), (MORE, "64:0.5,64:0.375,128:0.25", 41))),
+                                                                                    ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", ["--n", 4],
+                                                                                     ((NEW, "4:0.5,2:1", 40), (MORE, "4:0.5", 60)))))
 # the same once more, kernel by kernel: what takes the time inside the judge? Ten minutes
 PLANS["kernels"], PLANS["kernels-small"] = ({**where, "steps": [step("where_time_goes.py", "--judge", NEW, "--wide", WIDE, "--think", f"{root}/configs/second.json", "--precision", precision, "--kernels", *more, minutes=minutes)]}
                                             for where, precision, more, minutes in (({"needs": "Cuda"}, "mixed_float16", [], 20),
