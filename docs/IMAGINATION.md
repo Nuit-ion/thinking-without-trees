@@ -2445,6 +2445,7 @@ program that speaks the chess programs' usual language (UCI) can take it. Who ha
 | our wide one after its first night | 36 million | 1.8 billion | 0.0556 | 0.0598 | 1.08 |
 | our wide one after its second night | 36 million | 2.3 billion | 0.0551 | **0.0591** | 1.05 |
 | DeepMind's, 1,024 wide with 8 blocks (19:21) | 136 million | 26 billion | 0.0465 | **0.0504** | 0.94 |
+| DeepMind's, 1,024 wide with 16 blocks (19:42) | 270 million | 26 billion | 0.0435 | **0.0471** | 0.82 |
 | *Stockfish 19 told to look at one board (it looks at about 50 before it stops)* | | | 0.0860 | 0.0902 | 1.87 |
 | *Stockfish 19 with 1,000 nodes* | | | 0.0469 | 0.0518 | 1.13 |
 
@@ -2496,3 +2497,10 @@ more than 0.0561, a teacher at most 0.0502, and for the 256-wide one at most 0.0
 - *Our width has some room, not much.* The middle between the 9M and the 136M, which stands in for a used-up network 512 wide, is 0.0555: 6.0% less wrong than ours [3.1, 8.9]. That is between the two lines of the rule, and the line of 10% is out of reach. (The middle itself is an assumption, and this interval knows nothing of that.)
 - *As a teacher it misses the line by a hair:* 14.7% where 15% was asked for. The line stays where it was drawn; the 270M and Leela's are still at work.
 - *Ours has next to nothing to tell it.* Their mistakes are alike to 78%, and the plain average of the two is 2.5% worse than the 136M alone [0.6, 4.6]. By arithmetic, ours with a sixth of the say would take off 0.7%.
+
+**And the 270M** (19:42).
+
+- *It passes as a teacher:* 20.3% less wrong than ours [17.0, 23.5], where 15% was asked for. So by the rule a network of ours gets a trial with it, side by side with today's lesson. Whether ours may learn from a foreign network at all is for the author to say first.
+- *One look of it is better than Stockfish with 1,000 nodes* at telling the moves of a position apart: 9.1% less wrong [3.5, 14.6], and the move that looks best to it gives away 0.82 instead of 1.13 [0.12, 0.50 less]. So much can be seen without calculating anything. (That is not playing strength: the exam gives the moves, and Stockfish with 1,000 nodes spends them on one board here.)
+- *More blocks pay at least as well as more width.* Twice as deep, for twice the work: 6.5% less wrong [3.3, 9.5]. Four times as wide, for sixteen times the work: 17.7%, which is 4.7% for every doubling of the work [3.7, 5.9]. The difference between the two is not certain [−1.8, 5.1]. But more blocks are also the
+  easier way to grow: new ones that add nothing at first leave everything as it was, and for the player a board costs twice as much with twice as many, four times as much with twice the width.
