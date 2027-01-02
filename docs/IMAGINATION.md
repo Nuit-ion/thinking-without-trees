@@ -2102,6 +2102,20 @@ That compares with the glance alone, at as many boards. The best of the seven on
 **Both together** (added the same evening, still before any number). If the glance passes, the strongest way of thinking there is would be the long one with the glance, and a match each for the two would cost a week's hours. So the two together get a mark of their own on Saturday (`configs/second_both.json`, plan `second-mark-both`;
 without a pass it does not run). Nothing is fitted for it. It counts as a long one: of the two long ones the one that gives away less is asked, and it goes into the match only if it gives away at least 0.03 less than the best short one on the same positions, the whole interval above 0 (`scripts/choose_rule.py`).
 
+**What came of it** (2027-01-02; the first half of the positions, 5,319 of 450 openings, eight hours on a free processor). *Missed: the player gets worse. The plain three stay.*
+
+| a thought goes on with | boards a move | gives away per 100 moves | less than the likeliest three |
+|---|---|---|---|
+| their three likeliest replies, as today | 181 | **0.889** | |
+| the three that look best after a glance at six, as many boards | 181 | 0.930 | -0.041 [-0.076, -0.012] |
+| the same at today's price | 208 | 0.913 | -0.024 [-0.059, 0.006] |
+
+- *The glance finds what it should, only it does not matter.* Our moves look 0.11 win chances of 100 worse on average after it, just about what the count above had promised (0.12). But on the same boards the network is off by 5.8, and the error between the candidates is the same with and without the glance (23.4 ten thousandths, squared). What
+  remains is the price: three boards more for every thought, and they are missing elsewhere.
+- *The mistake was in the count.* It took for granted that the best of the three is then recognised. What is lost because a reply is missing was right, but it is small beside what is lost because the network misjudges the replies it sees.
+- Other second looks do not save it: the best setting on the openings with even numbers (`theirs` 1) gives away 0.046 more on the others [-0.002, 0.104].
+- The whole interval lies below 0, so the other half of the positions cannot turn this round. The run on the graphics cards is called off, and with it the question about the three put aside; `second-mark-glance` and `second-mark-both` do not run. Three marks are left: eight candidates, four, and thinking twice as long.
+
 ### More practice of the same kind? (2027-01-01, a look at the first wide night, nothing is trained)
 
 Would Stockfish have to value more positions for the next nights? A network that has too little to practise on gets better at what it has practised than at what it has not. The wide network has not: at the end of its first night the error between the moves was 0.0513 on practice it had seen about once, and 0.0513
