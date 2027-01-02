@@ -2405,3 +2405,33 @@ interval above 0, it plays 1,000 games against it.
 *Room for the memory.* A pictured board that may be thought about again has to be kept, and with what was understood on it that is 105 KB. Until now every position had room for all the thoughts it might ever get, 240 of them, although on average it gets 25: with the memory that would be 7 GB a card. So the positions of a batch now share one
 store, with room for 56, 90 or 130 thoughts for each of them on average; who has much to decide takes more of it, who has little takes less. How many thoughts a position gets is spread widely (the spread is as large as the average), but over 32 positions room for 2.2 times the average is practically never used up, and if it is, this batch
 stops thinking a little early. Without a memory the player does exactly what it did before (`tests/test_wider.py`).
+
+### Who sees better? (2027-01-02, an exam, nothing is trained; the plan, written before Leela's numbers are there)
+
+**Why.** If some fifty hours on one large card come our way, what should they teach: the wide network more of the same, or a larger one? That depends on how much a network of its size can still learn. Nobody can tell from our own nights alone, but there are public networks that have learned for very much longer.
+
+**The exam** (`scripts/exam.py`). The board after each of the 7,765 moves of step 3d's 2,000 fresh positions, one look at each, against Stockfish's values: how wrong is the comparison between the moves of a position, and what does the move that looks best give away (of 100 points)? No network of ours has learned from these positions. Any
+program that speaks the chess programs' usual language (UCI) can take it. Who has taken it so far:
+
+| one look at the board after each move | weights | has learned from | error between the moves | gives away |
+|---|---|---|---|---|
+| step 8's network | 9.6 million | 1.2 billion boards | 0.0597 | 1.39 |
+| DeepMind's | 9 million | 41 billion | 0.0577 | 1.37 |
+| our wide one after its first night | 36 million | 1.8 billion | 0.0556 | 1.14 |
+| *Stockfish 19 with 1 node* | | | 0.0860 | 1.83 |
+| *Stockfish 19 with 1,000 nodes* | | | 0.0469 | 1.08 |
+
+- *A network with nine million weights is probably nearly used up.* DeepMind's saw 34 times as many boards as ours, five doublings, and is 3% less wrong. By our own rule of thumb (4 to 5% for every doubling) it should have been a fifth. (Theirs was another lesson, every move of human games instead of the tempting ones, so this is a hint and
+  no proof.)
+- *Two eyes from different schools are not worth their price.* The mistakes of DeepMind's network and of our wide one are alike to 84%. Their average is 2.2% less wrong than the wide one alone [0.3, 4.1], for the work of a second network. Most of what one of them does not see at one look the other does not see either.
+
+**Leela's networks.** The Leela project ([lczero.org](https://lczero.org/play/networks/bestnets)) publishes networks of several sizes, built like ours ([Monroe and Chalmers 2024](https://arxiv.org/abs/2409.12272)), that learned from billions of positions of games Leela played against itself. Four of them take the exam on a free processor: 256 wide with 10 blocks,
+just as large as step 8's; 512 wide with 15 blocks, as wide as our wide one and half as deep again; 768 and 1,024 wide. That makes a curve: what does one look see at each size when it has learned for as long as anybody cares to teach it? Our wide network after its second night takes the exam with them.
+
+**How it will be read.**
+
+- *512 wide:* if Leela's is at least 10% less wrong than ours after the second night, ours has room, and the large card's hours go on with it. If it is less than 5%, that width is nearly used up too, and the hours go to a larger network that grows out of ours. In between, it is asked whether five more blocks would do.
+- *256 wide:* if Leela's is at least 10% less wrong than step 8's, then not only size and hours matter but also what they learned from, and ours gets a trial lesson from Leela's public games. I do not expect it, after what DeepMind's shows.
+- *768 and 1,024* say what a larger network could see at best. The player pays for every board; with a judge that remembers (above) the large network would read only the position on the table.
+
+It waits for the author's yes, because of the download: four networks with 720 MB in all, and Leela's program.
