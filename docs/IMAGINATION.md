@@ -2151,6 +2151,29 @@ does not survive this. What could be gained by hand is about a third, by this es
 
 **How it will be read.** A part is worth work if it takes at least a tenth of the time and the account shows how to make it cheaper. A change goes into the player only if the moves stay the same and matches become at least a fifth faster. If nothing of the kind shows, the player stays as it is, and the question is closed.
 
+**What the account says** (2027-01-02, 2 x T4, 11 minutes).
+
+| one board, both cards together | microseconds | of a picture |
+|---|---|---|
+| playing the move | 34 | 20% |
+| what is allowed then | 18 | 10% |
+| the judge, step 8's network | 121 | 69% |
+| a whole picture | 175 | |
+| the judge, the wide network | 293 | |
+| a whole picture with it | 355 | |
+
+| as in a match | boards a position | positions a second | boards a second |
+|---|---|---|---|
+| a dream by the rule | 49 | 98.6 | 4,853 |
+| thinking on, step 8's network | 171 | 23.6 | 4,037 |
+| thinking on, the wide network | 152 | 14.1 | 2,139 |
+
+- *The cards are never idle,* and seven tenths of their time goes into the judge. So with the new way of thinking the wide network makes a board cost twice as much, not a tenth more: that was true for the player with the planner, which also asks the older judge about every board.
+- *The network as it was written for the TPU is no faster here* (0.83 times the speed of the Keras one; 1.3 times was asked for). It stays on the TPU.
+- *The steps are full enough.* A card pictures the thoughts of many positions at once. Replayed from the recordings, 86% of the places in a step are taken. With half as many places it would be 91%, a gain of 5%.
+- *What takes the time inside the judge the account does not say:* XLA sends its kernels to the card in bundles, and the profiler sees only the bundles. One more look without the bundles (plan `kernels`, ten minutes, in an hour in which a card place is free anyway). If it shows nothing that could make a match a
+  fifth faster, the question is closed.
+
 ### How large the steps should be (2027-01-01, a change of the coming TPU nights, written before their numbers are there)
 
 A lesson's steps start large and end small, like a cosine, every night anew. The courses of both nights, by the error between the moves on positions kept back:

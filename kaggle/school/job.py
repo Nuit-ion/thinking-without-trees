@@ -324,6 +324,10 @@ for suffix, name, cards, (alone, measured) in (("", "second", CARDS, (230, 170))
 PLANS["where"], PLANS["where-small"] = ({**where, "steps": [step("where_time_goes.py", "--judge", NEW, "--wide", WIDE, "--think", f"{root}/configs/second.json", "--precision", precision, *more, minutes=minutes)]}
                                         for where, precision, more, minutes in (({"needs": "Cuda"}, "mixed_float16", [], 24),
                                                                                 ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", ["--n", 4, "--boards", "8", "--times", 1], 60)))
+# the same once more, kernel by kernel: what takes the time inside the judge? Ten minutes
+PLANS["kernels"], PLANS["kernels-small"] = ({**where, "steps": [step("where_time_goes.py", "--judge", NEW, "--wide", WIDE, "--think", f"{root}/configs/second.json", "--precision", precision, "--kernels", *more, minutes=minutes)]}
+                                            for where, precision, more, minutes in (({"needs": "Cuda"}, "mixed_float16", [], 20),
+                                                                                    ({"env": {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": "--xla_force_host_platform_device_count=2"}}, "mixed_bfloat16", ["--n", 4, "--boards", "8", "--times", 1], 60)))
 # the wide network after its second night, if one of these rules has won by then: the mark, with today's dream and with one that thinks on by that rule; then 1,000 games against step 8's network that thinks in the same
 # way; and against Stockfish. No planner anywhere. In miniature with the network of the first night
 for suffix, name, cards, (mark, alone, measured) in (("-second", "second", CARDS, (150, 230, 170)), ("-four", "second_four", CARDS, (150, 230, 170)), ("-glance", "second_glance", CARDS, (150, 230, 170)), ("-long", "second_many", FEWER, (230, 500, 320)),
