@@ -34,6 +34,7 @@ PLANS = {   # machine, hard limit in minutes, what it reads; its steps are in ka
     **{f"teacher-{k}": ("cpu", 715, {"sets": [OLD], "from": [ME + "wins"]}) for k in range(5)},
     **{f"pupil-{name}": ("gpu", 190, {"sets": [OLD, *SHARDS], "from": VALUED + [ME + "lesson"] + [ME + f"teacher-{k}" for k in range(5)]}) for name in ("short", "long")},
     "pupils-mark": ("gpu", 35, {"sets": [OLD], "from": [ME + x for x in ("lesson", "pupil-short", "pupil-long", "eight", "eight-labels-0", "eight-labels-1", "finer-0", "finer-1")]}),
+    "recall": ("gpu", 205, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}), "recall-small": ("cpu", 120, {"sets": [OLD], "from": VALUED + [ME + "lesson", ME + "wins"]}),
     "probe": ("cpu", 90, {"sets": [OLD], "from": [ME + "lesson", ME + "eight"]}),
     "teacher-small": ("cpu", 110, {"sets": [OLD, *SHARDS], "from": VALUED + [ME + x for x in ("lesson", "wins", "eight-small", "finer-0", "finer-1")]}),
     "trial-mark": ("gpu", 160, {"sets": [OLD], "from": VALUED + [ME + "trial-related", ME + "trial-plain"]}),

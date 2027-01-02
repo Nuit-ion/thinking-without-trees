@@ -2256,3 +2256,45 @@ So a mark should be read as a ratio from now on. For the wide network it says le
 
 **Next.** The planner on top, in two halves (above). And the measuring stick, because this is the largest step since step 6: 400 games against Stockfish 19 with 3,000 nodes a move and 400 with 10,000 (plan `second-stockfish-long`). My forecast, before any of them: the old player stood at +509, and against Stockfish a player has gained
 about seven tenths of what it gains against itself; that makes about +665 on our ladder, 79% against 3,000 nodes and 42% against 10,000.
+
+### A judge that remembers the boards before (2027-01-02, the plan, written before any number)
+
+**Why.** Seven tenths of the time goes into the judge, and the judge does the same work again and again. It reads every pictured board from the beginning, with all of its ten blocks, although it has just read the board before it, and the two differ by one move. People do not think like that. They read a position once, and then look
+at what a move changes. So the judge shall carry what it has understood along the line: ten blocks for the position on the table, and only three for every board after it, on top of its last state on the board before.
+
+*Not our invention:* MuZero ([Schrittwieser and others 2019](https://arxiv.org/abs/1911.08265)) goes from state to state like this, with 16 blocks for each where AlphaZero needs 20, and its authors suspect that it caches its computation in the search tree. And Stockfish's own small network only works out what a move has changed.
+Here the board itself is still pictured exactly as today, so the line cannot drift away from the game; only the understanding is handed on.
+
+**How.** The short judge gets the picture of the board, as today, and what was understood on the *two* boards before it. Two, because the board changes sides with every move. What the judge understood one move earlier it understood for the other side: what *they* could do. The side that is to move now was last asked two moves earlier, and most
+of what it could do then it still can. On the table there is no board before the last one, so in its place the judge looks once at the same position with the other side to move, as if we had passed: what would they like to do? That is one more look for a whole move. The two last moves are marked on their squares.
+It says what the judge says (who is winning and how sure that is, which moves are likely), and its own last state goes on to the next board. It begins as the judge's own last three blocks. The layer in front of them is not drawn by lot but calculated, so that they get as nearly as possible what they are used to getting.
+
+Because that layer is calculated, something can be measured before anything is learned: how wrong is the short judge at the very beginning with both boards, with only the one before, with only the one before that, and with none? Whichever memory is best then goes into the test (`recall-small`).
+
+It learns from rows that are there already: 17 million positions of the first wide night, which step 8's network has never seen, each with four moves, three replies to one of them and three answers to one of these, all valued by Stockfish. That is a line of three half-moves with rivals at every step. It has to say what Stockfish says, as
+in the school, and also what the whole judge says about the same board: its chances, its moves and its last state.
+
+**What could come of it.** One board, both cards together, in microseconds, from the account above; 43 and 95 are estimates:
+
+| | playing the move | what is allowed | judge | a picture | as fast as today |
+|---|---|---|---|---|---|
+| step 8's network, today | 34 | 18 | 121 | 175 | |
+| with a short judge of three blocks | 34 | 18 | 43 | 95 | 1.8 times |
+| the wide network, today | 34 | 18 | 293 | 355 | |
+| with a short judge of three blocks | 34 | 18 | 95 | 150 | 2.4 times |
+
+Twice as many boards make the player give away 6% less. The wide network is 7% less wrong between the moves of a position, and that makes the player give away 4 to 6% less with as many boards. So 1% of error is worth about 0.7% of what is given away, and the short judge may be up to 7% more wrong than the whole one before it costs more
+than it brings; that of the wide network up to 11%. For the wide one there is more to it: it would be cheaper than step 8's network is today, and its matches would take three hours and not six or seven. And a night on the TPU would teach from twice as many boards, if only one board in six or eleven needs all ten blocks.
+
+**The test** (`scripts/learn_recall.py`, plan `recall`): three hours on two T4 with step 8's network, which stays as it is; only the short judge learns. Two of them learn from the same rows in the same way: one that remembers, and one that gets zeros in place of what was understood before. The second one says whether it is the memory that
+helps, or whether three blocks would do by themselves.
+
+**How it will be read.** On the 12,288 positions that the school is graded on. The whole judge's errors between the candidates, replies and answers are 0.0553, 0.0536 and 0.0536; what counts is by how much the short judge's are larger, on average over the three.
+
+- At most 4% more: it goes into the player, and there it has to give away less than today's best player in the same time, the whole interval above 0. And the wide network learns its own short judge on the TPU.
+- Between 4% and 8%, and still falling (the last quarter of the lesson brought at least 1%): one longer lesson, then the same question.
+- More than 8%: closed.
+- If the one without memory is less than 1% worse than the one with it, memory is not what helps, and the simpler one is taken if it is good enough.
+- Besides, for use in the player: along lines of eight half-moves it may not drift away from the whole judge. At the eighth board the two may differ between three rivals by at most half as much again as at the third.
+
+*My guess:* 6% with memory, 15% without.
