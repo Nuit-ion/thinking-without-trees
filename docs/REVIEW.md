@@ -139,7 +139,7 @@ AlphaZero's tree search with our own frozen network, choosing among the same 4 m
 |---|---|---|
 | Our base | 0.22 billion (about 36 million different ones) | copy the best move; who is winning |
 | [Chessformer CF-6M](https://arxiv.org/abs/2409.12272) (6M parameters, one look) | about 4 billion | moves and results of a strong network's own games |
-| [DeepMind's networks](https://arxiv.org/abs/2402.04494) | 41 billion | the value of every move |
+| [DeepMind's networks](https://arxiv.org/abs/2402.04494) | 41 billion in the paper, 26 billion in the published files | the value of every move |
 
 - In DeepMind's comparison, valuing moves solved 83% of their puzzles, copying the best move 66%.
 - Chessformer's networks also know which squares belong together (relative positions). In their 6M network that brought more than

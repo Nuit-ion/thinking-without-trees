@@ -1061,7 +1061,7 @@ Given away per 100 moves on the 20,000 held-out positions, simple rule; in brack
 | DeepMind's network of the same size | **0.058** | **1.37** |
 
 DeepMind's is 12% less wrong than ours [8, 16]. Step 7's result says that a network of this size has learned what this lesson can teach. That holds for *these* boards: on those it learned from its
-error fell to 0.053, on new ones it stayed at 0.063, so it began to learn them by heart. What it lacks first is not size but *different* boards: DeepMind's saw 41 billion, ours about 0.3 billion in all
+error fell to 0.053, on new ones it stayed at 0.063, so it began to learn them by heart. What it lacks first is not size but *different* boards: DeepMind's saw 26 billion, ours about 0.3 billion in all
 its lessons together.
 
 **What follows:** the next step is a much bigger school for the network, not a bigger dream.
@@ -1072,7 +1072,7 @@ gives the same numbers. `python scripts/read_shapes.py <folder with dreams_*.npz
 ## Step 8: a much bigger school for the network (plan, 2026-12-26, written before any training; the author said yes)
 
 The measurement above says where the player loses: the good moves are in its dream, it misjudges which of them is best. And there is room: DeepMind's network of the same size is 12% less wrong
-about the same moves, after 41 billion boards. Ours has seen about 0.3 billion, and began to learn the boards of step 7 by heart. So the network goes to school, for one whole job on
+about the same moves, after 26 billion boards. Ours has seen about 0.3 billion, and began to learn the boards of step 7 by heart. So the network goes to school, for one whole job on
 the TPU machine (nearly nine hours), and sees more than a billion boards, most of them once.
 
 **The network** stays the network of step 7: 12 blocks, the first two frozen, so that the imagination and the planner's eyes keep working. One thing is new: *relations between squares*. So far it knows
@@ -1196,7 +1196,7 @@ per 100 moves, against Stockfish's values:
 - It carries over from one look to the whole dream, and to positions the lessons had nothing to do with. In step 7 0.20 less was worth 80 Elo.
 - Today's planner gains as much as the simple rule, although it has never seen the new network.
 - **Against DeepMind's network of the same size** (their public 9M action-value model; one look after each of 7,765 moves in the 2,000 fresh positions): error between the moves 0.0596 against 0.0577 [difference -7.5% to
-  +1.0%], given away 1.38 against 1.37. Step 7's network: 0.0665 and 1.88. Theirs learned from about 41 billion boards, ours from about 1.2 billion in all. No difference between the two can be shown any more.
+  +1.0%], given away 1.38 against 1.37. Step 7's network: 0.0665 and 1.88. Theirs learned from about 26 billion boards, ours from about 1.2 billion in all. No difference between the two can be shown any more.
 
 **Two planners for mark 2.** The planner's lesson of the plan runs on the TPU machine and is in the queue (the last job waited 41 hours). Meanwhile the same lesson runs on two graphics cards, with about a fifth of the
 moves, and ends with its own 1,000 games against today's best player. Both matches will be reported; the one on the TPU is mark 2 as planned.
@@ -1242,7 +1242,7 @@ much less than on today's dream:
 - *The loops* (a short look at 8, a closer one at the best 3) still find all that the biggest dream finds, with 99 boards instead of 169. That is a way to think cheaper, not better: 0.05 is all there is.
 - *It is still the judging.* With errors 5% smaller today's dream would give away 0.09 less, 10%: 0.17, 20%: 0.32. Of the 1.23 it gives away only 0.22 are moves it does not think of.
 
-**What follows:** the network again. More boards for this one would bring little: the lesson flattened out, and DeepMind's network of this size stands at the same place after 41 billion. What is left is its size. In
+**What follows:** the network again. More boards for this one would bring little: the lesson flattened out, and DeepMind's network of this size stands at the same place after 26 billion. What is left is its size. In
 DeepMind's comparison ([Ruoss et al. 2024](https://arxiv.org/abs/2402.04494), table 1) the network with 136 million weights, just as deep and four times as wide, plays 234 Elo better in one look than the one with 9 million, after
 the same lesson.
 
@@ -2450,7 +2450,7 @@ program that speaks the chess programs' usual language (UCI) can take it. Who ha
 
 - *A network with nine million weights is probably nearly used up.* DeepMind's saw 22 times as many boards as ours, four and a half doublings, and is 3% less wrong. By our own rule of thumb (4 to 5% for every doubling) it should have been nearly a fifth. (Theirs was another lesson, every move of human games instead of the tempting ones, so this is a hint and
   no proof.)
-- *Correction (19:25):* so far these notes have said 41 billion boards for DeepMind's networks. That is where their paper's lesson ended, after 10 million steps of 4,096 boards ([Ruoss and others 2024](https://arxiv.org/abs/2402.04494), appendix A). The networks they have published are loaded
+- *Correction (19:25):* until today these notes said 41 billion boards for DeepMind's networks, in five places (corrected now; where their paper's own games are meant it stays at 41). That is where their paper's lesson ended, after 10 million steps of 4,096 boards ([Ruoss and others 2024](https://arxiv.org/abs/2402.04494), appendix A). The networks they have published are loaded
   [from step 6,400,000](https://github.com/google-deepmind/searchless_chess/blob/main/src/engines/constants.py), all three: about 26 billion boards.
 - *Two eyes from different schools are not worth their price.* The mistakes of DeepMind's network and of our wide one are alike to 84%. Their average is 2.2% less wrong than the wide one alone [0.3, 4.1], for the work of a second network. Most of what one of them does not see at one look the other does not see either:
   87% of the wide one's squared error they have in common.
